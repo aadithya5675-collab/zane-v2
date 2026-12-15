@@ -288,3 +288,23 @@ Test: int8, 252, pinned cores 2–3, cores 0–1 busy, 60 s.
   - `observation_persistence` is 0 and footprint clearing is on.
   - **DenoiseLayer** (minimal_group_size 2) removes single-cell ghost obstacles.
 - slam_toolbox `min_laser_range` is 0.15.
+
+### 20. Lidar alignment from the 4-wall test, 2026-12-15
+The rover was placed square against a wall on each side in turn. `bench/wall_fit.py` fits a line to that wall in `/scan_raw`,
+using the old values (yaw −52°, lidar at x 0.015, y −0.030).
+
+| Side against the wall | Wall angle error | Wall distance from rover centre |
+|---|---|---|
+| front | −8.5° | 0.327 m |
+| left | −6.8° | 0.158 m |
+| right | −8.3° | 0.299 m |
+| back (bucket end) | −10.4° | 0.418 m (probably fitted the bucket face) |
+
+- **Yaw:** all four agree the scan is rotated about −8°. The front, left and right average −7.9°.
+  The lidar yaw goes from **−52° to −44° (−0.768 rad)**. The hand test was only ±7° accurate.
+- **y offset:** left + right = 0.457 m apart, which matches the 0.45 m rover width, so both readings are trustworthy.
+  With both touching, the lidar sits 6.7 cm further left than the STL estimate: **y = +0.037 m** (was −0.030).
+  Both sides then read 0.225–0.232 m, the rover's half-width.
+- **x offset: not changed** (still 0.015).
+  Front + back = 0.745 m, but the rover is 0.813 m long. So either the bumper wasn't flush, or the back fit caught the bucket.
+  Re-check with a tape: measure from the lidar's centre to the front bumper.
