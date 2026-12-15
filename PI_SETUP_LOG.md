@@ -414,3 +414,18 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
     - a new **steer zone** 0.60 m beyond it curves away from what's there, at 70 % speed and 0.3 rad/s;
     - a started turn continues until the strip is clear **0.15 m** beyond the stop zone.
   - Still never reverses; still waits if a turn would sweep the body into something.
+
+### 28. Run 20:36:06 (87 s): stuck waiting; exact gap prediction, 2026-12-15
+- **Run:** 2.71 m driven. Commands: **73 % waiting**, 9 % straight, 12 % steering, 4 % pivoting.
+  Processing was not the problem: /scan → /cmd_vel takes **2 ms**. The total ~76 ms is the lidar's 73 ms per revolution.
+- **Cause (replay):** the turn check used two circles (0.60 m behind, 0.42 m in front).
+  The most frequent triggers were objects about 0.5 m to the side, or 9 cm past the bumper. A real pivot reaches neither.
+- **New rule** (`avoid.py`, numpy, 8 tests):
+  - For each direction, rotate the rover's real outline (x −0.52..0.31, y ±0.23, +3 cm) in 5° steps up to 120°.
+    An angle counts only if the body sweeps there without touching anything.
+  - Turn toward the **smallest angle after which the strip ahead is clear**, keeping the current direction if it still has a gap.
+  - If there is no gap in reach, turn toward the side with the most room. **Wait only if it can't turn either way.**
+- **Replay of the same 20:36 scans with the new rule:** waits **73 % → 0 %**.
+  The pivot share in replay is high only because a replay can't actually turn the rover.
+  Decision time on the Pi: **0.46 ms** median, 2.2 ms max.
+- **Faster reactions:** scan median filter 5 → **3** scans (about 75 ms less delay).
