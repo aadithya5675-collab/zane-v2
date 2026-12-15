@@ -2,7 +2,8 @@
 (the same idea as v1's map_view, commit 0cc76b8, but drawn from the Nav2/SLAM topics).
 
   black          -- free space            dark blue  -- unknown
-  white          -- obstacle (lethal)     grey/red   -- inflation around obstacles
+  white          -- obstacle (lethal)     pink       -- the body would touch an obstacle here
+  red            -- inflation (cost rises near obstacles)
   green dots     -- this lidar scan       yellow     -- the planned path (/plan)
   magenta dots   -- exploration frontiers cyan box   -- the rover's real footprint, arrow = front
 View follows the rover (front up). Threads: ROS callbacks on a MultiThreadedExecutor, drawing on
@@ -93,9 +94,12 @@ class MapView(Node):
             rx, ry, ryaw = self._tf2d('map', 'base_link')
         except Exception:
             return
-        if self.last_xy is not None:
-            self.travelled += math.hypot(rx - self.last_xy[0], ry - self.last_xy[1])
-        self.last_xy = (rx, ry)
+        if self.last_xy is None:
+            self.last_xy = (rx, ry)
+        step = math.hypot(rx - self.last_xy[0], ry - self.last_xy[1])
+        if step > 0.03:   # ignore SLAM jitter while standing still; count real moves only
+            self.travelled += step
+            self.last_xy = (rx, ry)
         with self.lock:
             grid, scan, path, fr = self.grid, self.scan, self.path, list(self.frontiers)
         size = int(self.view * self.scale)
@@ -112,9 +116,10 @@ class MapView(Node):
             data = np.asarray(grid.data, np.int16).reshape(info.height, info.width)
             colour = np.zeros((info.height, info.width, 3), np.uint8)
             colour[data < 0] = (60, 25, 10)
-            inf = (data > 0) & (data < 99)
-            colour[inf] = np.stack([60 + data[inf] * 0, 60 + data[inf] * 0, 60 + data[inf] * 1.6], -1).astype(np.uint8)
-            colour[data >= 99] = (255, 255, 255)
+            inf = (data > 0) & (data < 99)          # inflation: cost rises near obstacles
+            colour[inf] = np.stack([40 + data[inf] * 0, 40 + data[inf] * 0, 60 + data[inf] * 1.6], -1).astype(np.uint8)
+            colour[data == 99] = (180, 120, 255)    # inscribed: the body would touch an obstacle here
+            colour[data >= 100] = (255, 255, 255)   # lethal: the obstacle itself
             o = info.origin.position
             oyaw = yaw_of(info.origin.orientation)
             # affine: grid cell (col,row) -> map -> pixel
@@ -142,8 +147,8 @@ class MapView(Node):
             except Exception:
                 pass
 
-        for x, y in fr:
-            cv2.circle(img, px(x, y), 3, (255, 0, 255), -1)
+        for x, y in fr[::3]:
+            cv2.circle(img, px(x, y), 1, (255, 0, 255), -1)
 
         if path is not None and len(path.poses) > 1:
             pts = np.array([px(p.pose.position.x, p.pose.position.y) for p in path.poses], np.int32)
@@ -156,7 +161,7 @@ class MapView(Node):
 
         txt = f'x {rx:+.2f} y {ry:+.2f} m  heading {math.degrees(ryaw):+.0f} deg  travelled {self.travelled:.2f} m'
         cv2.putText(img, txt, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-        cv2.putText(img, 'white obstacle  red inflation  blue unknown  green scan  yellow path  magenta frontier',
+        cv2.putText(img, 'white obstacle  pink body-would-touch  red inflation  blue unknown  green scan  yellow path',
                     (8, size - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (200, 200, 200), 1)
         ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:
