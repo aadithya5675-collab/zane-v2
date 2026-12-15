@@ -83,7 +83,15 @@ The Pi libcamera fork and rpicam-apps that v1 built stay installed in `/usr/loca
 - Models are in `~/models/` on the Pi. The two Depth Anything files came from the v1 archive and are the onnx-community export.
   MiDaS came from the isl-org v2_1 release.
 
-### 9. Pi Camera on CAM0: blocked
-- Rebooted to apply `dtoverlay=imx708,cam0`. **The Pi again did not come back after a software reboot**
-  (no SSH for more than 5 minutes); the first reboot today did the same.
-  So `systemctl reboot` seems to hang on this Pi. Power-cycle it, then check `rpicam-hello --list-cameras`.
+### 9. Cameras: both detected
+- After a power cycle the Pi came up on **192.168.137.216**. The host key is unchanged.
+- **The Pi does not come back after `systemctl reboot`** (happened twice). Plan on a power cycle after any reboot.
+- **Pi Cam 3 Wide NoIR (CAM0):** `imx708_wide_noir` is detected. A 1536×864 `rpicam-still` capture works.
+  The image is upside down (mounting), which is fine for depth.
+- **Lenovo FHD webcam:** `/dev/video0`, 1280×720 MJPEG via V4L2 works. The test frame was almost black (lens covered or facing something dark), so it was not judged.
+
+### 10. Depth quality on a real Pi Cam frame
+[`bench/picam_depth_compare.jpg`](bench/picam_depth_compare.jpg) shows the Pi Cam frame plus each model's depth map.
+- **Depth Anything V2 Small int8 @ 252** gives nearly the same result as fp32 @ 364: clean object edges and a smooth floor gradient.
+- **MiDaS v2.1 Small** gives blurred shapes with smeared object boundaries.
+- **Pick: Depth Anything V2 Small int8 @ 252×252**, about 3.3–3.8 FPS on the Pi CPU (see the timing table in step 8).
