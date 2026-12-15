@@ -1,0 +1,14 @@
+# Upstream source packages, cloned into src/ with:  vcs import src < zane.repos
+repositories:
+  sllidar_ros2:
+    type: git
+    url: https://github.com/Slamtec/sllidar_ros2.git
+    version: main
+  rf2o_laser_odometry:
+    type: git
+    url: https://github.com/MAPIRlab/rf2o_laser_odometry.git
+    version: ros2
+  ros2_mpu6050:
+    type: git
+    url: https://github.com/kimsniper/ros2_mpu6050.git
+    version: main

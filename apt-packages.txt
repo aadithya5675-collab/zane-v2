@@ -1,0 +1,12 @@
+python3-vcstool
+ros-jazzy-laser-filters
+ros-jazzy-robot-localization
+ros-jazzy-imu-complementary-filter
+ros-jazzy-slam-toolbox
+ros-jazzy-navigation2
+ros-jazzy-nav2-bringup
+ros-jazzy-usb-cam
+ros-jazzy-teleop-twist-keyboard
+ros-jazzy-twist-mux
+ros-jazzy-yasmin
+ros-jazzy-rmw-cyclonedds-cpp
