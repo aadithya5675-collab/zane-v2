@@ -177,3 +177,19 @@ The memory test reported 45.6 GB/s, but that is mostly cache, not real RAM bandw
   - It is **not the CPU clock itself**: capping the cores at 2.4 GHz at runtime gave the same ~2.0 FPS as 2.8 GHz.
   - So the depth model is limited by something else on this boot (memory or cache side), and that changed when the overclock went in.
   - Unconfirmed: proving it needs reverting `arm_freq` and power-cycling to compare on the same image.
+
+### 14. Overclock reverted (back to stock 2.4 GHz)
+- `config.txt` restored from `config.txt.bak-pre-oc` and the Pi power-cycled. It reports `arm_freq=2400`, max 2400000.
+- Depth model (int8, 252) on this boot:
+
+| Test | Step 8/11 (earlier stock boot) | Overclocked boot (step 13) | **This stock boot** |
+|---|---|---|---|
+| Short benchmark, 4 threads | 3.8 FPS | 2.6 FPS | 2.2 FPS |
+| Sustained, 4 threads | 2.76 FPS | 2.0 FPS | **2.42 FPS** |
+| Pinned cores 2–3, cores 0–1 busy | 2.58 FPS | 1.88 FPS | **2.37 FPS** |
+
+- **Stock is better for depth than 2.8 GHz:** pinned, 2.37 vs 1.88 FPS. The Pi stays at stock.
+- **The speed also varies between boots at the same clock** (2.58 vs 2.37 pinned; the short benchmark 3.8 vs 2.2).
+  The cause is not found. Neither the governor nor a capped clock explains it.
+  The short 10-run benchmark is the noisiest, so trust the sustained numbers.
+- **Planning number for the rover stack: about 2.3 FPS** for depth on 2 pinned cores.
