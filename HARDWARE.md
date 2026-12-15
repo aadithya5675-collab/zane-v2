@@ -10,11 +10,23 @@ Pin numbers are physical header pins.
 | [VL53L0X ToF](https://robu.in/product/unsoldered-gyvl53l0xv2-laser-ranging-tof-sensor-module-serial-pwm/) | I2C bus 5 | 15 SDA, 16 SCL, 17 3.3 V, 9 GND, 11 XSHUT |
 | [Lenovo FHD 1080p webcam](https://www.lenovo.com/in/en/p/accessories-and-software/webcams-and-video/webcams-and-video_webcams/4xc1b34802) | USB | — |
 | [Pi Camera 3 Wide NoIR](https://robu.in/product/raspberry-pi-camera-3-noir-wide/) | CSI ribbon | — |
-| Right ESC (2 right motors) | PWM | 32 signal, 34 GND |
-| Left ESC (2 left motors) | PWM | 33 signal, 34 GND |
+| [ElectroCraze 20D-BD v2](https://www.technobotix.in/products/c2b1c06ae4/1781252000021226071) ch 1 (2 right motors) | servo PWM | 32 signal, 34 GND |
+| ElectroCraze 20D-BD v2 ch 2 (2 left motors) | servo PWM | 33 signal, 34 GND |
 | Lift servo (custom, see below) | BTS driver | 12 signal |
 | [Tilt servo, 60 kg·cm metal gear](https://robu.in/product/ultra-torque-quarter-scale-60kgcm-metal-gear-servo-motor/) | PWM | 35 signal |
 | Battery | LiPo 3S 3500 mAh | — |
+
+## Drive controller: ElectroCraze 20D-BD v2
+
+From the [brochure](https://www.technobotix.in/ElectroCraze_20D-BD_v2_Brochure.pdf), read 2026-12-15:
+
+- One board, two brushed channels: 20 A continuous / 24 A peak per channel, with current limiting.
+- Input 12–24 V (3S–6S). **A 3S pack sags below 12 V under load**, so expect possible cut-outs near empty. Test this.
+- Standard servo input. Throttle centre is 1460–1540 µs, with a 40 µs deadband. Signal-loss protection stops the motors.
+- **Mode switch must be in the middle (Normal):** cables 1 and 2 drive channels 1 and 2 independently. Restart after changing it.
+  Leave cable 3 (invert) unconnected.
+- BEC is 6 V / 300 mA. **Do not connect its red wire to the Pi.** Ground must still be shared.
+- There are no forward/reverse/brake settings to program, and no LVC is documented.
 
 ## Drive motors
 

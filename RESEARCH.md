@@ -169,3 +169,84 @@ What Gemini got wrong or couldn't back up is marked.
 | [KJdotIO/innex1-rover](https://github.com/KJdotIO/innex1-rover) | 9★, archived 2026-06, Humble | Small Python mission manager and Nav2 collision-monitor config |
 | [chicagoedt/Lunabotics_2025](https://github.com/chicagoedt/Lunabotics_2025) | 2★, 2025-01 | Skip |
 | "NASA-Lunabotics-UHCL-Lunar-Hawks" org | **does not exist** (Gemini error) | — |
+
+## Gemini research round 2 (2026-12-15): every component, checked
+
+Nine questions went to `agy -p`, one per component. Where Gemini contradicts our own rover data, **our data wins**, marked ⚠.
+
+### Drive: ElectroCraze 20D-BD v2
+- 3.3 V Pi PWM is very likely enough for its servo input. That is unverified for this exact board; bench-test it.
+- Leave the BEC red wire off the Pi. Share ground. Use Normal mode, with left/right mixing done in our cmd_vel node.
+- Add a 0.3 s cmd_vel watchdog that sends 1500 µs, as well as relying on the board's own signal-loss stop.
+- 6 V ride-on motors run on 3S see roughly double the voltage. Cap the pulse range in software (start about 1250–1750 µs)
+  and add a ramp (slew) limit. **Unknown: our motor model and stall current.** That decides whether 20 A per channel is enough for 2 motors.
+
+### RPLIDAR A2M8
+- Build `sllidar_ros2` from source and use its `create_udev_rules.sh` (gives `/dev/rplidar`). 115200 baud. The repo has `sllidar_a2m8_launch.py`.
+- ⚠ Gemini says A2M8 only supports Standard/Express and that Sensitivity fails. **Our v1 rover ran A2M8 in Sensitivity and was near-blind in Standard.**
+  Keep Sensitivity, and check the mode list the node prints at startup.
+- **Spin-up current:** Gemini claims 1.2–1.5 A, more than the Pi 5's default 600 mA USB limit. Not checked against the datasheet.
+  Fix with `usb_max_current_enable=1` plus a 5 A supply, or power the lidar from a separate 5 V regulator.
+- Mount high enough to see 30–40 cm boulders but low enough not to hit sand on slopes (v1 scan plane ≈ 0.153 m). Add a sun hood and a dust shield.
+- **laser_filters wall crop:** `LaserScanBoxFilter` with `box_frame: map` and `invert: true` keeps only the inside of the box.
+  The box is the arena minus a margin.
+
+### MPU6050
+- `kimsniper/ros2_mpu6050` targets **Humble** (its README says so), so expect small fixes for Jazzy.
+- Settings: ±250 or ±500 °/s, DLPF 20–42 Hz, 500–1000 still samples at boot for gyro bias.
+- Mount on soft standoffs away from the motors. Use 4.7 kΩ pull-ups and 100 kHz I2C.
+- `imu_complementary_filter` (Jazzy apt, checked) estimates gyro bias online, so prefer it over Madgwick with no magnetometer.
+- **Upgrade worth considering:** BNO085 in Game Rotation Vector mode (no compass, fuses on-chip, low yaw drift) or ICM-42688-P.
+  ⚠ Gemini's link to `bno08x_ros2_driver` on index.ros.org returns 404; a driver would need finding.
+
+### VL53L0X
+- 940 nm, so sunlight cuts its range a lot. Shade the sensor.
+- At 45° onto sand, expect roughly 0.8–1.0 m usable range. Not measured on sand; measure it ourselves.
+- Use **High Accuracy** (200 ms) rather than Long Range mode outdoors.
+- Library: `adafruit-circuitpython-vl53l0x` with `adafruit-extended-bus` (`ExtendedI2C(5)`).
+- Gemini says GPIO 22/23 needs the bit-banged `dtoverlay=i2c-gpio,bus=5,i2c_gpio_sda=22,i2c_gpio_scl=23`.
+  Check what v1's Pi actually has in `/boot/firmware/config.txt`.
+- **Better crater sensor:** VL53L5CX (8×8 zones, 45°×45° view) sees a whole strip ahead instead of one spot. Worth buying.
+
+### Camera choice → **Lenovo USB webcam**
+- It works on Ubuntu 24.04 with `ros-jazzy-usb-cam` as is. It has an IR-cut filter, so no NoIR magenta cast in daylight.
+- The Pi Cam 3 NoIR needs a source-built Pi libcamera fork plus `camera_ros`, and gets a strong colour cast outdoors.
+  That hurts depth models trained on normal RGB images.
+- Run the webcam at 640×480 MJPEG. Depth inference at 1–3 FPS on the CPU is the bottleneck either way.
+
+### Tilt servo (60 kg·cm, 270°) and lift
+- 500–2500 µs at 50 Hz over 270°. Stall current is about 4 A at 6 V and about 6.5 A at 8.4 V,
+  so it needs its **own 6–8.4 V UBEC rated ≥ 6–10 A**, fed after the E-stop, with ground shared with the Pi.
+- Fix jitter with hardware PWM (sysfs / `rpi-hardware-pwm`), or offload to a PCA9685 or RP2040 if the RP1 PWM misbehaves.
+- **Lift pot:** ADS1115 (0x48) or ADS1015 on I2C. Python polling gives about 100–250 Hz, which is plenty.
+  Control is bang-bang with hysteresis (±2–5 % of travel). Add limit switches in the motor line at both ends.
+- If the lift motor gets no separate driver, one option is a brushed RC ESC on GPIO 18 (1500 µs = stop).
+  **Waiting on the team to say how the lift is actually wired.**
+
+### Power, E-stop, energy logger
+- **Pi 5 supply:** Pololu D36V50F5 (5 V, 5.5 A; product page checked) or an adjustable buck trimmed to 5.15 V,
+  into the USB-C port with short thick leads. Set `PSU_MAX_CURRENT=5000` in the EEPROM and `usb_max_current_enable=1`.
+- ⚠ Gemini didn't have the rulebook. **The rules (E-stop rule 8) explicitly allow a separate small battery that powers only the Pi**
+  and bypasses the E-stop. That also removes motor brown-outs from the Pi.
+- **E-stop:** a COTS mushroom button (≥ 40 mm, latching, twist or pull to reset) switching a 12 V continuous-duty contactor (40–100 A),
+  with a flyback diode on the coil.
+- **Order:** battery → main fuse (40–50 A) → **inline watt meter** (COTS, shows Wh) → E-stop contactor → distribution.
+  The rules want the meter before the kill switch and mounted high and visible.
+- Star ground at one bus bar. Put 470 µF + 0.1 µF across the motor controller input.
+  Keep the I2C wires twisted and away from motor leads.
+- **Energy budget:** 3S 3500 mAh ≈ 31 Wh usable. Gemini estimates about 50 Wh for 30 minutes of driving on sand, so expect about **18–21 min**.
+  That is a rough estimate and depends on the motors. Measure current on the first sand drive. A bigger pack may be needed.
+
+### Compute on a Pi 5 4 GB
+- Nav2 + slam_toolbox + lidar is reported at about 70–75 % CPU and 1.5–2 GB RAM. Sources are forum and Reddit level, unverified.
+- **Must:** the official active cooler, a 2–4 GB zram/swap, Nav2 composed, ONNX capped at 2 threads and 1–2 Hz.
+  Build on the laptop where possible.
+- Everything autonomous stays on the Pi. The laptop only gets RViz and compressed telemetry.
+  Use CycloneDDS (`ros-jazzy-rmw-cyclonedds-cpp`), or Zenoh if Wi-Fi is bad.
+
+### Simulation (optional, after Stage 2)
+- Gazebo Harmonic with `gz_ros2_control` + `diff_drive_controller`, with both left and right wheels listed (that is how skid steer is done).
+  Turn off its odometry transform so the sim uses lidar odometry like the real rover.
+- Model craters as a heightmap. Model the ToF as a narrow range sensor pitched down.
+  A small node turns "deeper than flat ground" into obstacle points.
+- `lunabot_sim` is Humble/Gazebo Classic only. `articubot_one` needs porting to Harmonic.
