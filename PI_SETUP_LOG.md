@@ -157,3 +157,23 @@ The memory test reported 45.6 GB/s, but that is mostly cache, not real RAM bandw
 - The "ncnn is faster" claim from research does not hold for this model, probably because there is no int8 ncnn export.
   An int8 ncnn version was not tried.
 - Temperature at the end was 58 °C, with no throttling.
+
+### 13. ncnn removed, overclock to 2.8 GHz (`arm_freq=2800`)
+- ncnn setup deleted from the Pi (`~/models/ncnn`, `~/venv-ncnn`) and `bench/ncnn_bench.py` removed from the repo. ONNX Runtime int8 stays.
+- `arm_freq=2800` was appended to `/boot/firmware/config.txt`. The pre-overclock backup is `config.txt.bak-pre-oc`.
+  The Pi was shut down cleanly and power-cycled; `cpuinfo_max_freq` is now 2800000.
+- **CPU stress, 4 cores for 5 min:** held 2800 MHz, peaked at **67.5 °C**, `throttled=0x0` before and after.
+  stress-ng passed with 0 failures. The 5 V rail held 4.96–5.00 V.
+- **sysbench:** 3177 events/s on 1 thread (+17 % vs 2723) and 12697 on 4 threads (+17 % vs 10880). The raw CPU gain is real.
+- ⚠ **Depth model got slower, not faster, after this boot:**
+
+| Test | Before overclock (steps 8/11) | After (this boot) |
+|---|---|---|
+| `depth_bench.py` int8 252, 4 threads | 262 ms (3.8 FPS) | 387 ms (2.6 FPS) |
+| Sustained int8 252, 4 threads | 2.76 FPS | 1.97–2.02 FPS |
+| Sustained, pinned cores 2–3, cores 0–1 busy | 2.58 FPS | 1.88 FPS |
+
+  - It is **not the clock governor**: same speed with `performance`.
+  - It is **not the CPU clock itself**: capping the cores at 2.4 GHz at runtime gave the same ~2.0 FPS as 2.8 GHz.
+  - So the depth model is limited by something else on this boot (memory or cache side), and that changed when the overclock went in.
+  - Unconfirmed: proving it needs reverting `arm_freq` and power-cycling to compare on the same image.
