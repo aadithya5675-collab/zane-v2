@@ -220,3 +220,14 @@ Test: int8, 252, pinned cores 2–3, cores 0–1 busy, 60 s.
    and `scdepthv3` at 30+ FPS end-to-end. **Roughly 10× our CPU rate.** Not verified on our Pi.
 3. Coral USB: **skip**. It can't run ViT models like Depth Anything.
 4. Smaller CNN depth models (FastDepth, Lite-Mono): Gemini guesses 10–25 FPS on Pi 5 CPU with **no measured source**. Would need testing.
+
+### 16. Sync on the new rover build (lidar + IMU + ESC wired), Pi at 192.168.137.33
+- Host key matches. `~/zane-v2` synced to `9e25bf0` (latest). `throttled=0x0`.
+- **Lidar:** `/dev/rplidar` present. Health OK, Sensitivity mode, `/scan` 12.8 Hz.
+- **IMU (MPU6050):** seen on I2C bus 1 at **0x68**. `ros2 launch ros2_mpu6050 ros2_mpu6050.launch.py` gives `/imu/mpu6050` at **100 Hz**.
+  At rest the gyro reads x −0.023, y −0.019, z 0.001: that is uncalibrated bias.
+  The package has a `ros2_mpu6050_calibrate` tool; it has not been run yet.
+- **I2C bus 5 (ToF):** nothing connected. Scanning it with `i2cdetect` stalls, which is expected for the bit-banged bus with no device.
+- **ESC (GPIO 12/13):** not driven. Hardware PWM overlay is still commented out in `config.txt`; `/sys/class/pwm` shows pwmchip0/1.
+  **Motor tests wait for the team's OK and a clear area.**
+- All test nodes were stopped afterwards.

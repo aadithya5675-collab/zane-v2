@@ -50,3 +50,16 @@ Four motors, two per side, each side on one ESC (skid steer).
 
 - Which ADC reads the lift potentiometer (the Pi has no analog input)?
 - The IBT-2 has RPWM, LPWM, R_EN and L_EN inputs. Pin 12 is one of them; which pins are the others?
+
+## Rover geometry (from `ROVER(Assembly).stl`, 2026-12-15)
+
+Read from the CAD export (units are mm, model axes). The rendered views are in [docs/rover_views.png](docs/rover_views.png).
+The STL itself is not committed (1.6 MB); it lives with the CAD.
+
+- **Overall:** 450 wide (X) × 813 long (Y, including the bucket arm) × 311 tall (Z). That fits the 1.5 × 0.75 × 1 m envelope.
+- **Wheels:** 4 wheels, about **250 mm diameter**, 83 mm wide. Centres at X ±183.5, Y ±200.
+  → **Track 367 mm** (wheel centre to centre), **wheelbase 400 mm**. Ground is at Z = −200.
+- **Bucket:** on an arm at the **+Y end**: Y 351–511, 200 mm wide. Its bottom is about 108 mm above ground in this pose.
+- **Lidar:** the round part on the deck near X ≈ −30, Y ≈ −15. Its top is about 296 mm above ground.
+  Rough; measure the real scan-plane height and the offset from the rover centre before writing the URDF.
+- **Open:** which end is the driving front (+Y bucket end or −Y)? The old rover had the bucket at the back.
