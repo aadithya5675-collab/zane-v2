@@ -17,7 +17,9 @@ from common import cfg  # noqa: E402
 
 def generate_launch_description():
     params = RewrittenYaml(source_file=cfg('nav2.yaml'), root_key='',
-                           param_rewrites={'default_nav_to_pose_bt_xml': cfg('bt_no_reverse.xml')},
+                           param_rewrites={'default_nav_to_pose_bt_xml': cfg('bt_no_reverse.xml'),
+                                           'default_nav_through_poses_bt_xml':
+                                               cfg('bt_through_poses_no_reverse.xml')},
                            convert_types=True)
     return LaunchDescription([IncludeLaunchDescription(
         PathJoinSubstitution([FindPackageShare('nav2_bringup'), 'launch', 'navigation_launch.py']),

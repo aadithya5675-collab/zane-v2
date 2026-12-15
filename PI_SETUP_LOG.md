@@ -250,3 +250,20 @@ Test: int8, 252, pinned cores 2–3, cores 0–1 busy, 60 s.
   - At start the EKF warned it missed its 30 Hz deadline a few times, while all nodes were starting (load average about 6).
   - CPU: rf2o about 36 % of a core; Nav2 nodes about 9 % each. RAM 0.8 / 3.9 GB. 49 °C, `throttled=0x0`.
   - Stopped cleanly afterwards.
+
+### 18. Lidar settings measured (2026-12-15)
+- `sllidar_node` with Sensitivity mode and `angle_compensate` on. The A2M8 motor really turns at **13.4 Hz** (scan_time 73 ms).
+  That speed does not depend on `scan_frequency`.
+- `scan_frequency` only sets how many angle slots each scan has:
+
+| scan_frequency | Slots per scan | Returns per scan (median) |
+|---|---|---|
+| **10 (kept)** | 1080 (0.33°) | **781** |
+| 13 | 720 (0.5°) | 519 |
+
+- So 10 keeps about 50 % more points. The empty slots are angles with no return (open space or dark surfaces), not lost data.
+- Downstream rates are set to match the 13.4 Hz scan:
+  - rf2o runs at `freq: 13`.
+  - The EKF `sensor_timeout` is 0.2 s (more than one scan period; the default 33 ms is shorter than a scan).
+  - The Nav2 controller runs at 10 Hz (below the scan rate).
+- The lidar settings are now written explicitly in `sensors.launch.py` instead of relying on the upstream launch defaults.

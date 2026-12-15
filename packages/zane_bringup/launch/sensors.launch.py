@@ -4,22 +4,23 @@ import os
 import sys
 
 from launch import LaunchDescription
-from launch.actions import GroupAction, IncludeLaunchDescription
-from launch.substitutions import PathJoinSubstitution
-from launch_ros.actions import Node, SetRemap
-from launch_ros.substitutions import FindPackageShare
+from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(__file__))
 from common import cfg  # noqa: E402
 
 
 def generate_launch_description():
-    lidar = GroupAction([
-        SetRemap(src='scan', dst='scan_raw'),
-        IncludeLaunchDescription(
-            PathJoinSubstitution([FindPackageShare('sllidar_ros2'), 'launch', 'sllidar_a2m8_launch.py']),
-            launch_arguments={'serial_port': '/dev/rplidar', 'frame_id': 'laser'}.items()),
-    ])
+    # A2M8 settings measured on the Pi 2026-12-15 (PI_SETUP_LOG step 18):
+    #   Sensitivity mode (v1: near-blind in Standard), angle_compensate on.
+    #   scan_frequency only sizes the scan array (the A2 motor runs ~13.4 Hz whatever it says):
+    #   10 -> 1080 bins, ~781 returns/scan; 13 -> 720 bins, ~519 returns. 10 keeps the most points.
+    lidar = Node(package='sllidar_ros2', executable='sllidar_node', name='sllidar_node',
+                 parameters=[{'channel_type': 'serial', 'serial_port': '/dev/rplidar',
+                              'serial_baudrate': 115200, 'frame_id': 'laser', 'inverted': False,
+                              'angle_compensate': True, 'scan_mode': 'Sensitivity',
+                              'scan_frequency': 10.0}],
+                 remappings=[('scan', 'scan_raw')])
     return LaunchDescription([
         lidar,
         Node(package='laser_filters', executable='scan_to_scan_filter_chain',

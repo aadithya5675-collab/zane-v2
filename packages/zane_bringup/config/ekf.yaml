@@ -3,6 +3,7 @@
 ekf_filter_node:
   ros__parameters:
     frequency: 30.0
+    sensor_timeout: 0.2   # > one lidar period (13.4 Hz = 75 ms) plus jitter; default 1/frequency = 33 ms is shorter than a scan
     two_d_mode: true
     publish_tf: true
     map_frame: map
