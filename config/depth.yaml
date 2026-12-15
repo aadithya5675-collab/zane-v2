@@ -1,0 +1,10 @@
+# Depth model settings chosen from Pi measurements (PI_SETUP_LOG.md steps 8-15).
+# Read by the future depth node; nothing uses this file yet.
+model: ~/models/dav2_small_int8.onnx   # Depth Anything V2 Small, onnx-community dynamic int8
+input_size: 252                        # 18 x ViT patch 14
+runtime: onnxruntime                   # CPUExecutionProvider (ncnn tested slower, step 12)
+intra_op_num_threads: 2
+cpu_cores: [2, 3]                      # pin with taskset; cores 0-1 left for ROS
+session_config:
+  session.intra_op.allow_spinning: "0" # no busy-wait between frames (step 15)
+expected_fps: 2.3                      # sustained, pinned, cores 0-1 busy

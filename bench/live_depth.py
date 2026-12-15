@@ -12,6 +12,7 @@ import cv2, numpy as np, onnxruntime as ort
 
 model, size = sys.argv[1], int(sys.argv[2])
 so = ort.SessionOptions(); so.intra_op_num_threads = 4
+so.add_session_config_entry("session.intra_op.allow_spinning", "0")  # no busy-wait between frames (PI_SETUP_LOG step 15)
 sess = ort.InferenceSession(model, so, providers=["CPUExecutionProvider"])
 inp = sess.get_inputs()[0].name
 mean, std = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
