@@ -144,7 +144,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>zane rover</ti
 button{font-size:18px;padding:12px 18px;margin:4px;border:0;border-radius:6px;cursor:pointer}
 .scan{background:#2d6cdf;color:#fff}.run{background:#1f9d55;color:#fff}.stop{background:#c0392b;color:#fff}
 #st{font-size:20px;margin:10px 0}#log{white-space:pre-wrap;font-size:12px;color:#aaa}
-img{max-width:100%;border:1px solid #333;margin-top:8px}</style></head><body>
+iframe{margin-top:8px;background:#000}</style></head><body>
 <h2>zane rover</h2>
 <div><button class="scan" onclick="act('start_scan')">Start scan</button>
 <button class="stop" onclick="act('stop_scan')">Stop scan</button>
@@ -152,8 +152,8 @@ img{max-width:100%;border:1px solid #333;margin-top:8px}</style></head><body>
 <div><button class="run" onclick="if(confirm('Start the run WITH MOTORS? Clear area, someone at the E-stop.'))act('start_run')">Start run</button>
 <button class="stop" onclick="act('stop_run')">Stop run</button></div>
 <div id="st">...</div><div id="msg"></div><div id="log"></div>
-<img id="map" alt="live map appears here while scan or run is active"
- onerror="if(mapOn)setTimeout(()=>{this.src='http://'+location.hostname+':8081/?'+Date.now()},2000)">
+<div id="maphint">live map appears here while scan or run is active</div>
+<iframe id="map" style="width:700px;height:700px;border:1px solid #333;display:none"></iframe>
 <script>
 function act(a){fetch('/api/'+a,{method:'POST'}).then(()=>poll())}
 let mapOn=false;
@@ -163,9 +163,10 @@ function poll(){fetch('/api/status').then(r=>r.json()).then(s=>{
  document.getElementById('st').textContent=t;
  document.getElementById('msg').textContent=s.message;
  document.getElementById('log').textContent=s.log;
- const m=document.getElementById('map');
- if(s.mode&&!mapOn){m.src='http://'+location.hostname+':8081/?'+Date.now();mapOn=true}
- if(!s.mode&&mapOn){m.removeAttribute('src');mapOn=false}
+ const m=document.getElementById('map'), h=document.getElementById('maphint');
+ // the map view starts a few seconds after the launch; load it once it is up (iframe shows the MJPEG like a page)
+ if(s.mode&&!mapOn&&Date.now()/1000-s.since>8){m.src='http://'+location.hostname+':8081/?'+Date.now();m.style.display='block';h.style.display='none';mapOn=true}
+ if(!s.mode&&mapOn){m.src='about:blank';m.style.display='none';h.style.display='block';mapOn=false}
 })}
 setInterval(poll,1000);poll();
 </script></body></html>"""
