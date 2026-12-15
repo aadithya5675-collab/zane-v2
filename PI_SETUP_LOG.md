@@ -95,3 +95,43 @@ The Pi libcamera fork and rpicam-apps that v1 built stay installed in `/usr/loca
 - **Depth Anything V2 Small int8 @ 252** gives nearly the same result as fp32 @ 364: clean object edges and a smooth floor gradient.
 - **MiDaS v2.1 Small** gives blurred shapes with smeared object boundaries.
 - **Pick: Depth Anything V2 Small int8 @ 252×252**, about 3.3–3.8 FPS on the Pi CPU (see the timing table in step 8).
+
+### 11. Stress test (cameras and lidar unplugged), 2026-12-15
+Setup: 4 GB Pi 5, kernel 6.8.0-1068-raspi, `ondemand` governor, max 2.4 GHz, fan cooler.
+EEPROM `PSU_MAX_CURRENT=5000`. Tools: `stress-ng`, `sysbench`, `vcgencmd`.
+
+**Idle:** 50 °C, 5 V rail 4.97 V, core 0.94 A, 360 MB RAM used of 3.9 GB.
+
+**All 4 cores at 100 % for 5 min** (`stress-ng --cpu 4 --cpu-method matrixprod`):
+- Temperature plateaued at **58–60 °C**. The clock held **2400 MHz** the whole time, and `throttled=0x0` before and after.
+- 5 V rail 4.95–5.01 V (no sag). Core current 5.2–5.4 A.
+- **The cooler has about 20 °C of headroom before the 80 °C soft throttle point.**
+
+**sysbench:** CPU 2723 events/s on 1 thread and 10880 on 4 threads (a clean 4× scale-up).
+The memory test reported 45.6 GB/s, but that is mostly cache, not real RAM bandwidth.
+
+**Sustained depth model** (Depth Anything V2 Small int8, 252×252, 3 min each):
+
+| Case | FPS | median / p99 latency |
+|---|---|---|
+| A. Alone, 4 threads | 2.76 | 362 / 390 ms |
+| B. **Pinned to cores 2–3 (2 threads)**, cores 0–1 100 % busy (stand-in for ROS) | **2.58** | 387 / **390 ms** |
+| C. Not pinned, 4 threads, competing with a 2-core load | 1.47 | 673 / **1009 ms** |
+
+- **Pin the depth model to its own cores.** Pinned, it barely slows down and stays steady.
+  Unpinned and competing, it halves and stutters up to 1 s, and it would steal time from SLAM and Nav2 the same way.
+- Use `taskset -c 2,3` with 2 threads for depth, and leave cores 0–1 for ROS.
+- The sustained rate (2.6–2.8 FPS) is below the 10-run benchmark (3.3–3.8 FPS).
+  Budget for **about 2.5 FPS** in the real stack.
+
+**What Gemini suggested (agy), checked against these results:**
+- Thermal limits: 80 °C soft throttle, 85 °C hard, 90 °C shutdown.
+- `get_throttled` bits: 0x1 under-voltage, 0x2 freq capped, 0x4 throttled, 0x8 soft temp limit; 0x10000+ means it happened since boot.
+- **Overclock** `arm_freq=2800` (or 3000 with `over_voltage_delta=50000`): about 15–25 % more speed.
+  Thermals allow it (60 °C now). **Not applied:** it needs a reboot (this Pi hangs on reboot), and needs your OK.
+- `performance` governor: removes clock ramp-up delay. Not applied; it was already at 2400 MHz under load.
+- Reserving cores with `isolcpus=2,3` would be stronger than `taskset`, but needs a reboot. Not applied.
+- **ncnn** is reported faster than ONNX Runtime on the Cortex-A76. There is an ncnn port of Depth Anything V2
+  ([futz12/ncnn_dptv2](https://github.com/futz12/ncnn_dptv2), 8★). Untested.
+- **Storage:** an NVMe HAT (PCIe Gen 3, about 900 MB/s) would make rosbag recording and swap much faster than the SD card. Not needed yet.
+- Already done: zram swap, unneeded services disabled.
