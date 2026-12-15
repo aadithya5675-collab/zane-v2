@@ -1,12 +1,19 @@
-"""Everything: frames, sensors, odometry, SLAM, Nav2, exploration, drive.
+"""Everything: frames, sensors, odometry, SLAM, Nav2, exploration, drive, live map view (:8081), bag.
   ros2 launch zane_bringup run.launch.py                 # dry run, motors off
   ros2 launch zane_bringup run.launch.py motors:=true    # drives (only with permission + clear area)
 Start order is staggered so each layer finds the TF/topics it needs."""
+import os
+import time
+
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, TimerAction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+
+BAG_TOPICS = ['/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+              '/odom_rf2o', '/imu/data', '/scan', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
 def inc(pkg, name, args=None, cond=None):
@@ -20,6 +27,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('motors', default_value='false'),
         DeclareLaunchArgument('explore', default_value='true'),
+        DeclareLaunchArgument('record', default_value='true'),
         DeclareLaunchArgument('lidar_x', default_value='0.015'),
         DeclareLaunchArgument('lidar_y', default_value='-0.030'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
@@ -27,6 +35,10 @@ def generate_launch_description():
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py'),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors')}),
+        Node(package='zane_viz', executable='map_view', name='map_view'),
+        ExecuteProcess(cmd=['ros2', 'bag', 'record', '-o',
+                            os.path.expanduser(time.strftime('~/bags/run_%Y%m%d_%H%M%S'))] + BAG_TOPICS,
+                       condition=IfCondition(LaunchConfiguration('record'))),
         TimerAction(period=4.0, actions=[inc('zane_bringup', 'localization.launch.py')]),
         TimerAction(period=7.0, actions=[inc('zane_bringup', 'slam.launch.py')]),
         TimerAction(period=12.0, actions=[inc('zane_bringup', 'navigation.launch.py')]),

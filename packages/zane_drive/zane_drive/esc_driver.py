@@ -4,6 +4,7 @@ Threading: the cmd_vel subscription and the 50 Hz output timer are in separate c
 on a MultiThreadedExecutor, sharing state under a lock, so a slow callback never delays the
 other. lgpio generates the pulses in its own thread. Safety: neutral if cmd_vel stops for
 cmd_timeout_s, neutral + pulses off on shutdown, and no GPIO is touched unless enabled=true.
+allow_reverse=false (default) drops any backward linear command.
 """
 import threading
 import time
@@ -26,6 +27,7 @@ class EscDriver(Node):
             'neutral_us': 1500, 'min_offset_us': 50, 'max_offset_us': 100,
             'invert_right': True, 'invert_left': True, 'max_wheel_speed_mps': 0.15,
             'track_width_m': 0.367, 'cmd_timeout_s': 0.5, 'rate_hz': 50.0, 'arm_time_s': 1.0,
+            'allow_reverse': False,
         }
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -66,6 +68,8 @@ class EscDriver(Node):
             v, w, fresh = self._v, self._w, (now - self._last_cmd) < c['cmd_timeout_s']
         if not fresh or now - self._start < c['arm_time_s']:
             v = w = 0.0
+        if not c['allow_reverse'] and v < 0.0:
+            v = 0.0   # never drive the rover backward (operator 2026-12-15); pivots still turn one side back
         left, right = skid_mix(v, w, c['track_width_m'])
         args = (c['max_wheel_speed_mps'], c['neutral_us'], c['min_offset_us'], c['max_offset_us'])
         pr = speed_to_pulse(right, *args, c['invert_right'])

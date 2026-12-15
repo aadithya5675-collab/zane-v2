@@ -2,11 +2,13 @@
 # /opt/ros/jazzy/share/nav2_bringup/params/nav2_params.yaml; only these keys changed:
 #   bt_navigator.odom_topic -> /odometry/filtered (EKF output, no wheel encoders)
 #   controller_server: FollowPath MPPI -> Regulated Pure Pursuit (lighter on the Pi), 10 Hz, 0.12 m/s
-#   local/global costmap: robot_radius -> rover footprint (from STL, front = +x), inflation 0.45 m,
+#   local/global costmap: robot_radius -> rover footprint (from STL, front = +x), inflation 0.6 m (>= circumscribed radius 0.57, needed by Hybrid-A*), footprint_padding 0.02,
 #                         local voxel_layer -> 2D obstacle_layer (2D lidar only)
-#   planner_server.GridBased (NavFn): use_astar true (A*), allow_unknown true
+#   planner_server.GridBased: NavFn -> Smac Hybrid-A* (A* over x, y, heading). Checks the full rover
+#     footprint at every heading, so it only plans through gaps the body really fits. DUBIN = forward only.
 #   velocity_smoother: limits 0.12 m/s, 0.6 rad/s, no reverse, odom_topic /odometry/filtered
 #   collision_monitor.base_frame_id -> base_link
+#   bt_navigator: our bt_no_reverse.xml (stock tree minus BackUp); behavior_server: backup and drive_on_heading removed
 amcl:
   ros__parameters: {alpha1: 0.2, alpha2: 0.2, alpha3: 0.2, alpha4: 0.2, alpha5: 0.2, base_frame_id: base_footprint, beam_skip_distance: 0.5,
     beam_skip_error_threshold: 0.9, beam_skip_threshold: 0.3, do_beamskip: false, global_frame_id: map, lambda_short: 0.1,
@@ -28,6 +30,7 @@ bt_navigator:
     navigate_to_pose: {plugin: 'nav2_bt_navigator::NavigateToPoseNavigator'}
     navigate_through_poses: {plugin: 'nav2_bt_navigator::NavigateThroughPosesNavigator'}
     error_code_names: [compute_path_error_code, follow_path_error_code]
+    default_nav_to_pose_bt_xml: BT_NO_REVERSE
 controller_server:
   ros__parameters:
     controller_frequency: 10.0
@@ -60,7 +63,7 @@ local_costmap:
       height: 3
       resolution: 0.05
       plugins: [obstacle_layer, inflation_layer]
-      inflation_layer: {plugin: 'nav2_costmap_2d::InflationLayer', cost_scaling_factor: 3.0, inflation_radius: 0.45}
+      inflation_layer: {plugin: 'nav2_costmap_2d::InflationLayer', cost_scaling_factor: 5.0, inflation_radius: 0.6}
       static_layer: {plugin: 'nav2_costmap_2d::StaticLayer', map_subscribe_transient_local: true}
       always_send_full_costmap: true
       footprint: '[[0.31, 0.23], [0.31, -0.23], [-0.52, -0.23], [-0.52, 0.23]]'
@@ -70,6 +73,7 @@ local_costmap:
         observation_sources: scan
         scan: {topic: /scan, max_obstacle_height: 2.0, clearing: true, marking: true, data_type: LaserScan, raytrace_max_range: 3.0,
           raytrace_min_range: 0.0, obstacle_max_range: 2.5, obstacle_min_range: 0.0}
+      footprint_padding: 0.02
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -87,9 +91,10 @@ global_costmap:
         scan: {topic: /scan, max_obstacle_height: 2.0, clearing: true, marking: true, data_type: LaserScan, raytrace_max_range: 3.0,
           raytrace_min_range: 0.0, obstacle_max_range: 2.5, obstacle_min_range: 0.0}
       static_layer: {plugin: 'nav2_costmap_2d::StaticLayer', map_subscribe_transient_local: true}
-      inflation_layer: {plugin: 'nav2_costmap_2d::InflationLayer', cost_scaling_factor: 3.0, inflation_radius: 0.45}
+      inflation_layer: {plugin: 'nav2_costmap_2d::InflationLayer', cost_scaling_factor: 5.0, inflation_radius: 0.6}
       always_send_full_costmap: true
       footprint: '[[0.31, 0.23], [0.31, -0.23], [-0.52, -0.23], [-0.52, 0.23]]'
+      footprint_padding: 0.02
 map_saver:
   ros__parameters: {save_map_timeout: 5.0, free_thresh_default: 0.25, occupied_thresh_default: 0.65, map_subscribe_transient_local: true}
 planner_server:
@@ -97,7 +102,35 @@ planner_server:
     expected_planner_frequency: 20.0
     planner_plugins: [GridBased]
     costmap_update_timeout: 1.0
-    GridBased: {plugin: 'nav2_navfn_planner::NavfnPlanner', tolerance: 0.5, use_astar: true, allow_unknown: true}
+    GridBased:
+      plugin: nav2_smac_planner::SmacPlannerHybrid
+      downsample_costmap: false
+      downsampling_factor: 1
+      tolerance: 0.25
+      allow_unknown: true
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      max_planning_time: 3.0
+      motion_model_for_search: DUBIN
+      angle_quantization_bins: 72
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 3.0
+      analytic_expansion_max_cost: 200.0
+      analytic_expansion_max_cost_override: false
+      minimum_turning_radius: 0.3
+      reverse_penalty: 2.0
+      change_penalty: 0.0
+      non_straight_penalty: 1.2
+      cost_penalty: 2.0
+      retrospective_penalty: 0.015
+      lookup_table_size: 20.0
+      cache_obstacle_heuristic: false
+      debug_visualizations: false
+      use_quadratic_cost_penalty: false
+      downsample_obstacle_heuristic: true
+      allow_primitive_interpolation: false
+      smooth_path: true
+      smoother: {max_iterations: 1000, w_smooth: 0.3, w_data: 0.2, tolerance: 1.0e-10, do_refinement: true, refinement_num: 2}
 smoother_server:
   ros__parameters:
     smoother_plugins: [simple_smoother]
@@ -109,10 +142,8 @@ behavior_server:
     local_footprint_topic: local_costmap/published_footprint
     global_footprint_topic: global_costmap/published_footprint
     cycle_frequency: 10.0
-    behavior_plugins: [spin, backup, drive_on_heading, assisted_teleop, wait]
+    behavior_plugins: [spin, assisted_teleop, wait]
     spin: {plugin: 'nav2_behaviors::Spin'}
-    backup: {plugin: 'nav2_behaviors::BackUp'}
-    drive_on_heading: {plugin: 'nav2_behaviors::DriveOnHeading'}
     wait: {plugin: 'nav2_behaviors::Wait'}
     assisted_teleop: {plugin: 'nav2_behaviors::AssistedTeleop'}
     local_frame: odom

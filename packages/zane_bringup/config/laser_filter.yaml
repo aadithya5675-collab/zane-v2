@@ -1,5 +1,6 @@
 # laser_filters chain (stock LaserScanBoxFilter, see laser_filters/examples/box_filter_example.yaml).
-# Removes the rover's own body/bucket from the scan. Box = rover footprint from the STL + 1 cm.
+# Removes the rover's own body/bucket from the scan. Box = rover outline from the STL + 6 cm, as v1 found
+# (commit 6d1580f: tyres/wires return up to ~6 cm outside the outline and boxed the rover in).
 # Later (arena runs): add a second box filter in the map frame with invert: true to drop the walls.
 scan_to_scan_filter_chain:
   ros__parameters:
@@ -8,10 +9,10 @@ scan_to_scan_filter_chain:
       type: laser_filters/LaserScanBoxFilter
       params:
         box_frame: base_link
-        min_x: -0.53
-        max_x: 0.32
-        min_y: -0.24
-        max_y: 0.24
+        min_x: -0.57
+        max_x: 0.36
+        min_y: -0.29
+        max_y: 0.29
         min_z: -1.0
         max_z: 1.0
         invert: false
