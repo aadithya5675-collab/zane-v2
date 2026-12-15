@@ -15,6 +15,7 @@ import signal
 import subprocess
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LAUNCH = ['ros2', 'launch', 'zane_bringup', 'run.launch.py']
@@ -192,7 +193,7 @@ setInterval(poll,1000);poll();
 // the map view serves its latest frame as one JPEG; reload it twice a second while scan/run is active
 const mapImg=document.getElementById('map');
 mapImg.onload=()=>{mapImg.style.display='block';document.getElementById('maphint').style.display='none'};
-setInterval(()=>{if(mapOn)mapImg.src='http://'+location.hostname+':8081/latest.jpg?'+Date.now()},500);
+setInterval(()=>{if(mapOn)mapImg.src='/map.jpg?'+Date.now()},500);
 </script></body></html>"""
 
 
@@ -207,6 +208,13 @@ def make_handler(ctl):
         def do_GET(self):
             if self.path == '/api/status':
                 self._send(200, json.dumps(ctl.status()).encode(), 'application/json')
+            elif self.path.startswith('/map.jpg'):
+                # pass map_view's latest frame through this same address (some browsers block other ports)
+                try:
+                    with urllib.request.urlopen('http://127.0.0.1:8081/latest.jpg', timeout=1.0) as r:
+                        self._send(200, r.read(), 'image/jpeg')
+                except Exception:
+                    self._send(503, b'', 'text/plain')
             else:
                 self._send(200, PAGE.encode(), 'text/html; charset=utf-8')
 
