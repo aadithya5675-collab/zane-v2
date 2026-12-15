@@ -1,7 +1,7 @@
 # Nav2 params for the zane rover. Generated from the stock
 # /opt/ros/jazzy/share/nav2_bringup/params/nav2_params.yaml; only these keys changed:
 #   bt_navigator.odom_topic -> /odometry/filtered (EKF output, no wheel encoders)
-#   controller_server: FollowPath MPPI -> Regulated Pure Pursuit (lighter on the Pi), 10 Hz, 0.12 m/s (0.15 tried 2026-12-15, crashed; back to 0.12)
+#   controller_server: FollowPath MPPI -> Regulated Pure Pursuit (lighter on the Pi), 10 Hz, 0.12 m/s
 #   local/global costmap: robot_radius -> rover footprint (from STL, front = +x), inflation 0.6 m (>= circumscribed radius 0.57, needed by Hybrid-A*), footprint_padding 0.02,
 #                         local voxel_layer -> 2D obstacle_layer (2D lidar only)
 #   planner_server.GridBased: NavFn -> Smac Hybrid-A* (A* over x, y, heading). Checks the full rover

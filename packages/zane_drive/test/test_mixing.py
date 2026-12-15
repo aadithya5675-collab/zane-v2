@@ -21,16 +21,3 @@ def test_small_command_clears_deadband_and_clamps():
 def test_mix_turn_left_slows_left_wheel():
     left, right = skid_mix(0.1, 0.5, 0.367)
     assert left < 0.1 < right
-
-
-def test_fast_turn_is_equal_and_opposite_pivot():
-    left, right = skid_mix(0.1, 0.5, 0.367, pivot_threshold=0.3)
-    assert left == -right and right > 0
-    pr = speed_to_pulse(right, invert=True, **ARGS)
-    pl = speed_to_pulse(left, invert=True, **ARGS)
-    assert pr - 1500 == -(pl - 1500)   # same pulse offset, opposite direction
-
-
-def test_gentle_curve_keeps_forward_motion():
-    left, right = skid_mix(0.1, 0.1, 0.367, pivot_threshold=0.3)
-    assert left > 0 and right > 0

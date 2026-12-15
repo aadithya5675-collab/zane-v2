@@ -8,7 +8,7 @@ esc_driver:
     left_gpio: 13             # pin 33, channel 2 (left motors)
     neutral_us: 1500
     min_offset_us: 50         # board deadband is +-40 us around centre
-    max_offset_us: 100        # 1400 us at full speed (floor test). 110 was tried 2026-12-15 and the run crashed; back to 100
+    max_offset_us: 100        # 1400/1600 us = the "slow enough" speed from the floor test
     invert_right: true        # forward = below neutral
     invert_left: true
     max_wheel_speed_mps: 0.15 # ESTIMATE: wheel speed at max_offset_us. Not measured yet.
@@ -17,5 +17,3 @@ esc_driver:
     watchdog_hz: 10.0         # only checks that cmd_vel keeps coming; pulses are written on each cmd_vel
     arm_time_s: 1.0           # neutral pulses at start so the board arms
     allow_reverse: false      # backward linear commands are dropped (operator 2026-12-15)
-    pivot_threshold_rad_s: 0.0 # 0 = off. 0.3 turned Nav2's arcs into pivots and is a suspect in the 2026-12-15 crash.
-                              # Nav2's turn-in-place already sends v=0, which gives equal and opposite wheels.

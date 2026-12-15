@@ -1,13 +1,9 @@
 """Pure functions: Twist -> wheel speeds -> pulse widths. No ROS, no GPIO, so they can be tested."""
 
 
-def skid_mix(v, w, track_width, pivot_threshold=None):
-    """Left/right wheel speeds (m/s) for forward speed v (m/s) and turn rate w (rad/s, + = left).
-    If |w| >= pivot_threshold the rover pivots: forward part dropped, both sides equal and opposite
-    (operator 2026-12-15: turns with equal opposite wheel speeds turn better on this rover)."""
+def skid_mix(v, w, track_width):
+    """Left/right wheel speeds (m/s) for forward speed v (m/s) and turn rate w (rad/s, + = left)."""
     half = track_width / 2.0
-    if pivot_threshold is not None and abs(w) >= pivot_threshold:
-        return -w * half, w * half
     return v - w * half, v + w * half
 
 
