@@ -267,3 +267,24 @@ Test: int8, 252, pinned cores 2–3, cores 0–1 busy, 60 s.
   - The EKF `sensor_timeout` is 0.2 s (more than one scan period; the default 33 ms is shorter than a scan).
   - The Nav2 controller runs at 10 Hz (below the scan rate).
 - The lidar settings are now written explicitly in `sensors.launch.py` instead of relying on the upstream launch defaults.
+
+### 19. Scan filter, event-driven drive, core split (dry run, motors off), 2026-12-15
+- **Core split, checked with `taskset -cp` and `ps -o cls,rtprio`:**
+  - lidar, scan filter, IMU, IMU filter, rf2o, EKF and esc_driver run on **cores 0–1** under **SCHED_FIFO 40**.
+  - slam_toolbox, the Nav2 servers, explore and map_view run on **cores 2–3** under normal scheduling.
+- **esc_driver** is now event-driven: it writes pulses on each `/cmd_vel`, and a 10 Hz watchdog sends neutral if commands stop.
+  It no longer polls at 50 Hz.
+- **Scan filter chain:** range → self box → shadows → speckle. Measured over 40 scans each:
+
+| Topic / setting | Points per scan | Flickering beams | Isolated points per scan |
+|---|---|---|---|
+| `/scan_raw` (no filter) | 772 | 154 | 0.7 |
+| shadows 10/170°, 20 neighbours (stock example) | 649 | 259 | 0.0 |
+| shadows 10/170°, 5 neighbours | 716 | 194 | 0.0 |
+| **shadows 5/175°, 2 neighbours (chosen)** | **742** | **152** | **0.0** |
+
+- **Costmaps:**
+  - `inf_is_valid` is on, so open rays clear old cells.
+  - `observation_persistence` is 0 and footprint clearing is on.
+  - **DenoiseLayer** (minimal_group_size 2) removes single-cell ghost obstacles.
+- slam_toolbox `min_laser_range` is 0.15.
