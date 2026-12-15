@@ -11,6 +11,9 @@
 #   bt_navigator: our bt_no_reverse.xml + bt_through_poses_no_reverse.xml (stock trees minus BackUp); behavior_server: backup and drive_on_heading removed
 #   costmaps: obstacle_layer inf_is_valid true (open rays clear old cells), observation_persistence 0,
 #     footprint_clearing on; + DenoiseLayer (minimal_group_size 2) drops single-cell ghost obstacles
+#   global_costmap: static_layer (slam_toolbox /map) + inflation only. Live scans no longer mark it (Nav2 docs:
+#     with SLAM publishing /map the global ObstacleLayer is optional); it made the global view flicker.
+#     Live obstacles stay in the local costmap (obstacle + denoise), which the controller and collision checks use.
 amcl:
   ros__parameters: {alpha1: 0.2, alpha2: 0.2, alpha3: 0.2, alpha4: 0.2, alpha5: 0.2, base_frame_id: base_footprint, beam_skip_distance: 0.5,
     beam_skip_error_threshold: 0.9, beam_skip_threshold: 0.3, do_beamskip: false, global_frame_id: map, lambda_short: 0.1,
@@ -88,20 +91,12 @@ global_costmap:
       robot_base_frame: base_link
       resolution: 0.05
       track_unknown_space: true
-      plugins: [static_layer, obstacle_layer, denoise_layer, inflation_layer]
-      obstacle_layer:
-        plugin: nav2_costmap_2d::ObstacleLayer
-        enabled: true
-        observation_sources: scan
-        scan: {topic: /scan, max_obstacle_height: 2.0, clearing: true, marking: true, data_type: LaserScan, raytrace_max_range: 3.0,
-          raytrace_min_range: 0.0, obstacle_max_range: 2.5, obstacle_min_range: 0.0, inf_is_valid: true, observation_persistence: 0.0}
-        footprint_clearing_enabled: true
+      plugins: [static_layer, inflation_layer]
       static_layer: {plugin: 'nav2_costmap_2d::StaticLayer', map_subscribe_transient_local: true}
       inflation_layer: {plugin: 'nav2_costmap_2d::InflationLayer', cost_scaling_factor: 5.0, inflation_radius: 0.6}
       always_send_full_costmap: true
       footprint: '[[0.31, 0.23], [0.31, -0.23], [-0.52, -0.23], [-0.52, 0.23]]'
       footprint_padding: 0.02
-      denoise_layer: {plugin: 'nav2_costmap_2d::DenoiseLayer', enabled: true, minimal_group_size: 2, group_connectivity_type: 8}
 map_saver:
   ros__parameters: {save_map_timeout: 5.0, free_thresh_default: 0.25, occupied_thresh_default: 0.65, map_subscribe_transient_local: true}
 planner_server:

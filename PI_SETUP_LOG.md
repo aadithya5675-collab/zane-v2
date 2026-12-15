@@ -344,3 +344,18 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
 - **x = 0.0 m.** Front + back = 0.744 m, the same as the earlier test (0.745), so this is the rover's real wall-to-wall length.
   With the front bumper at x = 0.302 (STL), the lidar is at x ≈ 0.0 and the back touches at −0.44.
   So the bucket doesn't reach the STL's −0.51 in its current pose. The footprint keeps −0.52 as margin.
+
+### 23. Map flicker (rover standing still, scan mode, motors off), 2026-12-15
+- **Measured over 60 s:**
+  - slam_toolbox `/map`: 31 updates with **0 occupied cells changed**.
+  - `map→base_link`: steady within 2 cm and 0.03°.
+  - `/scan`: **125 flickering beams** and 4 mm range change from scan to scan.
+  - So the visible flicker came from the Nav2 **global costmap's ObstacleLayer**, which marked and cleared those beams every scan.
+- **Fixes, all from official configs and docs:**
+  - laser_filters `LaserArrayFilter` + `MultiChannelMedianFilterFloat`, a **5-scan per-beam median** (as in laser_filters' example).
+    Range change 4 mm → **0**; flickering beams 125 → **97**; about 150 ms delay.
+    Chain order is now range → median → self → shadows → speckle.
+    laser_filters loads `filter1, filter2…` in order, so the filters are renumbered.
+  - **Global costmap = static_layer (slam `/map`) + inflation only.** Nav2 docs: the global ObstacleLayer is optional when SLAM publishes `/map`.
+    Live obstacles stay in the **local** costmap (obstacle + denoise), which RPP's collision check and collision_monitor use.
+  - map_view: draws `/map` when there is no global costmap (scan mode), and shows live local-costmap obstacles in orange.

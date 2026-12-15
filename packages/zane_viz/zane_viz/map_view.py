@@ -2,7 +2,8 @@
 (the same idea as v1's map_view, commit 0cc76b8, but drawn from the Nav2/SLAM topics).
 
   black          -- free space            dark blue  -- unknown
-  white          -- obstacle (lethal)     pink       -- the body would touch an obstacle here
+  white          -- obstacle in the map   orange     -- live obstacle in the local costmap
+  pink           -- the body would touch an obstacle here
   red            -- inflation (cost rises near obstacles)
   green dots     -- this lidar scan       yellow     -- the planned path (/plan)
   magenta dots   -- exploration frontiers cyan box   -- the rover's real footprint, arrow = front
@@ -45,7 +46,7 @@ class MapView(Node):
         self.footprint = np.array(f, float).reshape(-1, 2)
 
         self.lock = threading.Lock()
-        self.grid = self.scan = self.path = None
+        self.grid = self.slam_map = self.local = self.scan = self.path = None
         self.frontiers = []
         self.travelled = 0.0
         self.last_xy = None
@@ -57,6 +58,8 @@ class MapView(Node):
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         g = MutuallyExclusiveCallbackGroup()
         self.create_subscription(OccupancyGrid, '/global_costmap/costmap', self._grid, latched, callback_group=g)
+        self.create_subscription(OccupancyGrid, '/map', self._slam_map, latched, callback_group=g)
+        self.create_subscription(OccupancyGrid, '/local_costmap/costmap', self._local, 10, callback_group=g)
         self.create_subscription(Path, '/plan', self._path, 10, callback_group=g)
         self.create_subscription(LaserScan, '/scan', self._scan, qos_profile_sensor_data, callback_group=g)
         self.create_subscription(MarkerArray, '/explore/frontiers', self._frontiers, 10, callback_group=g)
@@ -69,6 +72,14 @@ class MapView(Node):
     def _grid(self, m):
         with self.lock:
             self.grid = m
+
+    def _slam_map(self, m):
+        with self.lock:
+            self.slam_map = m
+
+    def _local(self, m):
+        with self.lock:
+            self.local = m
 
     def _path(self, m):
         with self.lock:
@@ -102,6 +113,9 @@ class MapView(Node):
             self.last_xy = (rx, ry)
         with self.lock:
             grid, scan, path, fr = self.grid, self.scan, self.path, list(self.frontiers)
+            local = self.local
+            if grid is None:   # scan mode (no Nav2): draw slam_toolbox's map instead
+                grid = self.slam_map
         size = int(self.view * self.scale)
         img = np.zeros((size, size, 3), np.uint8)
         c, s = math.cos(ryaw), math.sin(ryaw)
@@ -130,6 +144,16 @@ class MapView(Node):
             pr = np.array(px(o.x - so * res, o.y + co * res), float) - p0
             M = np.array([[pc[0], pr[0], p0[0]], [pc[1], pr[1], p0[1]]], np.float32)
             img = cv2.warpAffine(colour, M, (size, size), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
+
+        if local is not None:   # live obstacles the controller sees right now (local costmap), orange
+            li = local.info
+            ld = np.asarray(local.data, np.int16).reshape(li.height, li.width)
+            rows, cols = np.nonzero(ld >= 100)
+            lyaw = yaw_of(li.origin.orientation)
+            cl, sl = math.cos(lyaw), math.sin(lyaw)
+            for rr_, cc_ in zip(rows, cols):
+                gx, gy = (cc_ + 0.5) * li.resolution, (rr_ + 0.5) * li.resolution
+                cv2.circle(img, px(li.origin.position.x + cl * gx - sl * gy, li.origin.position.y + sl * gx + cl * gy), 2, (0, 140, 255), -1)
 
         for r in (1, 2):   # 1 m and 2 m rings round the rover
             cv2.circle(img, px(rx, ry), int(r * self.scale), (50, 50, 50), 1)
@@ -161,7 +185,7 @@ class MapView(Node):
 
         txt = f'x {rx:+.2f} y {ry:+.2f} m  heading {math.degrees(ryaw):+.0f} deg  travelled {self.travelled:.2f} m'
         cv2.putText(img, txt, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-        cv2.putText(img, 'white obstacle  pink body-would-touch  red inflation  blue unknown  green scan  yellow path',
+        cv2.putText(img, 'white map obstacle  orange live obstacle  pink body-touch  red inflation  blue unknown  green scan  yellow path',
                     (8, size - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (200, 200, 200), 1)
         ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:

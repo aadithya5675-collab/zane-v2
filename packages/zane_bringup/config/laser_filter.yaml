@@ -1,6 +1,6 @@
 # laser_filters chain for the RPLIDAR A2M8, /scan_raw -> /scan. All stock laser_filters plugins; values from
 # laser_filters/examples (shadow, speckle, range) unless noted. Order as commonly recommended:
-# range -> self box -> shadows (edge/mixed pixels) -> speckle (isolated points).
+# range -> 5-scan median -> self box -> shadows (edge/mixed pixels) -> speckle (isolated points).
 # Measured on the Pi 2026-12-15 before filtering: 121 of 1080 beams flicker (seen in 5-50 % of scans),
 # ~2 isolated points per scan, stable-beam jitter 3 mm.
 scan_to_scan_filter_chain:
@@ -15,6 +15,25 @@ scan_to_scan_filter_chain:
         lower_replacement_value: .nan
         upper_replacement_value: .inf  # 'nothing here' -> lets the costmap clear along the ray
     filter2:
+      name: median_time
+      type: laser_filters/LaserArrayFilter
+      # Per-beam median over the last 5 scans (stock median_spatial_filter_example.yaml uses this filter).
+      # Measured on the Pi 2026-12-15 (rover still): scan-to-scan range change 4 mm -> 0,
+      # flickering beams 125 -> 97. Costs ~150 ms of delay (= 2 cm at 0.12 m/s).
+      params:
+        range_filter_chain:
+          filter1:
+            name: median
+            type: filters/MultiChannelMedianFilterFloat
+            params:
+              number_of_observations: 5
+        intensity_filter_chain:
+          filter1:
+            name: median
+            type: filters/MultiChannelMedianFilterFloat
+            params:
+              number_of_observations: 5
+    filter3:
       name: self_filter
       type: laser_filters/LaserScanBoxFilter
       # The rover's own body/bucket: outline from the STL + 6 cm, as v1 found (commit 6d1580f:
@@ -28,7 +47,7 @@ scan_to_scan_filter_chain:
         min_z: -1.0
         max_z: 1.0
         invert: false
-    filter3:
+    filter4:
       name: shadows
       type: laser_filters/ScanShadowsFilter
       # Mixed pixels at object edges (the beam half on the object, half on the background) give fake points
@@ -40,7 +59,7 @@ scan_to_scan_filter_chain:
         max_angle: 175.0
         neighbors: 2
         window: 1
-    filter4:
+    filter5:
       name: speckle
       type: laser_filters/LaserScanSpeckleFilter
       # Isolated single returns. Stock speckle_filter_example.yaml except max_range 2.0 -> 8.0 (whole range).
