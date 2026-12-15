@@ -1,0 +1,206 @@
+"""Rover dashboard on http://<pi>:8080/ : five buttons and the live map (map_view on :8081).
+
+  Start scan  - sensors, odometry, SLAM and the map view. Motors OFF, no Nav2, no exploration.
+  Stop scan   - stops it.
+  Reset scan  - stops and starts the scan again, so the map starts empty.
+  Start run   - the full stack WITH MOTORS (asks for confirmation in the browser).
+  Stop run    - stops everything, then sets both motor pins to neutral and switches the pulses off.
+
+Only one of scan/run can be active. Actions run one at a time in a worker thread, so the page stays
+responsive while a stop takes a few seconds. Not a ROS node: it only starts and stops `ros2 launch`.
+"""
+import json
+import os
+import signal
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LAUNCH = ['ros2', 'launch', 'zane_bringup', 'run.launch.py']
+MODES = {
+    'scan': LAUNCH + ['motors:=false', 'nav:=false', 'explore:=false'],
+    'run': LAUNCH + ['motors:=true'],
+}
+# processes of ours that must be gone after a stop (matched on the command line)
+OURS = ('/opt/ros/jazzy/lib/', '/zane-v2/install/', 'ros2 launch zane_bringup', 'ros2 bag record')
+LOG = '/tmp/zane_dashboard_launch.log'
+
+
+def neutral_pins(chip=4, pins=(12, 13), neutral=1500):
+    """Both motor channels to neutral, then pulses off. Same as the manual stop used in testing."""
+    try:
+        import lgpio
+    except ImportError:
+        return 'lgpio missing'
+    h = lgpio.gpiochip_open(chip)
+    try:
+        for p in pins:
+            lgpio.gpio_claim_output(h, p, 0)
+            lgpio.tx_servo(h, p, neutral, 50)
+        time.sleep(0.3)
+        for p in pins:
+            lgpio.tx_servo(h, p, 0)
+            lgpio.gpio_write(h, p, 0)
+    finally:
+        lgpio.gpiochip_close(h)
+    return 'pins neutral, pulses off'
+
+
+def leftover_pids(me=None):
+    me = me or os.getpid()
+    out = subprocess.run(['ps', '-u', str(os.getuid()), '-o', 'pid=,cmd='], capture_output=True, text=True).stdout
+    pids = []
+    for line in out.splitlines():
+        pid, _, cmd = line.strip().partition(' ')
+        if pid.isdigit() and int(pid) != me and 'zane_dashboard' not in cmd and any(k in cmd for k in OURS):
+            pids.append(int(pid))
+    return pids
+
+
+class Controller:
+    def __init__(self):
+        self.proc = None
+        self.mode = None
+        self.since = None
+        self.busy = threading.Lock()
+        self.message = 'idle'
+
+    def status(self):
+        alive = self.proc is not None and self.proc.poll() is None
+        tail = ''
+        if os.path.exists(LOG):
+            with open(LOG, errors='replace') as f:
+                lines = [ln for ln in f.read().splitlines()[-400:]
+                         if any(k in ln for k in ('MOTORS', 'Managed nodes are active', 'Begin navigating',
+                                                  'no valid path', 'died', 'ERROR', 'map view on'))]
+                tail = '\n'.join(ln[-160:] for ln in lines[-8:])
+        return {'mode': self.mode if alive else None, 'since': self.since if alive else None,
+                'busy': self.busy.locked(), 'message': self.message, 'log': tail}
+
+    def _start(self, mode):
+        if self.proc is not None and self.proc.poll() is None:
+            self.message = f'{self.mode} is already running: stop it first'
+            return
+        log = open(LOG, 'w')
+        self.proc = subprocess.Popen(MODES[mode], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        self.mode, self.since = mode, time.time()
+        self.message = f'{mode} started'
+
+    def _stop(self):
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGINT)   # lets esc_driver send neutral itself
+            except ProcessLookupError:
+                pass
+            try:
+                self.proc.wait(15)
+            except subprocess.TimeoutExpired:
+                pass
+        for sig, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 1)):
+            pids = leftover_pids()
+            if not pids:
+                break
+            for p in pids:
+                try:
+                    os.kill(p, sig)
+                except ProcessLookupError:
+                    pass
+            time.sleep(wait)
+        pins = neutral_pins()
+        left = leftover_pids()
+        self.proc, self.mode, self.since = None, None, None
+        self.message = f'stopped ({pins})' + (f'; still running: {left}' if left else '')
+
+    def do(self, action):
+        def work():
+            with self.busy:
+                if action == 'start_scan':
+                    self._start('scan')
+                elif action == 'stop_scan':
+                    if self.mode == 'run':
+                        self.message = 'the run is active: use Stop run'
+                        return
+                    self._stop()
+                elif action == 'reset_scan':
+                    if self.mode == 'run':
+                        self.message = 'the run is active: use Stop run'
+                        return
+                    self._stop()
+                    self._start('scan')
+                    self.message = 'scan restarted with an empty map'
+                elif action == 'start_run':
+                    self._start('run')
+                elif action == 'stop_run':
+                    self._stop()
+        if self.busy.locked():
+            self.message = 'busy, try again in a moment'
+            return
+        threading.Thread(target=work, daemon=True).start()
+
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>zane rover</title>
+<style>body{font-family:sans-serif;background:#111;color:#eee;margin:16px}
+button{font-size:18px;padding:12px 18px;margin:4px;border:0;border-radius:6px;cursor:pointer}
+.scan{background:#2d6cdf;color:#fff}.run{background:#1f9d55;color:#fff}.stop{background:#c0392b;color:#fff}
+#st{font-size:20px;margin:10px 0}#log{white-space:pre-wrap;font-size:12px;color:#aaa}
+img{max-width:100%;border:1px solid #333;margin-top:8px}</style></head><body>
+<h2>zane rover</h2>
+<div><button class="scan" onclick="act('start_scan')">Start scan</button>
+<button class="stop" onclick="act('stop_scan')">Stop scan</button>
+<button class="scan" onclick="act('reset_scan')">Reset scan</button></div>
+<div><button class="run" onclick="if(confirm('Start the run WITH MOTORS? Clear area, someone at the E-stop.'))act('start_run')">Start run</button>
+<button class="stop" onclick="act('stop_run')">Stop run</button></div>
+<div id="st">...</div><div id="msg"></div><div id="log"></div>
+<img id="map" alt="live map appears here while scan or run is active">
+<script>
+function act(a){fetch('/api/'+a,{method:'POST'}).then(()=>poll())}
+let mapOn=false;
+function poll(){fetch('/api/status').then(r=>r.json()).then(s=>{
+ let t=s.mode?('ACTIVE: '+s.mode.toUpperCase()+' for '+Math.round(Date.now()/1000-s.since)+' s'):'nothing running';
+ if(s.busy)t+=' (working...)';
+ document.getElementById('st').textContent=t;
+ document.getElementById('msg').textContent=s.message;
+ document.getElementById('log').textContent=s.log;
+ const m=document.getElementById('map');
+ if(s.mode&&!mapOn){m.src='http://'+location.hostname+':8081/?'+Date.now();mapOn=true}
+ if(!s.mode&&mapOn){m.removeAttribute('src');mapOn=false}
+})}
+setInterval(poll,1000);poll();
+</script></body></html>"""
+
+
+def make_handler(ctl):
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, body, ctype):
+            self.send_response(code)
+            self.send_header('Content-Type', ctype)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == '/api/status':
+                self._send(200, json.dumps(ctl.status()).encode(), 'application/json')
+            else:
+                self._send(200, PAGE.encode(), 'text/html; charset=utf-8')
+
+        def do_POST(self):
+            action = self.path.rsplit('/', 1)[-1]
+            if action not in ('start_scan', 'stop_scan', 'reset_scan', 'start_run', 'stop_run'):
+                return self._send(404, b'unknown action', 'text/plain')
+            ctl.do(action)
+            self._send(200, b'ok', 'text/plain')
+
+        def log_message(self, *a):
+            pass
+    return H
+
+
+def main(port=8080):
+    ctl = Controller()
+    print(f'dashboard on http://0.0.0.0:{port}/', flush=True)
+    ThreadingHTTPServer(('0.0.0.0', port), make_handler(ctl)).serve_forever()
+
+
+if __name__ == '__main__':
+    main()

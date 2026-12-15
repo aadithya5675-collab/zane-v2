@@ -38,6 +38,7 @@ def generate_launch_description():
         DeclareLaunchArgument('motors', default_value='false'),
         DeclareLaunchArgument('explore', default_value='true'),
         DeclareLaunchArgument('record', default_value='true'),
+        DeclareLaunchArgument('nav', default_value='true'),   # false = scan mode: sensors, odometry, SLAM, map view only
         DeclareLaunchArgument('lidar_x', default_value='0.0'),
         DeclareLaunchArgument('lidar_y', default_value='0.038'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
@@ -52,7 +53,8 @@ def generate_launch_description():
                        condition=IfCondition(LaunchConfiguration('record'))),
         TimerAction(period=4.0, actions=[inc('zane_bringup', 'localization.launch.py')]),
         TimerAction(period=7.0, actions=[on_nav_cores('slam.launch.py')]),
-        TimerAction(period=12.0, actions=[on_nav_cores('navigation.launch.py')]),
+        TimerAction(period=12.0, actions=[on_nav_cores('navigation.launch.py',
+                                                       IfCondition(LaunchConfiguration('nav')))]),
         TimerAction(period=25.0, actions=[on_nav_cores('explore.launch.py',
                                                        IfCondition(LaunchConfiguration('explore')))]),
     ])
