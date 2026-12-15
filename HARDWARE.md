@@ -27,6 +27,10 @@ From the [brochure](https://www.technobotix.in/ElectroCraze_20D-BD_v2_Brochure.p
   Leave cable 3 (invert) unconnected.
 - BEC is 6 V / 300 mA. **Do not connect its red wire to the Pi.** Ground must still be shared.
 - There are no forward/reverse/brake settings to program, and no LVC is documented.
+- **Direction (floor test, 2026-12-15):** both channels at **1600 µs drove all wheels in reverse**,
+  so on this wiring **forward is below 1500 µs and reverse is above**, the same inversion as the old rover.
+  Both sides reversed together, so left and right are not mirrored.
+  The test used `lgpio.tx_servo` on gpiochip4, GPIO 12/13, 50 Hz: 1 s at 1500 µs, 2 s at 1600, then back to 1500 and the signal off.
 
 ## Drive motors
 
