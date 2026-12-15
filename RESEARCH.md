@@ -7,8 +7,8 @@ Nothing has been built or run yet. Every "USE" below still has to pass a bench t
 
 - **Walls** may not be used for mapping, navigation or collision avoidance, and we have to *prove* that to the judges.
   So wall points get cropped out of the scan before anything else sees it.
-- **Random start pose and heading.** The robot must work out where it is and which way it faces.
-  Up to 4 ArUco/AprilTag markers are allowed on the start-zone frame (≤ 60 cm high; one may go on the start-zone wall).
+- **Start pose (updated rule, 2026-12-15):** ArUco/AprilTag markers are **not allowed**.
+  Instead we place the rover in the start zone facing the direction we choose, so the initial pose is known by placement.
 - **Cameras:** 0 cameras = 120 pts, 1 = 60, 2 = 0. **Use one camera at most.**
 - **No "point and traverse"** for the 300-pt travel autonomy: the route has to come from detecting obstacles and planning.
 - **Banned:** compasses (MPU6050 has no magnetometer, so this is fine), GPS, ultrasonic sensors, touch sensors, pneumatic tyres.
@@ -89,7 +89,6 @@ All 7 videos resolve (Articulated Robotics ×5, Adaptive AgroTech, The Construct
 |---|---|---|
 | Odometry without encoders | [MAPIRlab/rf2o_laser_odometry](https://github.com/MAPIRlab/rf2o_laser_odometry) (`ros2` branch) | 2D lidar odometry. Source build on Jazzy is unverified |
 | Remove walls from the scan | [ros-perception/laser_filters](https://github.com/ros-perception/laser_filters) | `box_filter` in the arena frame keeps only points inside the arena shrunk by about 0.3 m |
-| Initial pose and heading | [christianrauch/apriltag_ros](https://github.com/christianrauch/apriltag_ros) or [pal-robotics/aruco_ros](https://github.com/pal-robotics/aruco_ros) | Jazzy apt. Markers on the start-zone frame |
 | PWM on Pi 5 | [Pioreactor/rpi_hardware_pwm](https://github.com/Pioreactor/rpi_hardware_pwm) | `dtoverlay=pwm-2chan`: GPIO 12/13/18/19 are the 4 hardware channels. v1 saw this fail; re-test |
 | cmd_vel → ESC | Write our own (~50 lines) | No encoder-less PWM skid-steer driver exists |
 | Full Lunabotics stack to learn from | [PurdueLunabotics/purdue_lunabotics](https://github.com/PurdueLunabotics/purdue_lunabotics) | Behavior, nav, SLAM, perception; built for a Jetson |
@@ -98,9 +97,10 @@ All 7 videos resolve (Articulated Robotics ×5, Adaptive AgroTech, The Construct
 ## Known risks
 
 - **Sparse scene.** Once the walls are cropped, the lidar sees only about 3 boulders and the column.
-  Scan matching may drift. Mitigations: the gyro carries heading, and re-sighting the start markers corrects position.
-- **Chicken and egg.** Cropping the walls by arena box needs a pose, and the pose needs the markers.
-  So localize from the markers first, then start the filter.
+  Scan matching may drift, and with no markers there is no absolute fix after the start.
+  Mitigations: the gyro carries heading, and slam_toolbox loop closure on the boulders and column when they are re-seen.
+- **Wall crop needs a pose.** The arena box filter works in the arena frame, so it relies on the start pose from placement
+  plus odometry. If odometry drifts, the crop drifts with it; keep the crop margin generous (about 0.3 m).
 - **Depth on Pi CPU** is slow: about 1 FPS for Depth Anything V2 in plain PyTorch.
   ONNX/ncnn timings are unknown, so we will benchmark before committing to it.
   Craters may be better served by the ToF plus a ground-plane check.

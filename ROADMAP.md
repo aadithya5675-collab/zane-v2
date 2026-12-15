@@ -6,7 +6,7 @@ Custom code is allowed only where no maintained package does the job; each such 
 Target: Raspberry Pi 5, Ubuntu 24.04, ROS 2 Jazzy `ros-base`.
 
 ## Stage 0: Bring-up, one sensor at a time
-- Flash Ubuntu 24.04 and install ROS 2 Jazzy ros-base from the official debs.
+- Keep the Pi's current OS (no reflash). First check which OS and ROS distro it runs, and that Jazzy packages install on it.
 - Fix the power problem first: the Pi needs a 5 V / 5 A supply that holds up under load.
 - Each sensor runs on its upstream driver:
   - `sllidar_ros2` (A2M8, Sensitivity mode)
@@ -25,9 +25,10 @@ Target: Raspberry Pi 5, Ubuntu 24.04, ROS 2 Jazzy `ros-base`.
 - `laser_filters` crops the walls. Then `rf2o_laser_odometry` gives velocity, and the `robot_localization` EKF fuses it with the gyro yaw rate.
 - **Done when:** a 3 m drive and a 90° turn each come out within a set error, measured with a tape. That limit is set on the day.
 
-## Stage 3: Start pose from markers
-- Use `apriltag_ros` or `aruco_ros` on the start-zone markers to get the arena-frame pose and heading.
-- **Done when:** from random start headings, the estimated heading is within ±5°.
+## Stage 3: Start pose by placement
+- Markers are not allowed. We place the rover at a known spot and heading in the start zone; that pose is a launch parameter
+  that seeds the EKF and slam_toolbox. (Custom: a few lines in the launch file.)
+- **Done when:** placed by hand 5 times, the robot's arena-frame pose in RViz matches the tape-measured placement within ±5 cm / ±3°.
 
 ## Stage 4: Map and plan
 - `slam_toolbox` maps the cropped scan, and Nav2 plans around boulders and the column to the excavation zone.
