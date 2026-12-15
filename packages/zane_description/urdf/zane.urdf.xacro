@@ -6,7 +6,7 @@
   <xacro:arg name="lidar_x" default="0.015"/>
   <xacro:arg name="lidar_y" default="-0.030"/>
   <xacro:arg name="lidar_z" default="0.27"/>
-  <xacro:arg name="lidar_yaw" default="0.0"/>
+  <xacro:arg name="lidar_yaw" default="-0.908"/>  <!-- -52 deg, hand test 2026-12-15 -->
 
   <link name="base_link">
     <visual>
