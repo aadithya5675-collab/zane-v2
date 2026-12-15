@@ -1,4 +1,6 @@
-# Depth model settings chosen from Pi measurements (PI_SETUP_LOG.md steps 8-15).
+# LOCKED: best optimized depth mode for the Pi 5 (measured 2026-12-15, PI_SETUP_LOG.md steps 8-15).
+# Reuse as-is. Change only with a new measurement that beats it, logged in PI_SETUP_LOG.md.
+# Also locked: stock clock (no overclock, step 14), zram on, unused services off (step 3).
 # Read by the future depth node; nothing uses this file yet.
 model: ~/models/dav2_small_int8.onnx   # Depth Anything V2 Small, onnx-community dynamic int8
 input_size: 252                        # 18 x ViT patch 14

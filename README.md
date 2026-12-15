@@ -13,3 +13,10 @@ colcon build --symlink-install --cmake-args "-DCMAKE_CXX_FLAGS=-include array"  
 ```
 
 `src/` is not committed (see `.gitignore`); `zane.repos` pins what goes in it.
+
+## Locked settings
+
+- **Depth:** [`config/depth.yaml`](config/depth.yaml) is the best mode measured on the Pi 5.
+  It uses Depth Anything V2 Small int8 at 252 px on ONNX Runtime, 2 threads pinned to cores 2–3, with spinning off, and runs at about 2.3 FPS.
+  Reuse it as is; [PI_SETUP_LOG.md](PI_SETUP_LOG.md) has the measurements behind it.
+- **Pi:** stock 2.4 GHz (the overclock made depth slower), zram swap, unused services disabled.
