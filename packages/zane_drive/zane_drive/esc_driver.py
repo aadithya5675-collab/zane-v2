@@ -1,9 +1,12 @@
 """ROS 2 node: /cmd_vel -> two servo-pulse channels for the ElectroCraze 20D-BD v2.
 
-Threading: the cmd_vel subscription and the 50 Hz output timer are in separate callback groups
-on a MultiThreadedExecutor, sharing state under a lock, so a slow callback never delays the
-other. lgpio generates the pulses in its own thread. Safety: neutral if cmd_vel stops for
-cmd_timeout_s, neutral + pulses off on shutdown, and no GPIO is touched unless enabled=true.
+Event-driven (operator 2026-12-15, RTOS-style instead of a polling loop):
+- each /cmd_vel message writes the new pulse widths at once (no waiting for a loop tick);
+- lgpio keeps generating the 50 Hz pulse train by itself between commands;
+- a slow watchdog only checks that commands keep coming, and sends neutral if they stop.
+The subscription and the watchdog are in separate callback groups on a MultiThreadedExecutor and
+share state under a lock. Safety: neutral during arming, neutral if cmd_vel stops for cmd_timeout_s,
+neutral + pulses off on shutdown, no GPIO touched unless enabled=true.
 allow_reverse=false (default) drops any backward linear command.
 """
 import threading
@@ -26,7 +29,7 @@ class EscDriver(Node):
             'enabled': False, 'gpio_chip': 4, 'right_gpio': 12, 'left_gpio': 13,
             'neutral_us': 1500, 'min_offset_us': 50, 'max_offset_us': 100,
             'invert_right': True, 'invert_left': True, 'max_wheel_speed_mps': 0.15,
-            'track_width_m': 0.367, 'cmd_timeout_s': 0.5, 'rate_hz': 50.0, 'arm_time_s': 1.0,
+            'track_width_m': 0.367, 'cmd_timeout_s': 0.5, 'watchdog_hz': 10.0, 'arm_time_s': 1.0,
             'allow_reverse': False,
         }
         for k, v in p.items():
@@ -34,8 +37,6 @@ class EscDriver(Node):
         self.cfg = {k: self.get_parameter(k).value for k in p}
 
         self._lock = threading.Lock()
-        self._v = 0.0
-        self._w = 0.0
         self._last_cmd = 0.0
         self._start = time.monotonic()
         self._sent = None
@@ -52,43 +53,52 @@ class EscDriver(Node):
             self.get_logger().info('dry run: motors disabled, publishing pulses on esc/pulse_us only')
 
         self._pub = self.create_publisher(Int32MultiArray, 'esc/pulse_us', 10)
+        n = self.cfg['neutral_us']
+        self._apply(n, n)   # arm: neutral straight away
         self.create_subscription(Twist, 'cmd_vel', self._on_cmd, 10,
                                  callback_group=MutuallyExclusiveCallbackGroup())
-        self.create_timer(1.0 / self.cfg['rate_hz'], self._on_timer,
+        self.create_timer(1.0 / self.cfg['watchdog_hz'], self._watchdog,
                           callback_group=MutuallyExclusiveCallbackGroup())
 
-    def _on_cmd(self, msg):
-        with self._lock:
-            self._v, self._w = msg.linear.x, msg.angular.z
-            self._last_cmd = time.monotonic()
-
-    def _on_timer(self):
-        c, now = self.cfg, time.monotonic()
-        with self._lock:
-            v, w, fresh = self._v, self._w, (now - self._last_cmd) < c['cmd_timeout_s']
-        if not fresh or now - self._start < c['arm_time_s']:
-            v = w = 0.0
+    def _pulses(self, v, w):
+        c = self.cfg
         if not c['allow_reverse'] and v < 0.0:
-            v = 0.0   # never drive the rover backward (operator 2026-12-15); pivots still turn one side back
+            v = 0.0   # never drive the rover backward; pivots still turn one side back
         left, right = skid_mix(v, w, c['track_width_m'])
         args = (c['max_wheel_speed_mps'], c['neutral_us'], c['min_offset_us'], c['max_offset_us'])
-        pr = speed_to_pulse(right, *args, c['invert_right'])
-        pl = speed_to_pulse(left, *args, c['invert_left'])
-        if (pr, pl) != self._sent:
-            self._write(pr, pl)
-            self._sent = (pr, pl)
-            self._pub.publish(Int32MultiArray(data=[pr, pl]))
+        return speed_to_pulse(right, *args, c['invert_right']), speed_to_pulse(left, *args, c['invert_left'])
 
-    def _write(self, right_us, left_us):
+    def _on_cmd(self, msg):
+        now = time.monotonic()
+        if now - self._start < self.cfg['arm_time_s']:
+            return   # still arming: stay at neutral
+        with self._lock:
+            self._last_cmd = now
+            self._apply(*self._pulses(msg.linear.x, msg.angular.z))
+
+    def _watchdog(self):
+        n = self.cfg['neutral_us']
+        with self._lock:
+            stale = time.monotonic() - self._last_cmd > self.cfg['cmd_timeout_s']
+            if stale and self._sent != (n, n):
+                self._apply(n, n)
+
+    def _apply(self, right_us, left_us):
+        """Write only on change. Callers hold the lock (or are in __init__)."""
+        if (right_us, left_us) == self._sent:
+            return
         if self._gpio is not None:
             self._lg.tx_servo(self._gpio, self.cfg['right_gpio'], right_us, 50)
             self._lg.tx_servo(self._gpio, self.cfg['left_gpio'], left_us, 50)
+        self._sent = (right_us, left_us)
+        self._pub.publish(Int32MultiArray(data=[right_us, left_us]))
 
     def stop(self):
         if self._gpio is None:
             return
         n = self.cfg['neutral_us']
-        self._write(n, n)
+        with self._lock:
+            self._apply(n, n)
         time.sleep(0.3)
         for pin in (self.cfg['right_gpio'], self.cfg['left_gpio']):
             self._lg.tx_servo(self._gpio, pin, 0)

@@ -3,6 +3,7 @@
   ros2 launch zane_bringup run.launch.py motors:=true    # drives (only with permission + clear area)
 Start order is staggered so each layer finds the TF/topics it needs."""
 import os
+import sys
 import time
 
 from launch import LaunchDescription
@@ -12,6 +13,9 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
+sys.path.insert(0, os.path.dirname(__file__))
+from common import NAV_CPUS  # noqa: E402
+
 BAG_TOPICS = ['/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_rf2o', '/imu/data', '/scan', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
@@ -20,6 +24,12 @@ def inc(pkg, name, args=None, cond=None):
     return IncludeLaunchDescription(
         PathJoinSubstitution([FindPackageShare(pkg), 'launch', name]),
         launch_arguments=(args or {}).items(), condition=cond)
+
+
+def on_nav_cores(launch_file, cond=None):
+    """Start a layer as its own `ros2 launch` under taskset, so all of its nodes inherit cores 2-3."""
+    return ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'launch', 'zane_bringup', launch_file],
+                          output='screen', condition=cond)
 
 
 def generate_launch_description():
@@ -35,13 +45,13 @@ def generate_launch_description():
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py'),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors')}),
-        Node(package='zane_viz', executable='map_view', name='map_view'),
-        ExecuteProcess(cmd=['ros2', 'bag', 'record', '-o',
+        Node(package='zane_viz', executable='map_view', name='map_view', prefix=f'taskset -c {NAV_CPUS}'),
+        ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'bag', 'record', '-o',
                             os.path.expanduser(time.strftime('~/bags/run_%Y%m%d_%H%M%S'))] + BAG_TOPICS,
                        condition=IfCondition(LaunchConfiguration('record'))),
         TimerAction(period=4.0, actions=[inc('zane_bringup', 'localization.launch.py')]),
-        TimerAction(period=7.0, actions=[inc('zane_bringup', 'slam.launch.py')]),
-        TimerAction(period=12.0, actions=[inc('zane_bringup', 'navigation.launch.py')]),
-        TimerAction(period=25.0, actions=[inc('zane_bringup', 'explore.launch.py',
-                                              cond=IfCondition(LaunchConfiguration('explore')))]),
+        TimerAction(period=7.0, actions=[on_nav_cores('slam.launch.py')]),
+        TimerAction(period=12.0, actions=[on_nav_cores('navigation.launch.py')]),
+        TimerAction(period=25.0, actions=[on_nav_cores('explore.launch.py',
+                                                       IfCondition(LaunchConfiguration('explore')))]),
     ])

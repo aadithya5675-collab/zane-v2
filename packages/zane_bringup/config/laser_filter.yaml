@@ -1,12 +1,24 @@
-# laser_filters chain (stock LaserScanBoxFilter, see laser_filters/examples/box_filter_example.yaml).
-# Removes the rover's own body/bucket from the scan. Box = rover outline from the STL + 6 cm, as v1 found
-# (commit 6d1580f: tyres/wires return up to ~6 cm outside the outline and boxed the rover in).
-# Later (arena runs): add a second box filter in the map frame with invert: true to drop the walls.
+# laser_filters chain for the RPLIDAR A2M8, /scan_raw -> /scan. All stock laser_filters plugins; values from
+# laser_filters/examples (shadow, speckle, range) unless noted. Order as commonly recommended:
+# range -> self box -> shadows (edge/mixed pixels) -> speckle (isolated points).
+# Measured on the Pi 2026-12-15 before filtering: 121 of 1080 beams flicker (seen in 5-50 % of scans),
+# ~2 isolated points per scan, stable-beam jitter 3 mm.
 scan_to_scan_filter_chain:
   ros__parameters:
     filter1:
+      name: range
+      type: laser_filters/LaserScanRangeFilter
+      params:
+        use_message_range_limits: false
+        lower_threshold: 0.15          # below this the A2M8 reads noise
+        upper_threshold: 8.0           # triangulation scatter grows with range; arena is 9 x 5 m
+        lower_replacement_value: .nan
+        upper_replacement_value: .inf  # 'nothing here' -> lets the costmap clear along the ray
+    filter2:
       name: self_filter
       type: laser_filters/LaserScanBoxFilter
+      # The rover's own body/bucket: outline from the STL + 6 cm, as v1 found (commit 6d1580f:
+      # tyres and wires return up to ~6 cm outside the outline and boxed the rover in).
       params:
         box_frame: base_link
         min_x: -0.57
@@ -16,3 +28,22 @@ scan_to_scan_filter_chain:
         min_z: -1.0
         max_z: 1.0
         invert: false
+    filter3:
+      name: shadows
+      type: laser_filters/ScanShadowsFilter
+      # Mixed pixels at object edges (the beam half on the object, half on the background) give fake points
+      # in the gap behind the edge. Stock values from shadow_filter_example.yaml.
+      params:
+        min_angle: 10.0
+        max_angle: 170.0
+        neighbors: 20
+        window: 1
+    filter4:
+      name: speckle
+      type: laser_filters/LaserScanSpeckleFilter
+      # Isolated single returns. Stock speckle_filter_example.yaml except max_range 2.0 -> 8.0 (whole range).
+      params:
+        filter_type: 0
+        max_range: 8.0
+        max_range_difference: 0.1
+        filter_window: 2

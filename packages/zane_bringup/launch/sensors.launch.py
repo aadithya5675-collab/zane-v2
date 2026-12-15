@@ -7,7 +7,7 @@ from launch import LaunchDescription
 from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import cfg  # noqa: E402
+from common import RT_PREFIX, cfg  # noqa: E402
 
 
 def generate_launch_description():
@@ -20,15 +20,15 @@ def generate_launch_description():
                               'serial_baudrate': 115200, 'frame_id': 'laser', 'inverted': False,
                               'angle_compensate': True, 'scan_mode': 'Sensitivity',
                               'scan_frequency': 10.0}],
-                 remappings=[('scan', 'scan_raw')])
+                 remappings=[('scan', 'scan_raw')], prefix=RT_PREFIX)
     return LaunchDescription([
         lidar,
         Node(package='laser_filters', executable='scan_to_scan_filter_chain',
              parameters=[cfg('laser_filter.yaml')],
-             remappings=[('scan', 'scan_raw'), ('scan_filtered', 'scan')]),
+             remappings=[('scan', 'scan_raw'), ('scan_filtered', 'scan')], prefix=RT_PREFIX),
         Node(package='ros2_mpu6050', executable='ros2_mpu6050', name='mpu6050_sensor',
-             parameters=[cfg('imu.yaml')]),
+             parameters=[cfg('imu.yaml')], prefix=RT_PREFIX),
         Node(package='imu_complementary_filter', executable='complementary_filter_node',
              name='complementary_filter_gain_node', parameters=[cfg('imu_filter.yaml')],
-             remappings=[('imu/data_raw', 'imu/mpu6050')]),
+             remappings=[('imu/data_raw', 'imu/mpu6050')], prefix=RT_PREFIX),
     ])
