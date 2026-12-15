@@ -22,8 +22,11 @@ MODES = {
     'scan': LAUNCH + ['motors:=false', 'nav:=false', 'explore:=false'],
     'run': LAUNCH + ['motors:=true'],
 }
-# processes of ours that must be gone after a stop (matched on the command line)
-OURS = ('/opt/ros/jazzy/lib/', '/zane-v2/install/', 'ros2 launch zane_bringup', 'ros2 bag record')
+# processes of ours that must be gone after a stop. Matched on the PROGRAM being run (first argument, or the
+# script after python3/taskset), never on text anywhere in the command line: that once matched an SSH shell
+# whose command merely mentioned these paths and killed it (2026-12-15).
+OUR_PROGRAM_DIRS = ('/opt/ros/jazzy/lib/', '/home/zane/zane-v2/install/')
+OUR_ROS2_VERBS = (('launch', 'zane_bringup'), ('bag', 'record'), ('run', 'zane_'))
 LOG = '/tmp/zane_dashboard_launch.log'
 
 
@@ -47,13 +50,30 @@ def neutral_pins(chip=4, pins=(12, 13), neutral=1500):
     return 'pins neutral, pulses off'
 
 
+def is_ours(cmd):
+    """True for ROS programs this dashboard starts; False for shells, ssh, editors, the dashboard itself."""
+    args = cmd.split()
+    while args and os.path.basename(args[0]) in ('taskset', 'chrt', 'python3') or (args and args[0].startswith('-')):
+        args = args[1:]
+        while args and (args[0].startswith('-') or args[0].replace(',', '').isdigit()):   # taskset -c 0,1 / chrt -f 40
+            args = args[1:]
+    if not args or 'zane_dashboard' in args[0]:
+        return False
+    prog = args[0]
+    if prog.startswith(OUR_PROGRAM_DIRS):
+        return True
+    if os.path.basename(prog) == 'ros2' and len(args) >= 3:
+        return any(args[1] == v and args[2].startswith(p) for v, p in OUR_ROS2_VERBS)
+    return False
+
+
 def leftover_pids(me=None):
     me = me or os.getpid()
     out = subprocess.run(['ps', '-u', str(os.getuid()), '-o', 'pid=,cmd='], capture_output=True, text=True).stdout
     pids = []
     for line in out.splitlines():
         pid, _, cmd = line.strip().partition(' ')
-        if pid.isdigit() and int(pid) != me and 'zane_dashboard' not in cmd and any(k in cmd for k in OURS):
+        if pid.isdigit() and int(pid) != me and is_ours(cmd):
             pids.append(int(pid))
     return pids
 

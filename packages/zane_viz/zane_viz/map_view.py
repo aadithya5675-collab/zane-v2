@@ -7,7 +7,10 @@
   red            -- inflation (cost rises near obstacles)
   green dots     -- this lidar scan       yellow     -- the planned path (/plan)
   magenta dots   -- exploration frontiers cyan box   -- the rover's real footprint, arrow = front
-View follows the rover (front up). Threads: ROS callbacks on a MultiThreadedExecutor, drawing on
+The map stays fixed in the start frame (map x = the rover's heading at start, drawn up; y = left) and the
+view only scrolls to keep the rover in view, as v1's map view did; the rover's outline rotates instead.
+(Front-up made the whole map swing left/right on every turn, 2026-12-15.) Scans are drawn with the
+rover pose at the scan's own timestamp so they do not smear during turns. Threads: ROS callbacks on a MultiThreadedExecutor, drawing on
 its own timer, HTTP in its own thread, so a slow browser never delays ROS.
 """
 import math
@@ -94,8 +97,8 @@ class MapView(Node):
         with self.lock:
             self.frontiers = pts
 
-    def _tf2d(self, target, source):
-        t = self.tf.lookup_transform(target, source, Time())
+    def _tf2d(self, target, source, stamp=None):
+        t = self.tf.lookup_transform(target, source, Time() if stamp is None else Time.from_msg(stamp))
         tr = t.transform
         return tr.translation.x, tr.translation.y, yaw_of(tr.rotation)
 
@@ -120,10 +123,8 @@ class MapView(Node):
         img = np.zeros((size, size, 3), np.uint8)
         c, s = math.cos(ryaw), math.sin(ryaw)
 
-        def px(x, y):   # map frame -> pixel, rover at 60 % down, its front up
-            dx, dy = x - rx, y - ry
-            fx, ly = c * dx + s * dy, -s * dx + c * dy
-            return int(size / 2 - ly * self.scale), int(size * 0.6 - fx * self.scale)
+        def px(x, y):   # map frame -> pixel: map x up, map y left, rover in the middle (no rotation)
+            return int(size / 2 - (y - ry) * self.scale), int(size / 2 - (x - rx) * self.scale)
 
         if grid is not None:
             info = grid.info
@@ -160,7 +161,10 @@ class MapView(Node):
 
         if scan is not None:
             try:
-                lx, ly, lyaw = self._tf2d('map', scan.header.frame_id)
+                try:
+                    lx, ly, lyaw = self._tf2d('map', scan.header.frame_id, scan.header.stamp)
+                except Exception:
+                    lx, ly, lyaw = self._tf2d('map', scan.header.frame_id)
                 rr = np.asarray(scan.ranges, np.float32)
                 a = scan.angle_min + np.arange(len(rr)) * scan.angle_increment
                 ok = np.isfinite(rr) & (rr > scan.range_min)

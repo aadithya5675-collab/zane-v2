@@ -359,3 +359,22 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   - **Global costmap = static_layer (slam `/map`) + inflation only.** Nav2 docs: the global ObstacleLayer is optional when SLAM publishes `/map`.
     Live obstacles stay in the **local** costmap (obstacle + denoise), which RPP's collision check and collision_monitor use.
   - map_view: draws `/map` when there is no global costmap (scan mode), and shows live local-costmap obstacles in orange.
+
+### 24. "Map jumps left and right": diagnosis from the run bags, 2026-12-15
+`bench/jump_check.py`-style check (on the Pi, `~/jump_check.py`) of tonight's runs (bags copied to the laptop under `bags/`, git-ignored):
+
+| Run | Length | Odometry path | slam_toolbox map→odom: jumps >1° or >5 cm | Largest step |
+|---|---|---|---|---|
+| 19:11:19 | 201 s | 1.14 m | 0 | 0.0° / 0.00 m |
+| 19:15:04 | 62 s | 0.08 m | 0 | 0.0° / 0.00 m |
+| 19:17:55 | 69 s | 0.27 m | 0 | 0.0° / 0.00 m |
+| 19:19:37 | 51 s | 0.79 m | 0 | 0.8° / 0.02 m |
+
+- **The map itself did not jump.** slam_toolbox corrected by at most 0.8°. No backward cmd_vel in any run.
+- **The jumping came from the live view.** It kept the rover's front up, so every turn rotated the whole map left and right on screen.
+  v1's map view kept the start frame fixed and only scrolled.
+- **Fixes:**
+  - map_view now draws in the fixed start frame (map x up), scrolls with the rover, and rotates the rover outline instead of the map.
+  - Scans are drawn with the pose at the scan's own timestamp.
+  - Dashboard: the stop now matches only the ROS programs it starts (by program path, not by text in the command line).
+    It had killed an SSH shell that merely mentioned those paths.
