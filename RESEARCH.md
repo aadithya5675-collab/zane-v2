@@ -105,3 +105,67 @@ All 7 videos resolve (Articulated Robotics ×5, Adaptive AgroTech, The Construct
   ONNX/ncnn timings are unknown, so we will benchmark before committing to it.
   Craters may be better served by the ToF plus a ground-plane check.
 - **Ask the judges early** whether cropping walls in software counts as "not using walls".
+
+## Gemini research round 1 (2026-12-15), checked
+
+Six questions went to Gemini via `agy -p`. Every repo it cited was then checked with the GitHub API.
+What Gemini got wrong or couldn't back up is marked.
+
+### Lidar odometry in a sparse arena
+- **slam_toolbox cannot be the only odometry.** It needs an `odom → base_link` transform from somewhere else.
+  So Stage 2 must produce odometry before Stage 4 can map.
+- **rf2o** ([MAPIRlab](https://github.com/MAPIRlab/rf2o_laser_odometry), 503★, last push 2024-01).
+  Gemini called issue #43 a Jazzy build bug. In fact it is a user stuck on "Waiting for laser_scans" (a topic/config problem).
+  A Jazzy build is still untested.
+- **Alternative:** [AlexKaravaev/ros2_laser_scan_matcher](https://github.com/AlexKaravaev/ros2_laser_scan_matcher) (88★, 2025-08).
+  It has open Jazzy build-failure issues #16 and #19 (#19 is a fix PR).
+- **KISS-ICP** v1.3.0 (2026-04-26) supports Jazzy, but it is built for 3D; on a single 2D ring it is likely degenerate.
+- **Agreed plan:** the scan matcher constrains x/y, and the gyro yaw rate constrains heading, fused in the EKF.
+  Gemini's EKF config is a starting point. Gemini and our own risk list agree that sparse scenes are the weak spot.
+  Stage 2 has to measure the drift.
+- **Gemini's suggestion of visual odometry** as a backup: noted, not planned yet. It costs CPU and the one camera.
+
+### Depth and craters on Pi 5 CPU
+- Gemini says Depth Anything V2 Small runs at about 2–5 FPS with ONNX Runtime. **It gave no source for that number.**
+  The only measured figure we have is about 1.1 FPS in PyTorch. Benchmark it ourselves.
+- ONNX weights for Depth Anything V2 Small exist on Hugging Face as `onnx-community/depth-anything-v2-small-ONNX`.
+  The export tool is [fabio-sim/Depth-Anything-ONNX](https://github.com/fabio-sim/Depth-Anything-ONNX) (450★).
+  There is also an ncnn port, [futz12/ncnn_dptv2](https://github.com/futz12/ncnn_dptv2) (8★).
+- MiDaS small is a fallback. [isl-org/MiDaS](https://github.com/isl-org/MiDaS) is archived.
+- **Useful idea:** use the ToF reading as the scale anchor. Its spot on the ground gives true distance,
+  which turns relative depth into metres. Then fit a ground plane with RANSAC: points below the plane are craters, points above are rocks.
+- There is no ready ROS 2 package for this. It is a custom node (ONNX Runtime, 256 px, 4 threads), so Stage 5 accepts custom code here.
+
+### PWM, pot ADC and BTS7960 on Pi 5
+- The Pi 5 has 4 hardware PWM channels: GPIO 12/13/18/19 are channels 0–3.
+  Gemini says all four need `dtoverlay=pwm-4chan` or two pwm-2chan overlays with pin parameters.
+  Check `/boot/firmware/overlays/` on the Pi for which ones exist.
+- The pwmchip number differs per kernel (often `pwmchip2`). Find it with `ls -l /sys/class/pwm/`.
+- Gemini says the RP1 clock bug that hit v1 ("failed to get clock rate") was fixed in later 6.6 kernels.
+  **Unverified.** Check the Pi's kernel version in Stage 0.
+- Library: `rpi-hardware-pwm` for ESCs and servos. lgpio/gpiozero software PWM (about 1 kHz) for the BTS7960 RPWM/LPWM.
+  pigpio and RPi.GPIO do not work on Pi 5.
+- **Pot:** an ADS1115 on I2C bus 1 at 0x48, with the pot on 3.3 V and GND and the wiper on A0.
+  This answers the open ADC question in HARDWARE.md, if we buy one.
+
+### Drivers
+- MPU6050: [kimsniper/ros2_mpu6050](https://github.com/kimsniper/ros2_mpu6050) (21★, pushed 2026-11, C++, has a calibration tool) is newer than hiwad-aziz.
+  Try it first.
+- VL53L0X: no maintained ROS 2 I2C driver exists. It will be a small custom rclpy node publishing `sensor_msgs/Range` on `/dev/i2c-5`.
+- Gemini says the Pi 5 I2C controller handles clock stretching properly, so v1's lockups point to wiring, pull-ups or power.
+
+### Nav2 on sand
+- **Controller:** Regulated Pure Pursuit first, because it is light. Try MPPI only if CPU allows.
+  The MPPI 45 % speed-up claim is real (Nav2 PR #4174).
+- **Craters:** the ToF and camera detections must be published as a PointCloud2 into a costmap obstacle layer.
+- **KeepoutFilter** stops *driving* near the walls but not *sensing* them. The laser_filters crop is still required.
+- Run Nav2 as composed nodes to save CPU, and fit the Pi 5 active cooler.
+
+### Competition code to learn from
+| Repo | Checked | Use |
+|---|---|---|
+| [College-of-DuPage-Lunabotics/lunabot_ros](https://github.com/College-of-DuPage-Lunabotics/lunabot_ros) | 19★, pushed 2026-10, **has a `jazzy` branch** | Best layout reference: bringup / config / nav action servers / msgs. Their sensors (Livox 3D, RealSense) differ |
+| [PurdueLunabotics/purdue_lunabotics](https://github.com/PurdueLunabotics/purdue_lunabotics) | see above | Stall/current protection for dig and dump |
+| [KJdotIO/innex1-rover](https://github.com/KJdotIO/innex1-rover) | 9★, archived 2026-06, Humble | Small Python mission manager and Nav2 collision-monitor config |
+| [chicagoedt/Lunabotics_2025](https://github.com/chicagoedt/Lunabotics_2025) | 2★, 2025-01 | Skip |
+| "NASA-Lunabotics-UHCL-Lunar-Hawks" org | **does not exist** (Gemini error) | — |
