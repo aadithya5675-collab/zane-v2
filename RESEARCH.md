@@ -220,8 +220,9 @@ Nine questions went to `agy -p`, one per component. Where Gemini contradicts our
 - Fix jitter with hardware PWM (sysfs / `rpi-hardware-pwm`), or offload to a PCA9685 or RP2040 if the RP1 PWM misbehaves.
 - **Lift pot:** ADS1115 (0x48) or ADS1015 on I2C. Python polling gives about 100–250 Hz, which is plenty.
   Control is bang-bang with hysteresis (±2–5 % of travel). Add limit switches in the motor line at both ends.
-- If the lift motor gets no separate driver, one option is a brushed RC ESC on GPIO 18 (1500 µs = stop).
-  **Waiting on the team to say how the lift is actually wired.**
+- **Lift motor driver: IBT-2 (BTS7960)** (confirmed by the team 2026-12-15). Drive it with lgpio/gpiozero PWM
+  (about 1 kHz) on RPWM for one direction and LPWM for the other, with R_EN/L_EN high.
+  It needs **two PWM pins plus enables**, not one servo signal. Pin assignment is still open.
 
 ### Power, E-stop, energy logger
 - **Pi 5 supply:** Pololu D36V50F5 (5 V, 5.5 A; product page checked) or an adjustable buck trimmed to 5.15 V,

@@ -12,7 +12,7 @@ Pin numbers are physical header pins.
 | [Pi Camera 3 Wide NoIR](https://robu.in/product/raspberry-pi-camera-3-noir-wide/) | CSI ribbon | — |
 | [ElectroCraze 20D-BD v2](https://www.technobotix.in/products/c2b1c06ae4/1781252000021226071) ch 1 (2 right motors) | servo PWM | 32 signal, 34 GND |
 | ElectroCraze 20D-BD v2 ch 2 (2 left motors) | servo PWM | 33 signal, 34 GND |
-| Lift servo (custom, see below) | BTS driver | 12 signal |
+| Lift servo (custom, see below) | IBT-2 (BTS7960) driver | 12 signal (other IBT-2 pins: open question) |
 | [Tilt servo, 60 kg·cm metal gear](https://robu.in/product/ultra-torque-quarter-scale-60kgcm-metal-gear-servo-motor/) | PWM | 35 signal |
 | Battery | LiPo 3S 3500 mAh | — |
 
@@ -36,8 +36,8 @@ Four motors, two per side, each side on one ESC (skid steer).
 ## Lift servo (DC motor converted to servo)
 
 - Started as a [Stemedu digital steering servo](https://www.amazon.in/Stemedu-Digital-Steering-Upgraded-Crawler/dp/B0DK6TJ8DF).
-  Its DC motor and potentiometer were removed; its two motor terminals now go to a
-  BTS motor driver, which drives a 100 RPM DC motor.
+  Its DC motor and potentiometer were removed; its two motor terminals now go to an
+  **IBT-2 (BTS7960) motor driver**, which drives a 100 RPM DC motor.
 - The motor turns a 14-tooth gear, which drives a 72-tooth gear (5.14 : 1). The output shaft
   winds a cable spool that pulls the lift.
 - A 10 kΩ potentiometer on the gear train reads position. It turns only about 2–2.5 rotations
@@ -49,5 +49,4 @@ Four motors, two per side, each side on one ESC (skid steer).
 ## Open questions
 
 - Which ADC reads the lift potentiometer (the Pi has no analog input)?
-- Which pins drive the BTS direction/enable inputs, besides pin 12?
-- ESC type: bidirectional (1500 µs neutral)? On the old rover the ESC direction was inverted.
+- The IBT-2 has RPWM, LPWM, R_EN and L_EN inputs. Pin 12 is one of them; which pins are the others?
