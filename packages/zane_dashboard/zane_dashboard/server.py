@@ -152,7 +152,8 @@ img{max-width:100%;border:1px solid #333;margin-top:8px}</style></head><body>
 <div><button class="run" onclick="if(confirm('Start the run WITH MOTORS? Clear area, someone at the E-stop.'))act('start_run')">Start run</button>
 <button class="stop" onclick="act('stop_run')">Stop run</button></div>
 <div id="st">...</div><div id="msg"></div><div id="log"></div>
-<img id="map" alt="live map appears here while scan or run is active">
+<img id="map" alt="live map appears here while scan or run is active"
+ onerror="if(mapOn)setTimeout(()=>{this.src='http://'+location.hostname+':8081/?'+Date.now()},2000)">
 <script>
 function act(a){fetch('/api/'+a,{method:'POST'}).then(()=>poll())}
 let mapOn=false;
