@@ -193,3 +193,30 @@ The memory test reported 45.6 GB/s, but that is mostly cache, not real RAM bandw
   The cause is not found. Neither the governor nor a capped clock explains it.
   The short 10-run benchmark is the noisiest, so trust the sustained numbers.
 - **Planning number for the rover stack: about 2.3 FPS** for depth on 2 pinned cores.
+
+### 15. Final optimization pass (Gemini via agy, given our measured results)
+Gemini's suggestions, each checked on the Pi or marked as untested.
+Test: int8, 252, pinned cores 2–3, cores 0–1 busy, 60 s.
+
+| Suggestion | Result on the Pi |
+|---|---|
+| Baseline (2 threads, `ORT_ENABLE_ALL`) | 2.35 FPS, p99 435 ms |
+| Intra-op spinning off (`session.intra_op.allow_spinning=0`) | 2.38 FPS, p99 426 ms. **Tiny gain, steadier.** It also frees the cores when idle, so use it in the rover node |
+| XNNPACK execution provider | ✗ **Not in the pip wheel**: ORT 1.31.1 offers only `CPUExecutionProvider` and `AzureExecutionProvider` (Gemini said it was included). It fell back to the CPU provider on 1 thread, giving 1.83 FPS |
+| 252×252 input | Already optimal (18 × the ViT patch size of 14) |
+| Transparent hugepages | Currently `madvise`. Not changed (it would need a persistent sysctl setting); untested |
+| Disable ASLR for repeatable benchmarks | For benchmarking only, not the rover. Untested |
+
+**Gemini's explanations (plausible, unverified):**
+- Overclock slowdown: RAM and the fabric stay at a fixed clock, so a faster CPU just waits longer on memory.
+  The boot-time voltage and timing points change, and a runtime clock cap doesn't reset them.
+  This matches what we saw in steps 13–14.
+- Boot-to-boot variance: memory-layout randomization (ASLR), page placement, hugepage compaction.
+
+**Real options left, not tried (each is a decision for you):**
+1. **Static QDQ int8 quantization** (per-channel, calibrated on our own sand frames) instead of the downloaded dynamic-int8 model.
+   Expected to be faster on this CPU because activations aren't quantized at run time. Needs a calibration set of about 100 frames.
+2. **Hailo-8L AI HAT+ (about $70):** reported Depth Anything V2 Small at about 21.6 FPS (arXiv), a distilled variant at about 27 FPS,
+   and `scdepthv3` at 30+ FPS end-to-end. **Roughly 10× our CPU rate.** Not verified on our Pi.
+3. Coral USB: **skip**. It can't run ViT models like Depth Anything.
+4. Smaller CNN depth models (FastDepth, Lite-Mono): Gemini guesses 10–25 FPS on Pi 5 CPU with **no measured source**. Would need testing.
