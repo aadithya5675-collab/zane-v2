@@ -1,0 +1,13 @@
+# Simple run mode (operator 2026-12-15): forward, turn toward the open side when blocked, never reverse.
+forward_avoid:
+  ros__parameters:
+    forward_speed: 0.12     # m/s -> 1400 us with esc.yaml (the approved slow speed)
+    turn_rate: 0.6          # rad/s sign only matters: esc_driver turns on the spot at pivot_offset_us
+    half_width: 0.23        # rover half width (STL 0.45 m)
+    side_margin: 0.05       # strip ahead = body width + 5 cm each side
+    front_x: 0.31           # front bumper ahead of base_link (STL)
+    stop_distance: 0.45     # look this far past the bumper
+    swing_radius: 0.60      # back half: bucket corners sweep ~0.57 m from the centre when pivoting
+    front_swing_radius: 0.42 # front half: front corners sweep ~0.39 m
+    side_window: 1.5        # compare left/right free space within this radius
+    max_range: 3.0

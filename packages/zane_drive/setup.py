@@ -7,8 +7,9 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/zane_drive']),
         ('share/zane_drive', ['package.xml']),
-        ('share/zane_drive/config', ['config/esc.yaml']),
+        ('share/zane_drive/config', ['config/esc.yaml', 'config/forward_avoid.yaml']),
     ],
     install_requires=['setuptools'],
-    entry_points={'console_scripts': ['esc_driver = zane_drive.esc_driver:main']},
+    entry_points={'console_scripts': ['esc_driver = zane_drive.esc_driver:main',
+                                    'forward_avoid = zane_drive.forward_avoid:main']},
 )

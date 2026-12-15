@@ -14,7 +14,7 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import NAV_CPUS  # noqa: E402
+from common import NAV_CPUS, RT_PREFIX  # noqa: E402
 
 BAG_TOPICS = ['/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_rf2o', '/imu/data', '/scan', '/plan', '/tf', '/tf_static', '/explore/frontiers']
@@ -39,6 +39,7 @@ def generate_launch_description():
         DeclareLaunchArgument('explore', default_value='true'),
         DeclareLaunchArgument('record', default_value='true'),
         DeclareLaunchArgument('nav', default_value='true'),   # false = scan mode: sensors, odometry, SLAM, map view only
+        DeclareLaunchArgument('simple', default_value='false'),   # true = forward + lidar avoid (no Nav2, no costmaps)
         DeclareLaunchArgument('lidar_x', default_value='0.0'),
         DeclareLaunchArgument('lidar_y', default_value='0.038'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
@@ -47,6 +48,10 @@ def generate_launch_description():
         inc('zane_bringup', 'sensors.launch.py'),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors')}),
         Node(package='zane_viz', executable='map_view', name='map_view', prefix=f'taskset -c {NAV_CPUS}'),
+        TimerAction(period=8.0, actions=[Node(
+            package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
+            parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml'])],
+            prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
         # --max-cache-size 0: write every message straight to disk (the crash bag of 2026-12-15 was 0 bytes).
         ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'bag', 'record', '--max-cache-size', '0', '-o',
                             os.path.expanduser(time.strftime('~/bags/run_%Y%m%d_%H%M%S'))] + BAG_TOPICS,

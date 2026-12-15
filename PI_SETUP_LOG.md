@@ -390,3 +390,14 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
     The gyro still ends the turn via Nav2.
   - RPP `rotate_to_heading_min_angle` 0.6 → 0.785 rad (45°): turns on the spot only for big heading errors.
   - explore `planner_frequency` 0.3 → 0.1: a new frontier at most every 10 s.
+
+### 26. Simple run mode: forward + lidar avoid (no Nav2/costmaps), 2026-12-15
+- **Run 20:21:29:** 2.26 m in 123 s; 32 % moving / 61 % turning; 1230° of rotation asked, 142° turned (12 %), even at 100 µs pivots.
+- **Per operator:** costmaps and the planner are removed from **Start run**. New `zane_drive/forward_avoid` node:
+  - Each `/scan`: if any point is in the strip ahead (body width + 5 cm, out to 0.45 m past the bumper), turn on the spot
+    toward the side with fewer close points. Keep that turn direction until the strip is clear, then drive forward (1400 µs).
+  - **Never reverses.** If something is where the body would sweep while turning (back half within 0.60 m, front half within 0.42 m), it waits.
+  - Decision logic is in `zane_drive/avoid.py` (pure, 5 tests). The node only converts scan points to the rover frame.
+- `pivot_offset_us` 100 → **120** (turn speed up a little).
+- The dashboard's Start run now launches `motors:=true nav:=false explore:=false simple:=true`.
+  SLAM, odometry and the map view still run, so the map and distance travelled are still shown. The Nav2 explore mode stays available from the command line.

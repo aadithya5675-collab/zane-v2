@@ -3,7 +3,8 @@
   Start scan  - sensors, odometry, SLAM and the map view. Motors OFF, no Nav2, no exploration.
   Stop scan   - stops it.
   Reset scan  - stops and starts the scan again, so the map starts empty.
-  Start run   - the full stack WITH MOTORS (asks for confirmation in the browser).
+  Start run   - WITH MOTORS: drive forward, turn toward open space when the lidar sees something ahead
+                (forward_avoid). Asks for confirmation in the browser.
   Stop run    - stops everything, then sets both motor pins to neutral and switches the pulses off.
 
 Only one of scan/run can be active. Actions run one at a time in a worker thread, so the page stays
@@ -21,7 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LAUNCH = ['ros2', 'launch', 'zane_bringup', 'run.launch.py']
 MODES = {
     'scan': LAUNCH + ['motors:=false', 'nav:=false', 'explore:=false'],
-    'run': LAUNCH + ['motors:=true'],
+    # simple run (operator 2026-12-15): forward + lidar avoid, no Nav2/costmaps/exploration
+    'run': LAUNCH + ['motors:=true', 'nav:=false', 'explore:=false', 'simple:=true'],
 }
 # processes of ours that must be gone after a stop. Matched on the PROGRAM being run (first argument, or the
 # script after python3/taskset), never on text anywhere in the command line: that once matched an SSH shell
