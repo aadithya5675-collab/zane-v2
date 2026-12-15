@@ -231,3 +231,22 @@ Test: int8, 252, pinned cores 2–3, cores 0–1 busy, 60 s.
 - **ESC (GPIO 12/13):** not driven. Hardware PWM overlay is still commented out in `config.txt`; `/sys/class/pwm` shows pwmchip0/1.
   **Motor tests wait for the team's OK and a clear area.**
 - All test nodes were stopped afterwards.
+
+### 17. Explore stack: calibration and dry run (motors off), 2026-12-15
+- **IMU calibration:** `ros2_mpu6050_calibrate` with the rover still. Gyro bias x −1.29, y −1.22, z −0.045 °/s.
+  This went into `zane_bringup/config/imu.yaml`. Gravity is kept on z.
+- **Lidar yaw:** −52° (hand in front seen at +52°). Checked with a hand on the left, which came out at 97°.
+- **IMU sign:** a hand-turned 90° left turn read +88.1°, with about 0.01 °/s drift at rest.
+- **Dry run** `ros2 launch zane_bringup run.launch.py motors:=false`:
+  - First attempt: the Nav2 nodes crashed. The generated `nav2.yaml` contained a YAML alias, which rcl can't parse.
+    It was rewritten without aliases. Second attempt: all nodes up, and `Managed nodes are active`.
+  - Rates: `/scan_raw` 12.7 Hz, `/scan` (self-filtered) 13.3, `/imu/data` 90, `/odom_rf2o` 11.2, `/odometry/filtered` 30 Hz.
+  - slam_toolbox `/map` was 182×162 cells at 0.05 m. TF `map→base_link` was present and steady at 0 (rover still).
+  - explore_lite picked frontiers. Nav2 planned with A* (e.g. "navigating from (0,0) to (−0.54, −2.76)"),
+    and the controller sent `/cmd_vel` (a spin-right command, angular z −0.1).
+  - `esc_driver` (dry) would have sent **right 1553 / left 1447 µs**: left wheels forward, right backward.
+    That is a correct right pivot given forward is below 1500.
+  - "Failed to make progress" and "Spin exceeded time" are expected while the motors are off (the rover can't move).
+  - At start the EKF warned it missed its 30 Hz deadline a few times, while all nodes were starting (load average about 6).
+  - CPU: rf2o about 36 % of a core; Nav2 nodes about 9 % each. RAM 0.8 / 3.9 GB. 49 °C, `throttled=0x0`.
+  - Stopped cleanly afterwards.
