@@ -37,6 +37,53 @@ The Pi libcamera fork and rpicam-apps that v1 built stay installed in `/usr/loca
   Check its screen or LEDs. To undo the camera change, put the SD card in a PC and copy `config.txt.bak-20261215` over `config.txt`.
   If the ribbon cable is in the CAM0 port, the overlay line should be `dtoverlay=imx708,cam0`.
 
-### Not started yet
-- Lidar + SLAM packages (`apt-packages.txt`, `zane.repos`). Lidar is seen on USB: CP210x at `/dev/ttyUSB0`.
-- Depth model benchmark.
+- The Pi was back after a power cycle by the team. dmesg then showed `imx708 11-001a: failed to read chip id` (nothing on CAM1).
+  The camera is in **CAM0**, so the line is now `dtoverlay=imx708,cam0`.
+
+### 6. ROS packages and upstream builds: done
+- Repo copied to the Pi at `~/zane-v2` (pushed over SSH; the Pi has no GitHub access).
+- All of `apt-packages.txt` installed.
+- `vcs import src < zane.repos` then `colcon build`. All 3 build, but two problems in `ros2_mpu6050` needed working around:
+  - `fatal error: i2c/smbus.h` → install `libi2c-dev` (added to `apt-packages.txt`).
+  - `std::array … incomplete type` (missing `#include <array>` upstream) → build with
+    `--cmake-args "-DCMAKE_CXX_FLAGS=-include array"`. The upstream source is not edited.
+
+### 7. Lidar + SLAM: done (bench test, rover standing still)
+- udev rule from `sllidar_ros2/scripts/rplidar.rules` installed, giving `/dev/rplidar`.
+- `ros2 launch sllidar_ros2 sllidar_a2m8_launch.py serial_port:=/dev/rplidar`:
+  health OK, firmware 1.28, **Sensitivity mode** (upstream default for A2M8), 8 kHz, 16 m max, `/scan` at **13 Hz**.
+- Chain run for 25 s:
+  - nodes: lidar + `static_transform_publisher base_link→laser` (identity, temporary) + `rf2o_laser_odometry.launch.py` + `slam_toolbox online_async_launch.py`
+  - `/odom_rf2o` at 13 Hz.
+  - `/map` built at 0.05 m, 170×238 cells.
+  - `map→base_link` held at 1 cm / 3° while standing still.
+  - CPU: rf2o 18 %, lidar 9 %, slam_toolbox 9 % of one core.
+- Temporary for this test only: slam_toolbox's default base frame is `base_footprint`, so a static `base_link→base_footprint` was published too.
+  The real laser mounting transform (v1 had the lidar mounted 180°) still needs measuring on the new chassis.
+
+### 8. Depth models on Pi CPU: done (timing)
+`bench/depth_bench.py`, ONNX Runtime 1.31, still image, 10 runs each, median:
+
+| Model | Input | 4 threads | 2 threads |
+|---|---|---|---|
+| MiDaS v2.1 Small | 256×256 (fixed) | **137 ms (7.3 FPS)** | 212 ms (4.7 FPS) |
+| Depth Anything V2 Small int8 | 252×252 | 262 ms (3.8 FPS) | 304 ms (3.3 FPS) |
+| Depth Anything V2 Small int8 | 364×364 | 701 ms (1.4 FPS) | 769 ms (1.3 FPS) |
+| Depth Anything V2 Small int8 | 518×518 | 1784 ms (0.6 FPS) | 1873 ms (0.5 FPS) |
+| Depth Anything V2 Small fp32 | 252×252 | 327 ms (3.1 FPS) | 469 ms (2.1 FPS) |
+| Depth Anything V2 Small fp32 | 364×364 | 807 ms (1.2 FPS) | 1090 ms (0.9 FPS) |
+| Depth Anything V2 Small fp32 | 518×518 | 2002 ms (0.5 FPS) | 2564 ms (0.4 FPS) |
+
+- Temperature went from 49 to 59 °C during the run, with no throttling.
+- **Best fit for the Pi:**
+  - **Depth Anything V2 Small int8 at 252×252, 2 threads (3.3 FPS)** leaves 2 cores for SLAM and Nav2.
+  - MiDaS v2.1 Small is twice as fast (4.7 FPS on 2 threads) and is the fallback if 3 FPS is too slow.
+  - 518×518 is too slow on this CPU.
+- Not yet done: comparing depth *quality* on real sand frames. That needs the Pi Cam working.
+- Models are in `~/models/` on the Pi. The two Depth Anything files came from the v1 archive and are the onnx-community export.
+  MiDaS came from the isl-org v2_1 release.
+
+### 9. Pi Camera on CAM0: blocked
+- Rebooted to apply `dtoverlay=imx708,cam0`. **The Pi again did not come back after a software reboot**
+  (no SSH for more than 5 minutes); the first reboot today did the same.
+  So `systemctl reboot` seems to hang on this Pi. Power-cycle it, then check `rpicam-hello --list-cameras`.

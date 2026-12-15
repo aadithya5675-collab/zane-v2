@@ -10,3 +10,4 @@ ros-jazzy-teleop-twist-keyboard
 ros-jazzy-twist-mux
 ros-jazzy-yasmin
 ros-jazzy-rmw-cyclonedds-cpp
+libi2c-dev
