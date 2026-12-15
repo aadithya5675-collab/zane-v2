@@ -4,6 +4,7 @@ decision per filtered scan (/scan, ~13 Hz), published as /cmd_vel for esc_driver
 Logic is in avoid.decide (unit-tested); this file only converts the scan to rover-frame points."""
 import math
 
+import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.executors import ExternalShutdownException
@@ -21,8 +22,8 @@ class ForwardAvoid(Node):
         super().__init__('forward_avoid')
         defaults = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05,
                     'front_x': 0.31, 'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60,
-                    'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'swing_radius': 0.60,
-                    'front_swing_radius': 0.42, 'side_window': 1.5, 'max_range': 3.0}
+                    'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'back_x': -0.52, 'body_margin': 0.03,
+                    'step_deg': 5.0, 'max_turn_deg': 120.0, 'max_range': 3.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -41,12 +42,10 @@ class ForwardAvoid(Node):
         q = t.rotation
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         lx, ly = t.translation.x, t.translation.y
-        pts = []
-        a = m.angle_min
-        for r in m.ranges:
-            if math.isfinite(r) and m.range_min < r < self.cfg['max_range']:
-                pts.append((lx + r * math.cos(a + yaw), ly + r * math.sin(a + yaw)))
-            a += m.angle_increment
+        r = np.asarray(m.ranges, np.float32)
+        a = m.angle_min + np.arange(len(r)) * m.angle_increment + yaw
+        ok = np.isfinite(r) & (r > m.range_min) & (r < self.cfg['max_range'])
+        pts = np.column_stack((lx + r[ok] * np.cos(a[ok]), ly + r[ok] * np.sin(a[ok])))
         v, w, new_turn = decide(pts, self.cfg, self.turning)
         if new_turn != self.turning:
             self.get_logger().info('clear: forward' if new_turn == 0 else f'blocked: turning {"left" if new_turn > 0 else "right"}')

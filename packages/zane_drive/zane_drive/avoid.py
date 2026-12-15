@@ -1,39 +1,73 @@
-"""Pure decision for the simple forward-and-avoid mode (no ROS, so it can be unit-tested).
+"""Pure decision for the simple forward-and-avoid mode (numpy, no ROS; unit-tested).
 
-Points are lidar returns in the rover frame (x forward, y left, metres), rover's own body already removed.
-Three zones in the strip ahead (body width + side_margin):
-  stop zone  (bumper .. stop_distance)              -> turn on the spot toward the open side
-  steer zone (stop_distance .. stop_distance+steer)  -> keep driving, slower, curving away from what is there
-  beyond                                            -> straight ahead
-A started turn continues until the strip is clear clear_margin past the stop zone (no stop-start-stop).
-Never reverses. If a turn would sweep the body into something, it waits.
+pts: (N, 2) array of lidar returns in the rover frame (x forward, y left, metres), own body removed.
+Zones in the strip ahead (body width + side_margin):
+  stop zone  (bumper .. stop_distance)             -> turn on the spot toward the nearest gap
+  steer zone (stop_distance .. +steer_distance)     -> keep driving slower, curving away
+  beyond                                           -> straight
+Gap prediction: for each turn direction the rover's real outline is rotated in step_deg steps; a turn angle
+counts only if the body sweeps there without touching any point, and the chosen angle is the smallest one
+after which the strip ahead is clear (the body fits through). Never reverses.
 """
+import numpy as np
 
 
-def _in_strip(points, x0, x1, half):
-    return [(x, y) for x, y in points if x0 < x < x1 and abs(y) < half]
+def _rotate(pts, phi):
+    """Points seen from the rover after it has turned by phi (rad, + = left)."""
+    c, s = np.cos(phi), np.sin(phi)
+    return np.column_stack((c * pts[:, 0] + s * pts[:, 1], -s * pts[:, 0] + c * pts[:, 1]))
 
 
-def decide(points, cfg, turning):
-    """Return (v, w, turning) for one scan. `turning` is +1 (left), -1 (right) or 0."""
+def _body_hit(pts, cfg):
+    m = cfg['body_margin']
+    return np.any((pts[:, 0] > cfg['back_x'] - m) & (pts[:, 0] < cfg['front_x'] + m)
+                  & (np.abs(pts[:, 1]) < cfg['half_width'] + m))
+
+
+def _strip(pts, cfg, x1):
     half = cfg['half_width'] + cfg['side_margin']
-    front = cfg['front_x']
-    stop_x = front + cfg['stop_distance']
-    clear_x = stop_x + (cfg['clear_margin'] if turning else 0.0)   # finish a turn with some room to spare
-    if _in_strip(points, front - 0.02, clear_x, half):
-        # Turning on the spot sweeps the body: the back (bucket) corners to ~0.57 m, the front corners to ~0.39 m.
-        rb2, rf2 = cfg['swing_radius'] ** 2, cfg['front_swing_radius'] ** 2
-        if any(x * x + y * y < (rb2 if x < 0 else rf2) for x, y in points):
-            return 0.0, 0.0, turning   # something the body would sweep into: wait instead of turning
-        if turning == 0:
-            near = cfg['side_window']
-            left = sum(1 for x, y in points if y > 0 and x * x + y * y < near * near)
-            right = sum(1 for x, y in points if y < 0 and x * x + y * y < near * near)
-            turning = 1 if left <= right else -1   # fewer close points on that side = more open
-        return 0.0, turning * cfg['turn_rate'], turning
-    ahead = _in_strip(points, stop_x, stop_x + cfg['steer_distance'], half)
-    if ahead:
-        mean_y = sum(y for _, y in ahead) / len(ahead)
-        away = -1.0 if mean_y > 0 else 1.0   # obstacle on the left half -> curve right, and vice versa
+    return (pts[:, 0] > cfg['front_x'] - 0.02) & (pts[:, 0] < x1) & (np.abs(pts[:, 1]) < half)
+
+
+def find_gap(pts, cfg):
+    """Per direction (+1 left, -1 right): (smallest clear angle or None, furthest reachable angle) in rad."""
+    clear_x = cfg['front_x'] + cfg['stop_distance'] + cfg['clear_margin']
+    step = np.radians(cfg['step_deg'])
+    out = {}
+    for d in (1, -1):
+        gap, reach = None, 0.0
+        for k in range(1, int(cfg['max_turn_deg'] / cfg['step_deg']) + 1):
+            rp = _rotate(pts, d * k * step)
+            if _body_hit(rp, cfg):
+                break                      # the body would touch something turning this far
+            reach = k * step
+            if gap is None and not _strip(rp, cfg, clear_x).any():
+                gap = k * step
+                break
+        out[d] = (gap, reach)
+    return out
+
+
+def decide(pts, cfg, turning):
+    """Return (v, w, turning) for one scan. `turning` is +1 (left), -1 (right) or 0."""
+    pts = np.asarray(pts, float).reshape(-1, 2)
+    stop_x = cfg['front_x'] + cfg['stop_distance'] + (cfg['clear_margin'] if turning else 0.0)
+    if _strip(pts, cfg, stop_x).any():
+        gaps = find_gap(pts, cfg)
+        options = [(g, d) for d, (g, _) in gaps.items() if g is not None]
+        if turning and gaps[turning][0] is not None:
+            d = turning                                    # keep going the way we were turning
+        elif options:
+            d = min(options, key=lambda o: (o[0], o[1] != turning))[1]   # nearest gap
+        else:
+            reach = {d: r for d, (_, r) in gaps.items()}
+            d = max(reach, key=reach.get)
+            if reach[d] <= 0.0:
+                return 0.0, 0.0, 0                         # cannot turn either way without touching: wait
+        return 0.0, d * cfg['turn_rate'], d
+    x0 = cfg['front_x'] + cfg['stop_distance']
+    ahead = _strip(pts, cfg, x0 + cfg['steer_distance']) & (pts[:, 0] >= x0)
+    if ahead.any():
+        away = -1.0 if pts[ahead, 1].mean() > 0 else 1.0   # obstacle on the left half -> curve right
         return cfg['forward_speed'] * cfg['steer_speed_factor'], away * cfg['steer_rate'], 0
     return cfg['forward_speed'], 0.0, 0

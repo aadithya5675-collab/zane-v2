@@ -17,7 +17,8 @@ scan_to_scan_filter_chain:
     filter2:
       name: median_time
       type: laser_filters/LaserArrayFilter
-      # Per-beam median over the last 5 scans (stock median_spatial_filter_example.yaml uses this filter).
+      # Per-beam median over the last 3 scans (5 until 2026-12-15 evening: cut to 3 for faster reactions, ~75 ms less delay).
+      # (stock median_spatial_filter_example.yaml uses this filter).
       # Measured on the Pi 2026-12-15 (rover still): scan-to-scan range change 4 mm -> 0,
       # flickering beams 125 -> 97. Costs ~150 ms of delay (= 2 cm at 0.12 m/s).
       params:
@@ -26,13 +27,13 @@ scan_to_scan_filter_chain:
             name: median
             type: filters/MultiChannelMedianFilterFloat
             params:
-              number_of_observations: 5
+              number_of_observations: 3
         intensity_filter_chain:
           filter1:
             name: median
             type: filters/MultiChannelMedianFilterFloat
             params:
-              number_of_observations: 5
+              number_of_observations: 3
     filter3:
       name: self_filter
       type: laser_filters/LaserScanBoxFilter

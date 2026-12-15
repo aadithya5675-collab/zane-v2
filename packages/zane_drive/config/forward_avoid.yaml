@@ -1,4 +1,5 @@
-# Simple run mode (operator 2026-12-15): forward, steer/turn away from obstacles, never reverse.
+# Simple run mode (operator 2026-12-15): forward, steer away, turn toward the nearest gap the body fits, never reverse.
+# Run 20:36:06: 73 % of commands were waits from the old circle check; replaced by an exact outline sweep.
 # Run 20:27:57 (42 s): 3.74 m, 70 % forward, turns 14 deg at 11 deg/s, measured 0.078 m/s at 1410 us.
 forward_avoid:
   ros__parameters:
@@ -12,7 +13,8 @@ forward_avoid:
     steer_distance: 0.60    # steer zone beyond the stop zone -> curve away while driving
     steer_rate: 0.3         # rad/s for that curve
     steer_speed_factor: 0.7 # drive at 70 % speed while curving away
-    swing_radius: 0.60      # back half: bucket corners sweep ~0.57 m from the centre when pivoting
-    front_swing_radius: 0.42 # front half: front corners sweep ~0.39 m
-    side_window: 1.5        # compare left/right free space within this radius
+    back_x: -0.52           # back of the body/bucket behind base_link (STL; the wall test touched at -0.44)
+    body_margin: 0.03       # keep this much clear of the outline while turning
+    step_deg: 5.0           # gap search: rotate the outline in 5 deg steps
+    max_turn_deg: 120.0     # look for a gap up to this far each way
     max_range: 3.0
