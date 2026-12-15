@@ -23,7 +23,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_x', default_value='0.015'),
         DeclareLaunchArgument('lidar_y', default_value='-0.030'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
-        DeclareLaunchArgument('lidar_yaw', default_value='-0.908')  # -52 deg, hand test,
+        DeclareLaunchArgument('lidar_yaw', default_value='-0.908'),  # -52 deg, hand test
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py'),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors')}),
