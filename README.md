@@ -9,10 +9,11 @@ Reuses upstream packages; nothing here is vendored.
 ```bash
 sudo apt install $(cat apt-packages.txt)
 mkdir -p src && vcs import src < zane.repos
-colcon build --symlink-install --cmake-args "-DCMAKE_CXX_FLAGS=-include array"   # ros2_mpu6050 lacks #include <array>
+colcon build --symlink-install --base-paths src packages --packages-skip multirobot_map_merge \
+  --cmake-args "-DCMAKE_CXX_FLAGS=-include array"   # ros2_mpu6050 lacks #include <array>
 ```
 
-`src/` is not committed (see `.gitignore`); `zane.repos` pins what goes in it.
+`src/` (upstream, from `zane.repos`) is not committed. Our own packages are in `packages/`.
 
 ## Locked settings
 

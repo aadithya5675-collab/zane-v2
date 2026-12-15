@@ -1,0 +1,14 @@
+from setuptools import setup
+
+setup(
+    name='zane_drive',
+    version='0.1.0',
+    packages=['zane_drive'],
+    data_files=[
+        ('share/ament_index/resource_index/packages', ['resource/zane_drive']),
+        ('share/zane_drive', ['package.xml']),
+        ('share/zane_drive/config', ['config/esc.yaml']),
+    ],
+    install_requires=['setuptools'],
+    entry_points={'console_scripts': ['esc_driver = zane_drive.esc_driver:main']},
+)

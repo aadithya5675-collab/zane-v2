@@ -12,3 +12,7 @@ repositories:
     type: git
     url: https://github.com/kimsniper/ros2_mpu6050.git
     version: main
+  m-explore-ros2:
+    type: git
+    url: https://github.com/robo-friends/m-explore-ros2.git
+    version: main

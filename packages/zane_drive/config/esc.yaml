@@ -1,0 +1,18 @@
+# ElectroCraze 20D-BD v2 in Normal mode. Measured on the floor 2026-12-15 (HARDWARE.md):
+# 1400 us = slow, straight forward; 1600 us = same speed reverse. So forward is BELOW 1500.
+esc_driver:
+  ros__parameters:
+    enabled: false            # true only when launched with motors:=true
+    gpio_chip: 4              # Pi 5 header GPIO on this kernel
+    right_gpio: 12            # pin 32, channel 1 (right motors)
+    left_gpio: 13             # pin 33, channel 2 (left motors)
+    neutral_us: 1500
+    min_offset_us: 50         # board deadband is +-40 us around centre
+    max_offset_us: 100        # 1400/1600 us = the "slow enough" speed from the floor test
+    invert_right: true        # forward = below neutral
+    invert_left: true
+    max_wheel_speed_mps: 0.15 # ESTIMATE: wheel speed at max_offset_us. Not measured yet.
+    track_width_m: 0.367      # wheel centre to centre, from the STL
+    cmd_timeout_s: 0.5        # no cmd_vel for this long -> neutral
+    rate_hz: 50.0
+    arm_time_s: 1.0           # neutral pulses at start so the board arms
