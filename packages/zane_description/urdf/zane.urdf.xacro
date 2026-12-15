@@ -3,10 +3,10 @@
      wheel-centre midpoint. Values from ROVER(Assembly).stl (model axes: forward = -Y, left = +X).
      Lidar pose is approximate until measured on the real rover: pass lidar_x/y/z/yaw to override. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="zane">
-  <xacro:arg name="lidar_x" default="0.015"/>
-  <xacro:arg name="lidar_y" default="0.037"/>   <!-- wall test 2026-12-15 -->
+  <xacro:arg name="lidar_x" default="0.0"/>    <!-- 4-face test 2026-12-15 (after lidar re-fixed) -->
+  <xacro:arg name="lidar_y" default="0.038"/>  <!-- 4-face test 2026-12-15 -->
   <xacro:arg name="lidar_z" default="0.27"/>
-  <xacro:arg name="lidar_yaw" default="-0.768"/>  <!-- -44 deg: hand test -52, corrected +8 by 4-wall test 2026-12-15 -->
+  <xacro:arg name="lidar_yaw" default="0.264"/>  <!-- +15.1 deg, 4-face test 2026-12-15 (lidar re-fixed) -->
 
   <link name="base_link">
     <visual>

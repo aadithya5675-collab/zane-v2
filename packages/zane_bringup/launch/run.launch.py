@@ -38,10 +38,10 @@ def generate_launch_description():
         DeclareLaunchArgument('motors', default_value='false'),
         DeclareLaunchArgument('explore', default_value='true'),
         DeclareLaunchArgument('record', default_value='true'),
-        DeclareLaunchArgument('lidar_x', default_value='0.015'),
-        DeclareLaunchArgument('lidar_y', default_value='0.037'),
+        DeclareLaunchArgument('lidar_x', default_value='0.0'),
+        DeclareLaunchArgument('lidar_y', default_value='0.038'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
-        DeclareLaunchArgument('lidar_yaw', default_value='-0.768'),  # -44 deg, 4-wall test
+        DeclareLaunchArgument('lidar_yaw', default_value='0.264'),  # +15.1 deg, 4-face test after re-fix
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py'),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors')}),

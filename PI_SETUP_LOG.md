@@ -325,3 +325,22 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
 - The bag records with `--max-cache-size 0` (straight to disk) and also records `/rosout`.
 - The lidar was refitted after the crash. A front-wall fit in the raw lidar frame (210 points, 0.8 mm RMS) gives yaw **−172.2° (−3.005 rad)**.
   Wall-to-lidar distance is 0.315 m, the same as before, so the x/y position is unchanged.
+
+### 22. Code restored to the good run; lidar re-fixed and measured on 4 faces, 2026-12-15
+- `packages/` is restored to `d4f977a` (the 6 m run that went well). The only later change kept is the bag `--max-cache-size 0`.
+  The speed-up, the pivot rule and the −172° lidar yaw are gone.
+- The team re-fixed the lidar. `bench/raw_wall_fit.py` fits the nearest flat wall in the **raw** lidar frame
+  (no assumed angle), with the rover square to the wall on each side:
+
+| Face | Wall normal (lidar frame) | Lidar yaw it implies | Distance from lidar | Fit RMS |
+|---|---|---|---|---|
+| front | −15.6° | +15.6° | 0.304 m | 1.5 mm |
+| left | 75.3° | +14.7° | 0.186 m | 0.8 mm |
+| right | −105.7° | +15.7° | 0.263 m | 2.0 mm |
+| back | 165.5° | +14.5° | 0.440 m | 1.1 mm |
+
+- **Yaw = +15.1° (0.264 rad)**, the mean of 4 faces with a spread of ±0.6°.
+- **y = +0.038 m.** Left + right = 0.449 m, matching the 0.45 m width. Both sides give 0.038–0.039.
+- **x = 0.0 m.** Front + back = 0.744 m, the same as the earlier test (0.745), so this is the rover's real wall-to-wall length.
+  With the front bumper at x = 0.302 (STL), the lidar is at x ≈ 0.0 and the back touches at −0.44.
+  So the bucket doesn't reach the STL's −0.51 in its current pose. The footprint keeps −0.52 as margin.
