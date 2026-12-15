@@ -30,7 +30,7 @@ class EscDriver(Node):
             'neutral_us': 1500, 'min_offset_us': 50, 'max_offset_us': 100,
             'invert_right': True, 'invert_left': True, 'max_wheel_speed_mps': 0.15,
             'track_width_m': 0.367, 'cmd_timeout_s': 0.5, 'watchdog_hz': 10.0, 'arm_time_s': 1.0,
-            'allow_reverse': False,
+            'allow_reverse': False, 'pivot_offset_us': 100,
         }
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -65,7 +65,14 @@ class EscDriver(Node):
         if not c['allow_reverse'] and v < 0.0:
             v = 0.0   # never drive the rover backward; pivots still turn one side back
         left, right = skid_mix(v, w, c['track_width_m'])
-        args = (c['max_wheel_speed_mps'], c['neutral_us'], c['min_offset_us'], c['max_offset_us'])
+        if abs(v) < 1e-3 and abs(w) > 1e-3:
+            # turn on the spot: small pulses don't turn a skid-steer rover (2026-12-15 run: 11 % of the asked
+            # rotation; v1 commit 80cce13 had the same). Fixed offset, equal and opposite; the gyro tells Nav2 when to stop.
+            off = c['pivot_offset_us']
+            left, right = (-1.0, 1.0) if w > 0 else (1.0, -1.0)
+            args = (1.0, c['neutral_us'], off, off)
+        else:
+            args = (c['max_wheel_speed_mps'], c['neutral_us'], c['min_offset_us'], c['max_offset_us'])
         return speed_to_pulse(right, *args, c['invert_right']), speed_to_pulse(left, *args, c['invert_left'])
 
     def _on_cmd(self, msg):

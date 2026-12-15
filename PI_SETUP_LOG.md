@@ -378,3 +378,15 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   - Scans are drawn with the pose at the scan's own timestamp.
   - Dashboard: the stop now matches only the ROS programs it starts (by program path, not by text in the command line).
     It had killed an SSH shell that merely mentioned those paths.
+
+### 25. "Planner overthinks": run 20:15:09, analysed with `bench/planner_check.py`, 2026-12-15
+- **The run:** 110 s, 0.67 m travelled. Of the 1584 cmd_vel messages: **88 % were turns on the spot**, 8 % moving, 3 % zero.
+- **The rover didn't actually turn:** 734° of rotation was asked for, but the gyro/EKF measured only **82° (11 %)**.
+  - The typical turn command was 0.10 rad/s, which maps to a **56 µs** pulse offset. The board's deadband is ±40 µs.
+  - That is too little to pivot a skid-steer rover on the floor. v1 had the same problem (commit `80cce13`, pivot duty raised).
+- So Nav2 kept re-asking for a turn that never happened, plus 7 different exploration targets in 110 s.
+- **Fixes (no new logic layers):**
+  - esc_driver: a turn on the spot (v≈0) uses a fixed `pivot_offset_us: 100`, equal and opposite (1400/1600 µs, the approved power level).
+    The gyro still ends the turn via Nav2.
+  - RPP `rotate_to_heading_min_angle` 0.6 → 0.785 rad (45°): turns on the spot only for big heading errors.
+  - explore `planner_frequency` 0.3 → 0.1: a new frontier at most every 10 s.

@@ -8,7 +8,7 @@ explore_node:
     costmap_topic: map
     costmap_updates_topic: map_updates
     visualize: true
-    planner_frequency: 0.3      # stock 0.15; re-pick a frontier every ~3 s
+    planner_frequency: 0.1      # re-pick a frontier every 10 s (0.3 changed targets too often, 2026-12-15)
     progress_timeout: 30.0
     potential_scale: 3.0
     orientation_scale: 0.0

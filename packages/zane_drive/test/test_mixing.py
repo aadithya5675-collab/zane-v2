@@ -21,3 +21,11 @@ def test_small_command_clears_deadband_and_clamps():
 def test_mix_turn_left_slows_left_wheel():
     left, right = skid_mix(0.1, 0.5, 0.367)
     assert left < 0.1 < right
+
+
+def test_pivot_offset_mapping():
+    # what esc_driver does for a turn on the spot: fixed 100 us, equal and opposite, forward below 1500
+    off = 100
+    right = speed_to_pulse(1.0, 1.0, 1500, off, off, True)
+    left = speed_to_pulse(-1.0, 1.0, 1500, off, off, True)
+    assert (right, left) == (1400, 1600)
