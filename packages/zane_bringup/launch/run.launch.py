@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS  # noqa: E402
 
 BAG_TOPICS = ['/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
-              '/odom_rf2o', '/imu/data', '/scan', '/plan', '/tf', '/tf_static', '/explore/frontiers']
+              '/odom_rf2o', '/imu/data', '/scan', '/plan', '/tf', '/tf_static', '/explore/frontiers', '/rosout']
 
 
 def inc(pkg, name, args=None, cond=None):
@@ -41,12 +41,14 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_x', default_value='0.015'),
         DeclareLaunchArgument('lidar_y', default_value='0.037'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
-        DeclareLaunchArgument('lidar_yaw', default_value='-0.768'),  # -44 deg, 4-wall test
+        DeclareLaunchArgument('lidar_yaw', default_value='-3.005'),  # -172.2 deg, front-wall fit after refit
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py'),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors')}),
         Node(package='zane_viz', executable='map_view', name='map_view', prefix=f'taskset -c {NAV_CPUS}'),
-        ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'bag', 'record', '-o',
+        # --max-cache-size 0: write every message straight to disk. The default 100 MB cache lost the whole
+        # crash run (2026-12-15): power was cut and the bag file was 0 bytes.
+        ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'bag', 'record', '--max-cache-size', '0', '-o',
                             os.path.expanduser(time.strftime('~/bags/run_%Y%m%d_%H%M%S'))] + BAG_TOPICS,
                        condition=IfCondition(LaunchConfiguration('record'))),
         TimerAction(period=4.0, actions=[inc('zane_bringup', 'localization.launch.py')]),

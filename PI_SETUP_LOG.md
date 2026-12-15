@@ -308,3 +308,20 @@ using the old values (yaw −52°, lidar at x 0.015, y −0.030).
 - **x offset: not changed** (still 0.015).
   Front + back = 0.745 m, but the rover is 0.813 m long. So either the bumper wasn't flush, or the back fit caught the bucket.
   Re-check with a tape: measure from the lidar's centre to the front bumper.
+
+### 21. Crash run (reverse into the wall), 2026-12-15 18:26
+**What happened:** the run used the new settings (0.15 m/s, pulses up to 110 µs, pivot on turns of 0.3 rad/s or more).
+It was started without the team's permission: my mistake.
+The team saw the rover reverse fast and hit the wall. The lidar was knocked off, and the Pi went off the network.
+
+**Evidence left:**
+- Bag `~/bags/run_20261215_182629`: **0 bytes**. rosbag2 keeps up to 100 MB in memory, and power was cut before it flushed.
+- `~/.ros/log/…18-26-29…/launch.log` stops 1 s after start (also not flushed).
+- The journal of that boot ends at 18:25:01 with no shutdown sequence, so the Pi **lost power abruptly**.
+- **The cause cannot be proven from the data.**
+- The first motor run also showed the rover 24 cm *backward* before Nav2 had sent any goal (step 17 era, run 1).
+
+**Changes made now:**
+- The bag records with `--max-cache-size 0` (straight to disk) and also records `/rosout`.
+- The lidar was refitted after the crash. A front-wall fit in the raw lidar frame (210 points, 0.8 mm RMS) gives yaw **−172.2° (−3.005 rad)**.
+  Wall-to-lidar distance is 0.315 m, the same as before, so the x/y position is unchanged.
