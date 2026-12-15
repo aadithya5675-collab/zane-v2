@@ -62,4 +62,5 @@ The STL itself is not committed (1.6 MB); it lives with the CAD.
 - **Bucket:** on an arm at the **+Y end**: Y 351–511, 200 mm wide. Its bottom is about 108 mm above ground in this pose.
 - **Lidar:** the round part on the deck near X ≈ −30, Y ≈ −15. Its top is about 296 mm above ground.
   Rough; measure the real scan-plane height and the offset from the rover centre before writing the URDF.
-- **Open:** which end is the driving front (+Y bucket end or −Y)? The old rover had the bucket at the back.
+- **Driving front is the −Y end.** The bucket is at the **back** (+Y), the same as the old rover (team, 2026-12-15).
+  In robot axes (x forward), forward = model −Y.
