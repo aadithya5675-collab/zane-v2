@@ -401,3 +401,16 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
 - `pivot_offset_us` 100 → **120** (turn speed up a little).
 - The dashboard's Start run now launches `motors:=true nav:=false explore:=false simple:=true`.
   SLAM, odometry and the map view still run, so the map and distance travelled are still shown. The Nav2 explore mode stays available from the command line.
+
+### 27. Simple mode, run 20:27:57 (42 s), then faster with better avoidance, 2026-12-15
+- **Run:** 3.74 m driven (1.80 m from the start). 70 % forward, 22 % turning, 7 % waiting.
+  Measured 0.078 m/s at 1410 µs. 5 turns of about 14° each at about 11°/s, with pivots at 120 µs.
+  The closest anything came was 0.33 m from the lidar.
+- **Changes:**
+  - Speed: max_offset 100 → 110 µs, forward_speed 0.12 → 0.15, so straight driving is **1390 µs** (was 1410).
+    Pivots 120 → **135 µs**.
+  - Avoidance (`avoid.py`, 7 tests):
+    - stop zone 0.45 → **0.60 m** past the bumper;
+    - a new **steer zone** 0.60 m beyond it curves away from what's there, at 70 % speed and 0.3 rad/s;
+    - a started turn continues until the strip is clear **0.15 m** beyond the stop zone.
+  - Still never reverses; still waits if a turn would sweep the body into something.

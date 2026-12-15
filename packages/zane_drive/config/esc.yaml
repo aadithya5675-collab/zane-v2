@@ -8,7 +8,7 @@ esc_driver:
     left_gpio: 13             # pin 33, channel 2 (left motors)
     neutral_us: 1500
     min_offset_us: 50         # board deadband is +-40 us around centre
-    max_offset_us: 100        # 1400/1600 us = the "slow enough" speed from the floor test
+    max_offset_us: 110        # 1390 us at full speed (was 100 / 1400 us); raised a little 2026-12-15 (simple mode)
     invert_right: true        # forward = below neutral
     invert_left: true
     max_wheel_speed_mps: 0.15 # ESTIMATE: wheel speed at max_offset_us. Not measured yet.
@@ -17,4 +17,4 @@ esc_driver:
     watchdog_hz: 10.0         # only checks that cmd_vel keeps coming; pulses are written on each cmd_vel
     arm_time_s: 1.0           # neutral pulses at start so the board arms
     allow_reverse: false      # backward linear commands are dropped (operator 2026-12-15)
-    pivot_offset_us: 120      # turn on the spot at a fixed offset. 100 turned 12 % of the asked rotation (run 20:21); raised a little
+    pivot_offset_us: 135      # turn on the spot at a fixed offset. 100: 12 % of asked rotation; 120: 11 deg/s (run 20:27); raised

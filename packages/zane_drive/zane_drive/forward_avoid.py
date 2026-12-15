@@ -19,10 +19,10 @@ from zane_drive.avoid import decide
 class ForwardAvoid(Node):
     def __init__(self):
         super().__init__('forward_avoid')
-        defaults = {'forward_speed': 0.12, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05,
-                    'front_x': 0.31, 'stop_distance': 0.45, 'swing_radius': 0.60, 'front_swing_radius': 0.42,
-                    'side_window': 1.5,
-                    'max_range': 3.0}
+        defaults = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05,
+                    'front_x': 0.31, 'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60,
+                    'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'swing_radius': 0.60,
+                    'front_swing_radius': 0.42, 'side_window': 1.5, 'max_range': 3.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
