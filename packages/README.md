@@ -44,5 +44,6 @@ Each layer can also be launched alone: `sensors`, `localization`, `slam`, `navig
 ## Not measured yet (values in config are estimates)
 - Lidar yaw **set from a hand test (2026-12-15)**: a hand 20 cm in front of the rover showed up at **+52°** in the lidar's own frame
   (cluster 27–77°, 0.25 m, gone in the baseline scan), so `lidar_yaw = -52° = -0.908 rad`. Lidar x/y/z are still the STL estimates.
+  **Confirmed:** a hand on the rover's left showed up at lidar 149° → rover **97°** (left = +90°, so 7° off, within hand placement).
 - IMU yaw sign. Check: turn the rover left by hand; `/imu/data` angular_velocity.z must be positive.
 - `max_wheel_speed_mps` (0.15 estimate) and the turning response on the floor.
