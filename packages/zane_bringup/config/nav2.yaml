@@ -1,12 +1,12 @@
 # Nav2 params for the zane rover. Generated from the stock
 # /opt/ros/jazzy/share/nav2_bringup/params/nav2_params.yaml; only these keys changed:
 #   bt_navigator.odom_topic -> /odometry/filtered (EKF output, no wheel encoders)
-#   controller_server: FollowPath MPPI -> Regulated Pure Pursuit (lighter on the Pi), 10 Hz, 0.15 m/s (was 0.12, raised 2026-12-15)
+#   controller_server: FollowPath MPPI -> Regulated Pure Pursuit (lighter on the Pi), 10 Hz, 0.12 m/s (0.15 tried 2026-12-15, crashed; back to 0.12)
 #   local/global costmap: robot_radius -> rover footprint (from STL, front = +x), inflation 0.6 m (>= circumscribed radius 0.57, needed by Hybrid-A*), footprint_padding 0.02,
 #                         local voxel_layer -> 2D obstacle_layer (2D lidar only)
 #   planner_server.GridBased: NavFn -> Smac Hybrid-A* (A* over x, y, heading). Checks the full rover
 #     footprint at every heading, so it only plans through gaps the body really fits. DUBIN = forward only.
-#   velocity_smoother: limits 0.15 m/s, 0.6 rad/s, no reverse, odom_topic /odometry/filtered
+#   velocity_smoother: limits 0.12 m/s, 0.6 rad/s, no reverse, odom_topic /odometry/filtered
 #   collision_monitor.base_frame_id -> base_link
 #   bt_navigator: our bt_no_reverse.xml + bt_through_poses_no_reverse.xml (stock trees minus BackUp); behavior_server: backup and drive_on_heading removed
 #   costmaps: obstacle_layer inf_is_valid true (open rays clear old cells), observation_persistence 0,
@@ -48,7 +48,7 @@ controller_server:
     use_realtime_priority: false
     progress_checker: {plugin: 'nav2_controller::SimpleProgressChecker', required_movement_radius: 0.5, movement_time_allowance: 10.0}
     general_goal_checker: {stateful: true, plugin: 'nav2_controller::SimpleGoalChecker', xy_goal_tolerance: 0.25, yaw_goal_tolerance: 0.25}
-    FollowPath: {plugin: 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController', desired_linear_vel: 0.15,
+    FollowPath: {plugin: 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController', desired_linear_vel: 0.12,
       lookahead_dist: 0.5, min_lookahead_dist: 0.3, max_lookahead_dist: 0.8, lookahead_time: 1.5, use_velocity_scaled_lookahead_dist: false,
       rotate_to_heading_angular_vel: 0.6, use_rotate_to_heading: true, rotate_to_heading_min_angle: 0.6, max_angular_accel: 1.0,
       allow_reversing: false, transform_tolerance: 0.2, min_approach_linear_velocity: 0.05, approach_velocity_scaling_dist: 0.6,
@@ -186,7 +186,7 @@ velocity_smoother:
     stamp_smoothed_velocity_with_smoothing_time: false
     scale_velocities: false
     feedback: OPEN_LOOP
-    max_velocity: [0.15, 0.0, 0.6]
+    max_velocity: [0.12, 0.0, 0.6]
     min_velocity: [0.0, 0.0, -0.6]
     max_accel: [0.5, 0.0, 1.0]
     max_decel: [-0.5, 0.0, -1.0]
