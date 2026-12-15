@@ -95,7 +95,9 @@ class Controller:
                          if any(k in ln for k in ('MOTORS', 'Managed nodes are active', 'Begin navigating',
                                                   'no valid path', 'died', 'ERROR', 'map view on'))]
                 tail = '\n'.join(ln[-160:] for ln in lines[-8:])
+        # elapsed is computed here: the Pi's clock and the browser's clock can differ (no internet time)
         return {'mode': self.mode if alive else None, 'since': self.since if alive else None,
+                'elapsed': round(time.time() - self.since) if alive and self.since else None,
                 'busy': self.busy.locked(), 'message': self.message, 'log': tail}
 
     def _start(self, mode):
@@ -173,19 +175,19 @@ iframe{margin-top:8px;background:#000}</style></head><body>
 <button class="stop" onclick="act('stop_run')">Stop run</button></div>
 <div id="st">...</div><div id="msg"></div><div id="log"></div>
 <div id="maphint">live map appears here while scan or run is active</div>
-<iframe id="map" style="width:700px;height:700px;border:1px solid #333;display:none"></iframe>
+<iframe id="map" style="width:720px;height:780px;border:1px solid #333;display:none"></iframe>
 <script>
 function act(a){fetch('/api/'+a,{method:'POST'}).then(()=>poll())}
 let mapOn=false;
 function poll(){fetch('/api/status').then(r=>r.json()).then(s=>{
- let t=s.mode?('ACTIVE: '+s.mode.toUpperCase()+' for '+Math.round(Date.now()/1000-s.since)+' s'):'nothing running';
+ let t=s.mode?('ACTIVE: '+s.mode.toUpperCase()+' for '+s.elapsed+' s'):'nothing running';
  if(s.busy)t+=' (working...)';
  document.getElementById('st').textContent=t;
  document.getElementById('msg').textContent=s.message;
  document.getElementById('log').textContent=s.log;
  const m=document.getElementById('map'), h=document.getElementById('maphint');
  // the map view starts a few seconds after the launch; load it once it is up (iframe shows the MJPEG like a page)
- if(s.mode&&!mapOn&&Date.now()/1000-s.since>8){m.src='http://'+location.hostname+':8081/?'+Date.now();m.style.display='block';h.style.display='none';mapOn=true}
+ if(s.mode&&!mapOn&&s.elapsed>8){m.src='http://'+location.hostname+':8081/?'+Date.now();m.style.display='block';h.style.display='none';mapOn=true}
  if(!s.mode&&mapOn){m.src='about:blank';m.style.display='none';h.style.display='block';mapOn=false}
 })}
 setInterval(poll,1000);poll();
