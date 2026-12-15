@@ -166,7 +166,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>zane rover</ti
 button{font-size:18px;padding:12px 18px;margin:4px;border:0;border-radius:6px;cursor:pointer}
 .scan{background:#2d6cdf;color:#fff}.run{background:#1f9d55;color:#fff}.stop{background:#c0392b;color:#fff}
 #st{font-size:20px;margin:10px 0}#log{white-space:pre-wrap;font-size:12px;color:#aaa}
-iframe{margin-top:8px;background:#000}</style></head><body>
+</style></head><body>
 <h2>zane rover</h2>
 <div><button class="scan" onclick="act('start_scan')">Start scan</button>
 <button class="stop" onclick="act('stop_scan')">Stop scan</button>
@@ -175,7 +175,7 @@ iframe{margin-top:8px;background:#000}</style></head><body>
 <button class="stop" onclick="act('stop_run')">Stop run</button></div>
 <div id="st">...</div><div id="msg"></div><div id="log"></div>
 <div id="maphint">live map appears here while scan or run is active</div>
-<iframe id="map" style="width:720px;height:780px;border:1px solid #333;display:none"></iframe>
+<img id="map" style="display:none;border:1px solid #333;margin-top:8px;max-width:100%">
 <script>
 function act(a){fetch('/api/'+a,{method:'POST'}).then(()=>poll())}
 let mapOn=false;
@@ -186,11 +186,13 @@ function poll(){fetch('/api/status').then(r=>r.json()).then(s=>{
  document.getElementById('msg').textContent=s.message;
  document.getElementById('log').textContent=s.log;
  const m=document.getElementById('map'), h=document.getElementById('maphint');
- // the map view starts a few seconds after the launch; load it once it is up (iframe shows the MJPEG like a page)
- if(s.mode&&!mapOn&&s.elapsed>8){m.src='http://'+location.hostname+':8081/?'+Date.now();m.style.display='block';h.style.display='none';mapOn=true}
- if(!s.mode&&mapOn){m.src='about:blank';m.style.display='none';h.style.display='block';mapOn=false}
+ mapOn=!!s.mode; if(!mapOn){m.style.display='none';h.style.display='block'}
 })}
 setInterval(poll,1000);poll();
+// the map view serves its latest frame as one JPEG; reload it twice a second while scan/run is active
+const mapImg=document.getElementById('map');
+mapImg.onload=()=>{mapImg.style.display='block';document.getElementById('maphint').style.display='none'};
+setInterval(()=>{if(mapOn)mapImg.src='http://'+location.hostname+':8081/latest.jpg?'+Date.now()},500);
 </script></body></html>"""
 
 

@@ -200,6 +200,15 @@ class MapView(Node):
 
         class H(BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.path.startswith('/latest.jpg'):   # one still image, for the dashboard page
+                    self.send_response(200 if node.jpg else 503)
+                    self.send_header('Content-Type', 'image/jpeg')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.send_header('Access-Control-Allow-Origin', '*')
+                    self.end_headers()
+                    if node.jpg:
+                        self.wfile.write(node.jpg)
+                    return
                 self.send_response(200)
                 self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=f')
                 self.end_headers()
