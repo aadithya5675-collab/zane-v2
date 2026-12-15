@@ -135,3 +135,25 @@ The memory test reported 45.6 GB/s, but that is mostly cache, not real RAM bandw
   ([futz12/ncnn_dptv2](https://github.com/futz12/ncnn_dptv2), 8★). Untested.
 - **Storage:** an NVMe HAT (PCIe Gen 3, about 900 MB/s) would make rosbag recording and swap much faster than the SD card. Not needed yet.
 - Already done: zram swap, unneeded services disabled.
+
+### 12. ncnn vs ONNX Runtime for Depth Anything V2 Small
+- Model: [futz12/ncnn_dptv2](https://github.com/futz12/ncnn_dptv2) `depth_anything_v2_vits.ncnn` (50 MB, fp32 weights) from the repo's Google Drive link.
+- Runtime: `pip install ncnn==1.0.20261020` (includes the Crop-operator fix the repo asks for) in `~/venv-ncnn`.
+- Pre-processing copied from the repo's `main.cpp`. Script: `bench/ncnn_bench.py`. CPU only (no Vulkan), Pi Cam frame.
+
+| Runtime | Input | Threads | Sustained FPS | median / p99 |
+|---|---|---|---|---|
+| ncnn fp32 | 252 | 4 | 2.25 | 444 / 458 ms |
+| ncnn fp16 | 252 | 4 | 3.08 | 325 / 355 ms |
+| ncnn fp16 | 252 | 2 | 2.07 | 487 / 488 ms |
+| ncnn fp16 | 364 | 4 | 1.28 | 780 / 813 ms |
+| ncnn fp16 | 518 | 4 | 0.53 | 1929 / 1952 ms |
+| **ncnn fp16, pinned to cores 2–3, cores 0–1 busy** | 252 | 2 | **2.02** | 496 / 497 ms |
+| **ONNX Runtime int8, same pinned test (step 11)** | 252 | 2 | **2.58** | 387 / 390 ms |
+
+**Verdict: stay on ONNX Runtime with the int8 model.**
+- In the setup the rover will actually use (2 pinned cores, ROS busy on the other two), ncnn is about 22 % slower: 2.02 vs 2.58 FPS.
+- With all 4 cores free, ncnn fp16 is close (3.08 FPS vs 2.76 for ONNX), but we don't plan to give depth all 4 cores.
+- The "ncnn is faster" claim from research does not hold for this model, probably because there is no int8 ncnn export.
+  An int8 ncnn version was not tried.
+- Temperature at the end was 58 °C, with no throttling.
