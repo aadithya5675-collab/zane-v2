@@ -1,6 +1,6 @@
 """Live depth demo: Pi Cam -> Depth Anything V2 Small (ONNX) -> browser. Demo only, not rover code.
 
-usage on the Pi:
+usage on the Pi (add "metric flip" for a metric model on the upside-down Pi Cam):
   rpicam-vid -n -t 0 --codec mjpeg --width 640 --height 360 --framerate 10 -o - | \
     python3 live_depth.py ~/models/dav2_small_int8.onnx 252
 then open http://<pi-ip>:8080/ on the laptop.
@@ -11,6 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2, numpy as np, onnxruntime as ort
 
 model, size = sys.argv[1], int(sys.argv[2])
+metric = len(sys.argv) > 3 and sys.argv[3] == 'metric'   # metric model: show metres, fixed colour scale
+flip = len(sys.argv) > 4 and sys.argv[4] == 'flip'       # camera mounted upside down
+MAX_M = 5.0
 so = ort.SessionOptions(); so.intra_op_num_threads = 4
 so.add_session_config_entry("session.intra_op.allow_spinning", "0")  # no busy-wait between frames (PI_SETUP_LOG step 15)
 sess = ort.InferenceSession(model, so, providers=["CPUExecutionProvider"])
@@ -41,14 +44,29 @@ def infer():
         img = newest_frame["img"]
         if img is None:
             time.sleep(0.01); continue
+        if flip:
+            img = img[::-1, ::-1].copy()
         rgb = img[:, :, ::-1].astype(np.float32) / 255.0
         x = ((cv2.resize(rgb, (size, size)) - mean) / std).transpose(2, 0, 1)[None].astype(np.float32)
         d = sess.run(None, {inp: x})[0].squeeze()
-        d = (d - d.min()) / (d.max() - d.min() + 1e-6)
         h, w = img.shape[:2]
-        dm = cv2.resize(cv2.applyColorMap((d * 255).astype(np.uint8), cv2.COLORMAP_INFERNO), (w, h))
+        if metric:
+            dn = 1.0 - np.clip(d / MAX_M, 0, 1)            # fixed scale: bright = near, dark = 5 m or more
+        else:
+            dn = (d - d.min()) / (d.max() - d.min() + 1e-6)
+        dm = cv2.resize(cv2.applyColorMap((dn * 255).astype(np.uint8), cv2.COLORMAP_INFERNO), (w, h))
+        if metric:
+            H, W = d.shape
+            for fy in (0.25, 0.5, 0.75):                    # 3x3 grid of distances in metres
+                for fx in (0.2, 0.5, 0.8):
+                    v = float(np.median(d[int(H*fy)-3:int(H*fy)+4, int(W*fx)-3:int(W*fx)+4]))
+                    px, py = int(w*fx), int(h*fy)
+                    cv2.drawMarker(dm, (px, py), (0, 255, 0), cv2.MARKER_CROSS, 14, 2)
+                    cv2.putText(dm, f"{v:.2f} m", (px - 34, py - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 4)
+                    cv2.putText(dm, f"{v:.2f} m", (px - 34, py - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
         now = time.time(); fps = 1.0 / (now - t_prev); t_prev = now
-        cv2.putText(dm, f"{fps:.1f} FPS  relative depth (bright = near)", (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+        label = "metric depth, model metres (uncalibrated)" if metric else "relative depth (bright = near)"
+        cv2.putText(dm, f"{fps:.1f} FPS  {label}", (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
         latest["jpg"] = cv2.imencode(".jpg", np.hstack([img, dm]), [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
 class Stream(BaseHTTPRequestHandler):
