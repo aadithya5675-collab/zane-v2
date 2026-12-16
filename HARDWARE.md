@@ -73,4 +73,8 @@ The STL itself is not committed (1.6 MB); it lives with the CAD.
 - Camera Module 3 Wide NoIR on CAM0, in a yellow 3D-printed holder on the front edge of the deck, facing forward.
 - **Front of the camera is 0.23 m ahead of the lidar centre** (team measurement). Lidar centre is at x 0.0, y +0.038
   (4-face wall test), so the camera front sits at about x +0.23 in base_link.
-- Not measured yet: camera height above the floor, its tilt, and its left/right offset from the lidar centre.
+- **Height:** lens centre **0.24 m** above the floor (team measurement). **Tilt: 0°** (level).
+- **Sideways:** at the exact centre of the metal plate (rover centreline, y = 0). The lidar is at y = +0.038
+  (4-face wall test), so the camera is **3.8 cm right of the lidar centre**.
+- **Camera pose in base_link:** x **+0.23**, y **0.00**, z **0.24**, roll/pitch/yaw 0 (looking straight ahead).
+  Relative to the lidar centre: 0.23 m ahead, 0.038 m to the right.
