@@ -429,3 +429,30 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   The pivot share in replay is high only because a replay can't actually turn the rover.
   Decision time on the Pi: **0.46 ms** median, 2.2 ms max.
 - **Faster reactions:** scan median filter 5 → **3** scans (about 75 ms less delay).
+
+### 29. Metric depth vs lidar (Pi Cam 3 Wide on CAM0), 2026-12-16
+- **Camera:** the Pi Cam had stopped being detected (`imx708 failed to read chip id, error -5`) on CAM0 and CAM1 with two cables.
+  After the team reseated it, it works on **CAM0**. It is now mounted upright, 0.23 m ahead of the lidar, 0.24 m high, level, on the centreline.
+- **Models on the Pi:**
+  - Depth-Anything-V2-**Metric** Indoor/Outdoor Small, exported from the official HF weights to ONNX + int8
+    (`~/export_metric.py`, venv `~/venv-export`).
+  - FastDepth 256×320 from the PINTO model zoo (MIT's server was down).
+  - MiDaS v2.1 Small.
+- **Method:** `bench/depth_vs_lidar.py`. An object stands straight ahead.
+  The lidar's closest point gives the **true distance** (measured from the camera front) and also the object's image position
+  (fx ≈ 622 px for ~102° over 1536 px). Each model's median depth is read in a small patch at that spot.
+  **Lidar values are the truth**, not the placed distances. Data: `bench/depth_vs_lidar_2026-12-16.csv`.
+  The 0.5 m row used the earlier centre patch; the object filled the centre there.
+
+| Lidar (m) | Indoor | FastDepth | Outdoor | MiDaS (rel) |
+|---|---|---|---|---|
+| 0.496 | 1.788 | 1.667 | 8.782 | 713.5 |
+| 1.022 | 4.083 | 3.364 | 14.495 | 583.4 |
+| 2.103 | 6.515 | 4.567 | 24.466 | 78.2 |
+| 3.179 | 11.248 | 5.174 | 37.472 | 29.9 |
+
+- **Best correction per model** (leave-one-out error, 4 points):
+  - **Outdoor: `d = 0.0946·raw − 0.315`** → mean 0.12 m, max 0.25 m.
+  - **Indoor: `d = 0.2887·raw`** → mean 0.17 m, max 0.29 m.
+  - MiDaS power law: mean 0.35 m. FastDepth power law: mean 0.46 m, max 0.98 m.
+- Only 4 points, one object, one room. More placements (and the arena) would tighten these numbers.
