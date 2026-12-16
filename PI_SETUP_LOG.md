@@ -468,3 +468,24 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   - **A fixed calibration doesn't work well for this model.** Its output is only relative, and its scale shifts from frame
     to frame with what's in view (e.g. 2.82 at 1 m, then 0.35 at 2 m). To give metres it needs **per-frame scaling
     against the lidar points it sees**, not one fixed curve.
+
+### 30. Step 1 (Fable 5.2 plan): per-frame floor calibration, no training, 2026-12-16
+- `bench/floor_align.py`: each frame, fit the model to the floor's known distance `z = h·fy/(V − cy)` (camera 0.24 m, level)
+  on floor rows 0.35–1.2 m, central columns. Metric models: one scale. Relative: `1/z = a·raw + b`.
+  If under 50 % of floor pixels agree, the last good fit is kept.
+- **The first try read 0.6–0.7× short for every model.** The geometry was wrong:
+  - **The 1536×864 camera mode is a centre crop** (`3072x1728 crop`), so the focal length is **982 px**
+    (2.75 mm / 2.8 µm), not the 622 px from the full 102° view.
+  - **The horizon is at row ~452**, not 432. Measured from the lidar line in the 0.5/1/3 m frames; the camera is ~1° up.
+  - Note: `bench/depth_vs_lidar.py` used 622 px to place the patch. The objects were near the centre, so the effect was small.
+- **With 982 px / row 452, tested on the 4 lidar frames** (no lidar used to calibrate):
+
+| Model + floor calibration | Mean error | Max error |
+|---|---|---|
+| **Metric Outdoor** | **0.24 m** | 0.41 m |
+| Metric Indoor | 0.28 m | 0.64 m |
+| Relative | 1.48 m | 3.37 m (the inverse fit extrapolates badly past 1.2 m) |
+
+- Compared with the fixed lidar fit for Outdoor (0.11 m): the floor calibration adapts to each frame and needs no lidar,
+  but is about 2× less accurate at 2–3 m, because it fits on 0.35–1.2 m and extrapolates.
+- Live view: `live_depth.py … metric floor=metric` shows the floor-fit share. With feet on the floor it dropped to 65 %.
