@@ -8,7 +8,10 @@ If too few floor pixels agree (something on the floor, rover tilted), the last g
 """
 import numpy as np
 
-CAM = {'h': 0.24, 'fy': 622.0, 'cy': 432.0, 'full_h': 864, 'full_w': 1536,
+# fy: the 1536x864 mode is a centre CROP (3072x1728 binned 2x), not the full 102 deg view:
+#     2.75 mm lens / (1.4 um x 2) = 982 px; confirmed from where the lidar line and brick bases fall in the frames.
+# cy: horizon measured at row ~452 from the lidar line at 0.5 / 1 / 3 m (camera ~1 deg up), not the 432 centre.
+CAM = {'h': 0.24, 'fy': 982.0, 'cy': 452.0, 'full_h': 864, 'full_w': 1536,
        'z_min': 0.35, 'z_max': 1.2,        # use floor between these distances (near field, where the geometry is reliable)
        'col_lo': 0.2, 'col_hi': 0.8,       # central columns only: the wide lens distorts the edges
        'inlier_tol': 0.15, 'min_inliers': 0.5}
