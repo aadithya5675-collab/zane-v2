@@ -27,7 +27,7 @@ PC13 (LED), PA0 (KEY button), PA11/PA12 (USB), PA13/PA14 (SWD), PH0/PH1 (25 MHz 
 | Tilt servo | **PB0** | TIM3_CH3, 50 Hz | 60 kg·cm servo signal | 500–2500 µs over 270° |
 | Lift (servo signal) | **PB1** | TIM3_CH4, 50 Hz | lift's servo-board signal input | one signal pin, like the tilt; the lift's own board closes the loop on its pot |
 | MPU6050 SCL | **PB6** | I2C1_SCL | GY-521 SCL | 400 kHz; module has its own pull-ups |
-| MPU6050 SDA | **PB7** | I2C1_SDA | GY-521 SDA | address 0x68 (AD0 to GND) |
+| MPU6050 SDA | **PB7** | I2C1_SDA | GY-521 SDA | address 0x68 (AD0 left unconnected: the module pulls it low) |
 | MPU6050 INT (optional) | PB8 | GPIO in | GY-521 INT | data-ready, not needed at first |
 | Battery voltage (optional) | PA4 | ADC1_IN4 | divider from battery | e.g. 10 k / 2.2 k for 3S |
 | Status LED | PC13 | on board | — | heartbeat / link state |
