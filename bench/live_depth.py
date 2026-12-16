@@ -18,7 +18,11 @@ so = ort.SessionOptions(); so.intra_op_num_threads = 4
 so.add_session_config_entry("session.intra_op.allow_spinning", "0")  # no busy-wait between frames (PI_SETUP_LOG step 15)
 sess = ort.InferenceSession(model, so, providers=["CPUExecutionProvider"])
 inp = sess.get_inputs()[0].name
+shape = sess.get_inputs()[0].shape
+in_hw = (shape[2], shape[3]) if all(isinstance(v, int) for v in shape[2:]) else (size, size)   # fixed-size models
 mean, std = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
+if 'fast_depth' in model:   # FastDepth (PINTO export): plain 0..1 RGB, no ImageNet normalisation
+    mean, std = np.zeros(3, np.float32), np.ones(3, np.float32)
 
 latest = {"jpg": None}
 newest_frame = {"img": None}
@@ -47,7 +51,7 @@ def infer():
         if flip:
             img = img[::-1, ::-1].copy()
         rgb = img[:, :, ::-1].astype(np.float32) / 255.0
-        x = ((cv2.resize(rgb, (size, size)) - mean) / std).transpose(2, 0, 1)[None].astype(np.float32)
+        x = ((cv2.resize(rgb, (in_hw[1], in_hw[0])) - mean) / std).transpose(2, 0, 1)[None].astype(np.float32)
         d = sess.run(None, {inp: x})[0].squeeze()
         h, w = img.shape[:2]
         if metric:
