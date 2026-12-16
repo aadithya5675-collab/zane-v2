@@ -5,3 +5,7 @@ log/
 bags/
 __pycache__/
 *.pyc
+data/
+train/.venv/
+train/out/
+train/hf_cache/
