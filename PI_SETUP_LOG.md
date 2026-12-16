@@ -456,3 +456,8 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   - **Indoor: `d = 0.2887·raw`** → mean 0.17 m, max 0.29 m.
   - MiDaS power law: mean 0.35 m. FastDepth power law: mean 0.46 m, max 0.98 m.
 - Only 4 points, one object, one room. More placements (and the arena) would tighten these numbers.
+- **0.5 m redone with the lidar-located patch:** lidar 0.500, indoor 2.311, FastDepth 1.518, outdoor 8.385, MiDaS 712.1.
+  Refit with this point (leave-one-out):
+  - **Outdoor: `d = 0.0935·raw − 0.281`** → mean **0.11 m**, max 0.21 m. Corrected readings: 0.50 / 1.07 / 2.01 / 3.22.
+  - **Indoor: `d = 0.2869·raw`** → mean 0.19 m, max 0.30 m.
+  - MiDaS power law: mean 0.35 m. FastDepth power law: mean 0.50 m.
