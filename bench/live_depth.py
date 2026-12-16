@@ -16,6 +16,13 @@ flip = len(sys.argv) > 4 and sys.argv[4] == 'flip'       # camera mounted upside
 MAX_M = 5.0
 # optional lidar calibration "cal=A,B": distance = A * raw + B (bench/depth_vs_lidar.py, PI_SETUP_LOG step 29)
 cal = next((tuple(map(float, a[4:].split(','))) for a in sys.argv[3:] if a.startswith('cal=')), None)
+# optional per-frame floor calibration "floor=metric" or "floor=relative" (bench/floor_align.py, no lidar needed)
+floor_kind = next((a[6:] for a in sys.argv[3:] if a.startswith('floor=')), None)
+if floor_kind:
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from floor_align import FloorAligner
+    aligner = FloorAligner(floor_kind)
 so = ort.SessionOptions(); so.intra_op_num_threads = 4
 so.add_session_config_entry("session.intra_op.allow_spinning", "0")  # no busy-wait between frames (PI_SETUP_LOG step 15)
 sess = ort.InferenceSession(model, so, providers=["CPUExecutionProvider"])
@@ -57,6 +64,11 @@ def infer():
         d = sess.run(None, {inp: x})[0].squeeze()
         if cal:
             d = cal[0] * d + cal[1]
+        if floor_kind:
+            dd = aligner(d)
+            if dd is None:
+                continue        # no good floor fit yet
+            d = dd
         h, w = img.shape[:2]
         if metric:
             dn = 1.0 - np.clip(d / MAX_M, 0, 1)            # fixed scale: bright = near, dark = 5 m or more
@@ -73,7 +85,8 @@ def infer():
                     cv2.putText(dm, f"{v:.2f} m", (px - 34, py - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 4)
                     cv2.putText(dm, f"{v:.2f} m", (px - 34, py - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
         now = time.time(); fps = 1.0 / (now - t_prev); t_prev = now
-        label = ("metric depth, lidar-calibrated metres" if cal else "metric depth, model metres (uncalibrated)") if metric else "relative depth (bright = near)"
+        label = (f"floor-calibrated metres (floor fit {100*aligner.frac:.0f}%)" if floor_kind else
+                 "metric depth, lidar-calibrated metres" if cal else "metric depth, model metres (uncalibrated)") if metric else "relative depth (bright = near)"
         cv2.putText(dm, f"{fps:.1f} FPS  {label}", (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
         latest["jpg"] = cv2.imencode(".jpg", np.hstack([img, dm]), [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
