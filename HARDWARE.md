@@ -68,3 +68,9 @@ The STL itself is not committed (1.6 MB); it lives with the CAD.
   Rough; measure the real scan-plane height and the offset from the rover centre before writing the URDF.
 - **Driving front is the −Y end.** The bucket is at the **back** (+Y), the same as the old rover (team, 2026-12-15).
   In robot axes (x forward), forward = model −Y.
+
+## Pi Camera mount (2026-12-16)
+- Camera Module 3 Wide NoIR on CAM0, in a yellow 3D-printed holder on the front edge of the deck, facing forward.
+- **Front of the camera is 0.23 m ahead of the lidar centre** (team measurement). Lidar centre is at x 0.0, y +0.038
+  (4-face wall test), so the camera front sits at about x +0.23 in base_link.
+- Not measured yet: camera height above the floor, its tilt, and its left/right offset from the lidar centre.
