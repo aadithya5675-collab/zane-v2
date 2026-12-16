@@ -461,3 +461,10 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   - **Outdoor: `d = 0.0935·raw − 0.281`** → mean **0.11 m**, max 0.21 m. Corrected readings: 0.50 / 1.07 / 2.01 / 3.22.
   - **Indoor: `d = 0.2869·raw`** → mean 0.19 m, max 0.30 m.
   - MiDaS power law: mean 0.35 m. FastDepth power law: mean 0.50 m.
+- **Depth Anything V2 Small (relative, int8), same four saved frames and patches:**
+  raw 4.839 / 2.818 / 0.347 / 0.260 at lidar 0.500 / 1.022 / 2.103 / 3.179 m.
+  - Best fixed curve: `d = −0.773·ln(raw) + 1.741`, leave-one-out mean **0.47 m**, max 0.88 m.
+    The power law (0.49 m) and the inverse-affine fit (0.60 m) are worse.
+  - **A fixed calibration doesn't work well for this model.** Its output is only relative, and its scale shifts from frame
+    to frame with what's in view (e.g. 2.82 at 1 m, then 0.35 at 2 m). To give metres it needs **per-frame scaling
+    against the lidar points it sees**, not one fixed curve.
