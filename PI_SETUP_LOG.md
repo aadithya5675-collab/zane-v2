@@ -497,3 +497,15 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   `.bak-20261217`), `serial-getty@ttyAMA0` disabled and masked. It had been sending a login prompt into the STM32.
 - Link test: all command types acked correctly, bad checksum ignored, 200/200 acks in 10 s at 20 Hz, 0 errors, 10 ms
   round trip. Receiver frames not seen yet (rx 0).
+
+### 32. STM32 modes and AUTO test, 2026-12-17 evening
+- Firmware final mode map: CH6 ~1000 OFF (also the transmitter failsafe; does nothing whatever the other channels say),
+  ~1500 MANUAL (receiver only, gyro PID always on, 5 us stick deadband, CH3 lift, CH5 tilt, CH4 unused),
+  ~2000 AUTO (STM32 sends `#E,...,A` to the Pi, then executes Pi commands). Madgwick 6-axis heading. Backward mode B
+  added for the test sequence. Operator: failsafe perfect, manual "ultra perfect".
+- AUTO test with `bench/auto_sequence.py` (no lidar; forward 3 s, backward 3 s, left 3 s, right 3 s at 178 / 236 us):
+  three starts, each armed and drove; operator switched out of AUTO mid-sequence each time on purpose (switch test).
+  Forward outputs 1302/1342 us (178 us plus a 20 us heading correction), backward 1683/1673 us; heading moved 3-4 deg
+  per 3 s step (PID not tuned yet).
+- Open: yaw read -724 deg at the first start and changed +363 deg between runs; not yet known whether the rover was
+  spun in MANUAL or the heading drifts. IMU to be mounted in the rover, then PID tuning.
