@@ -1,5 +1,6 @@
 # ros2_mpu6050 driver (kimsniper). Offsets from `ros2 run ros2_mpu6050 ros2_mpu6050_calibrate`,
-# rover still and level on the floor, 2026-12-15 (500 samples).
+# rover still and level on the floor, 2026-12-15 (500 samples). Gyro re-done 2026-12-17 after the IMU wire was refitted
+# (rest drift was -0.11 deg/s with the old z offset).
 # The tool subtracts all of accel z; here gravity is kept (offset = 10.5329 - 9.80665) so the
 # complementary filter still sees "down". Gyro offsets are deg/s (the driver converts to rad/s after).
 mpu6050_sensor:
@@ -8,9 +9,9 @@ mpu6050_sensor:
     accel_afs_sel: 0      # +-2 g
     dlpf_cfg: 3           # 44 Hz low-pass against motor vibration (0 = 260 Hz)
     clock_src: 0          # internal oscillator (v1: CLKSEL=1 hung the chip)
-    gyro_x_offset: -1.29276
-    gyro_y_offset: -1.22212
-    gyro_z_offset: -0.0447023
+    gyro_x_offset: -1.5055
+    gyro_y_offset: -1.16388
+    gyro_z_offset: -0.10371
     accel_x_offset: 0.614236
     accel_y_offset: 0.0549657
     accel_z_offset: 0.72625
