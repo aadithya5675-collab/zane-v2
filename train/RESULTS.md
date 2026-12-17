@@ -1,3 +1,107 @@
+# Fine-tune 2 on the outdoor drive — 2026-12-17
+
+Scripts: `label_bag.py` (labels from bag + frames), `finetune2.py baseline | train [head] | test | export`. fp32 PyTorch,
+252x448. Logs, all table rows and checkpoints: `out/ft2/` (`tables.md`, `baseline_log.txt`, `train_log.txt`,
+`train_head_log.txt`, `ft2.pt` = neck+head model, `ft2_head.pt` = head-only model).
+
+**Verdict: not deployable, nothing exported.** The fine-tuned model beats the un-tuned baselines on the test run beyond 2 m,
+but it is far from D6, it is worse than the baseline under 2 m on the validation run, it breaks the floor calibration
+(floor fit rejected on 32-54 % of outdoor frames, 0 % before) and it forgot indoors (lab_01 + floor 1.18 m -> 2.93 m).
+The cause is the labels, not the training recipe: see "Why".
+
+## Labels (`label_bag.py`)
+| run | role | frames | turning | blank | duplicate | kept | kept with >=1 label (used) | with >=5 | labels | <1 m | 1-2 m | 2-4 m | >4 m |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 102330 | train | 393 | 146 | 4 | 5 | 237 | 309 (both) | 132 | 3648 | 3 | 57 | 936 | 2652 |
+| 102935 | train | 275 | 47 | 47 | 6 | 174 | | 142 | 2828 | 8 | 96 | 556 | 2168 |
+| 103510 | validation | 140 | 18 | 2 | 7 | 113 | 68 | 51 | 617 | 52 | 81 | 186 | 298 |
+| 103246 | test | 226 | 0 | 1 | 46 | 177 | 131 | 101 | 2439 | 0 | 0 | 396 | 2043 |
+
+Differences from plan D3, forced by the bags:
+- **`/imu/data` is frozen in all four runs**: gyro and accelerometer are one constant value for the whole run (gyro z
+  0.00078 rad/s, accel -0.61/-0.06/-0.73). `/odometry/filtered` yaw is just that constant integrated (0 -> 8.8 deg in a run
+  with many pivots). So: yaw-rate gate from `/cmd_vel` (any commanded turn from 0.6 s before to 0.2 s after the frame);
+  near-duplicates from the pictures (64x36 thumbnail difference < 2 grey levels to the last kept frame); the pose stored in
+  the npz is not trustworthy.
+- No pitch/roll gate: lidar and camera are on the same rigid body, so the pixel a lidar point lands on does not move when
+  the rover tilts. Tilt only matters for floor labels, which are not used.
+- Range-jump rule: both beams dropped when two valid beams at most 3 beams (1 deg) apart differ by > 0.3 m (strictly
+  adjacent valid beams are rare in sunlight).
+- No laser line is visible in the outdoor frames: no line mask.
+- Floor term dropped (uneven dirt, and level cannot be checked without the IMU).
+
+## Why the labels are weak
+- 97.5 % of training labels are beyond 2 m (164 of 6476 under 2 m, 11 under 1 m). The range obstacle avoidance needs is
+  almost unlabelled. The test run has no label under 2 m at all, so the D6 "0.3-2 m" check can only be read on validation.
+- The lidar only returns from shaded / dark surfaces (green wall, tree trunks, rubble in shade). The sunlit white wall
+  gives nothing. Labels sit on one image row band and mostly in the right third of the image (73 % in the train runs).
+- All four runs are the same yard on the same morning.
+
+## Baselines (un-tuned) - all fail D6, so fine-tuning was tried
+MAE in m / d<1.25. "floor" = per-frame floor calibration (`bench/floor_align.py`).
+
+| method | val 0.35-1 | val 1-2 | val 2-4 | val >4 | val all | test 2-4 | test >4 | test all |
+|---|---|---|---|---|---|---|---|---|
+| a outdoor raw | 12.46 / 0.00 | 11.49 / 0.00 | 17.37 / 0.00 | 16.90 / 0.00 | 15.96 / 0.00 | 20.65 / 0.00 | 20.35 / 0.00 | 20.40 / 0.00 |
+| c outdoor + floor | 0.52 / 0.81 | 0.44 / 0.12 | 1.03 / 0.17 | 4.91 / 0.00 | 2.78 / 0.13 | 0.88 / 0.28 | 4.89 / 0.00 | 4.24 / 0.04 |
+| d indoor + floor | 0.55 / 0.83 | 0.37 / 0.35 | 0.43 / 0.77 | 4.42 / 0.06 | 2.36 / 0.38 | 0.76 / 0.43 | 3.71 / 0.16 | 3.23 / 0.21 |
+| e outdoor x 0.266 (one scale fitted on the train runs) | 2.76 / 0.00 | 1.96 / 0.00 | 2.39 / 0.01 | 1.66 / 0.54 | 2.01 / 0.27 | 3.17 / 0.00 | 2.19 / 0.29 | 2.35 / 0.25 |
+
+Floor fits failed: c 0/68 and 0/131, d 1/68 and 0/131. With floor calibration both models read far things ~60 % short.
+
+## Training
+Train 309 frames (102330 + 102935), validation 68 (103510). Backbone frozen, AdamW 5e-5 / wd 0.01, AMP, batch 12,
+flip + photometric jitter + vertical shift +-12 rows (= +-40 px full frame, labels shifted with the image),
+loss = log-L1 lidar + 0.5 scale-shift-invariant L1 to the original model. Evaluated every 25 steps, patience 400.
+
+| run | best step | train MAE | val MAE | val / train |
+|---|---|---|---|---|
+| neck + head | 900 | 0.610 | 1.500 | 2.46 (overfit; plan limit 1.5) |
+| head only | 1125 | 1.457 | 1.816 | 1.25 (passes only because it underfits) |
+
+Validation MAE jumps between 1.5 and 2.1 from one evaluation to the next (68 frames, 617 labels): the early-stop pick is noisy.
+The neck + head model has the better validation MAE and was the one scored on the test run (once).
+
+## Fine-tuned model (neck + head, step 900)
+| set | method | 0.35-1 | 1-2 | 2-4 | >4 | all | floor fits failed |
+|---|---|---|---|---|---|---|---|
+| test 103246 | raw | - | - | 2.63 / 0.00 | 2.48 / 0.23 | 2.51 / 0.20 | |
+| test 103246 | + floor | - | - | 0.42 / 0.78 | 3.39 / 0.32 | 2.91 / 0.40 | 42/131 |
+| val 103510 (optimistic) | raw | 2.10 / 0.04 | 0.91 / 0.46 | 0.86 / 0.51 | 1.95 / 0.36 | 1.50 / 0.39 | |
+| val 103510 (optimistic) | + floor | 0.93 / 0.33 | 0.65 / 0.19 | 0.87 / 0.25 | 3.56 / 0.05 | 2.15 / 0.15 | 37/68 |
+| lab_01 indoor (1896 pts) | raw | 1.59 / 0.00 | 3.69 / 0.01 | 5.77 / 0.00 | 7.32 / 0.03 | 4.04 / 0.01 | |
+| lab_01 indoor | + floor | 1.15 / 0.01 | 2.63 / 0.01 | 4.29 / 0.00 | 5.33 / 0.08 | 2.93 / 0.03 | 10/11 |
+| test4 indoor (4 pts) | raw = + floor | 1.46 | 3.27 | 5.66 | - | 4.01 / 0.00 | 4/4 |
+
+- Test run, with floor: 2.91 m vs 4.24 (outdoor) and 3.23 (indoor): better, and much better at 2-4 m (0.42 vs 0.88 / 0.76).
+- Validation run under 2 m, with floor: 0.76 m vs 0.47 (outdoor) and 0.44 (indoor): **worse where it matters for driving**.
+  Raw, it reads things at 0.35-1 m as ~3 m.
+- Indoors with floor: lab_01 2.93 m vs 1.18 (2026-12-16 row c); test4 4.01 m vs 0.35. Clear forgetting; the floor fit is
+  rejected on almost every indoor frame because the tuned model no longer follows the floor geometry.
+
+## D6 checklist
+| check | limit | result | |
+|---|---|---|---|
+| MAE 0.3-2 m | <= 0.15 m | no test labels; validation 0.76 (+floor), 1.38 (raw) | FAIL |
+| MAE 2-4 m | <= 0.30 m | test 0.42 (+floor) | FAIL |
+| d<1.25 all ranges | >= 0.90 | test 0.40 (+floor) | FAIL |
+| validation / training MAE | <= 1.5 | 2.46 | FAIL |
+| int8 vs fp32 | <= 1.10x | not exported | - |
+| line test | within 20 % | no line outdoors | n/a |
+| live tape check on the Pi | 10 % | not done | - |
+
+## Export
+None. Rule: export only if it beats the baseline on the test run without a big indoor regression. It beats the baseline on
+the test run but the indoor regression is large and the near range got worse. `out/dav2_metric_outdoor_small_ft_*.onnx`
+are still the 2026-12-16 files.
+
+## Caveats
+- Labels beyond ~10 m in sunlight may include false returns (1 % are beyond 12 m); not filtered.
+- Frame stamps are arrival time (~74 ms late, not known exactly); pivots are excluded so the effect is small.
+- 102935: 47 frames dropped as blank (Laplacian variance < 30), more than the ~7 % expected; not inspected one by one.
+
+---
+
 # Fine-tune of Depth Anything V2 Metric Outdoor Small — 2026-12-16
 
 Script: `finetune.py` (run it for baselines + 4-fold CV + final model; `finetune.py export` for ONNX). fp32 PyTorch at 252x448
