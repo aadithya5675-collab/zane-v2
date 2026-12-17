@@ -1,12 +1,13 @@
 """ROS 2 node: Pi side of the STM32 controller (operator 2026-12-17). Replaces esc_driver when drive:=stm.
 
-The transmitter's CH6 sets the mode on the STM32 (OFF / MANUAL / AUTO). This node only matters in AUTO:
+The transmitter's CH6 sets the mode on the STM32 (~1000 OFF, ~1500 AUTO, ~2000 MANUAL). This node only matters in AUTO:
   /cmd_vel (planner Twist) -> drive frames at send_hz (also the keep-alive; the STM32 stops 300 ms after the last).
      straight (w == 0): the STM32 holds its heading; curving: yaw rate; v == 0, w != 0: pivot at pivot_us; never back.
   /servo_cmd (Int32MultiArray [tilt_us, lift_us], 0 = release) -> servo frames (on change and every second).
   Outside AUTO, or before the STM32 has armed, it sends stop frames.
 From the STM32: acks (each command executed or refused: OK / NOTAUTO / FAILSAFE / BAD) and a 10 Hz status ->
-  /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /esc/pulse_us (Int32MultiArray [right, left]), logs.
+  /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /esc/pulse_us (Int32MultiArray [right, left]),
+  /stm/channels (Int32MultiArray, receiver CH1-6 in us, 0 = lost), logs.
 enabled=false (motors:=false): only stop frames, so nothing moves whatever the switch says.
 """
 import threading
@@ -46,6 +47,7 @@ class StmBridge(Node):
         self.mode_pub = self.create_publisher(String, 'stm/mode', 10)
         self.yaw_pub = self.create_publisher(Float32, 'stm/yaw', 10)
         self.pulse_pub = self.create_publisher(Int32MultiArray, 'esc/pulse_us', 10)
+        self.ch_pub = self.create_publisher(Int32MultiArray, 'stm/channels', 10)
         self.create_subscription(Twist, 'cmd_vel', self._on_cmd, 10)
         self.create_subscription(Int32MultiArray, 'servo_cmd', self._on_servo, 10)
         self.create_timer(1.0 / self.cfg['send_hz'], self._send)
@@ -107,6 +109,9 @@ class StmBridge(Node):
             if msg is None:
                 continue
             kind, d = msg
+            if kind == 'R':
+                self.ch_pub.publish(Int32MultiArray(data=d['ch']))
+                continue
             if kind == 'A':
                 with self.lock:
                     self.last_ack = d['result']

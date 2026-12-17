@@ -2,10 +2,10 @@
 // (receiver -> ESC with gyro yaw correction), extended with modes, a yaw-rate PID, the Pi link and two servos.
 //
 // The transmitter is the commander: CH6 (3-position switch) selects the mode, read from the FlySky i-BUS receiver.
-//   OFF  (~1000 us): ESC neutral, servos released (no pulses).
-//   MANUAL (~1500): receiver sticks drive (gyro-assisted yaw-rate PID when CH5 is up), receiver channels move the
-//                   tilt and lift servos. Pi drive/servo commands are refused (acked NOTAUTO).
-//   AUTO (~2000):   the Pi commands drive and servos; this board executes them with the PID and acks each one.
+//   OFF  (~1000 us, also the transmitter failsafe): ESC neutral, servos released (no pulses).
+//   AUTO (~1500):   the Pi commands drive and servos; this board executes them with the PID and acks each one.
+//   MANUAL (~2000): receiver sticks drive with the gyro yaw-rate PID (always on, operator 2026-12-17); CH3/CH4 move
+//                   the lift/tilt servos. Pi drive/servo commands are refused (acked NOTAUTO).
 //   Receiver lost (no valid i-BUS frame for RX_TIMEOUT_MS) or CH6 out of range = OFF.
 //   NOTE: the FS-iA6B keeps sending its last channels when the TRANSMITTER is lost; set the transmitter's failsafe
 //   (FS-i6: System setup > Failsafe) with CH6 at OFF so a lost link means OFF here.
@@ -24,6 +24,7 @@
 // STM32 -> Pi:
 //   #A,<seq>,<result>*XX                   ack for each command: OK | NOTAUTO | FAILSAFE | BAD
 //   #M,<ms>,<mode>,<rx>,<fs>,<right_us>,<left_us>,<tilt_us>,<lift_us>,<yaw_mrad>,<flags>*XX   10 Hz + on mode change
+//   #R,<ms>,<ch1>,...,<ch6>*XX             10 Hz: receiver channels in us (0 = receiver lost), for checking the transmitter
 //        mode O/M/A, rx 1 = receiver frames ok, fs 1 = Pi link failsafe, flags: 1 gyro calibrated, 2 I2C error,
 //        4 steering saturated, 8 the last reset was the watchdog
 //
@@ -45,11 +46,12 @@ static const uint32_t LOOP_US = 5000;          // 200 Hz
 static const float GYRO_Z_SIGN = 1.0f;         // + = left turn; verify by hand after flashing (status yaw rises on a left turn)
 static const uint8_t MPU_ADDR = 0x68;
 
-// receiver channels (0-based i-BUS index; CH1 = 0). Race-bot code: CH1 steer, CH2 throttle, CH5 gyro assist.
-static const int CH_STEER = 0, CH_THROTTLE = 1, CH_LIFT = 2, CH_TILT = 3, CH_ASSIST = 4, CH_MODE = 5;
+// receiver channels (0-based i-BUS index; CH1 = 0), operator 2026-12-17: CH1 steer, CH2 throttle, CH3 lift, CH4 tilt,
+// CH6 mode. The gyro is always on (no assist switch).
+static const int CH_STEER = 0, CH_THROTTLE = 1, CH_LIFT = 2, CH_TILT = 3, CH_MODE = 5;
 static const int STICK_DEADZONE = 15;          // us around 1500
 static const float MANUAL_SCALE = 0.6f;        // full stick (500 us) -> 300 us offset
-static const float MANUAL_W_MAX = 2.0f;        // rad/s for full steer stick with gyro assist
+static const float MANUAL_W_MAX = 2.0f;        // rad/s for full steer stick
 
 // ---------------- hardware ----------------
 HardwareTimer pwm(TIM3);                       // CH1 PB4 tilt, CH2 PB5 lift, CH3 PB0 ESC right, CH4 PB1 ESC left
@@ -291,14 +293,10 @@ int stick(int c) {                              // receiver channel -> -500..500
 void run_manual(float dt) {
   float fwd = stick(CH_THROTTLE) * MANUAL_SCALE;
   float st = stick(CH_STEER);                   // stick right = +
-  float steer;
-  if (ch[CH_ASSIST] > 1500) {                   // gyro assist: stick sets a yaw rate, PID holds it / holds heading
-    float w = -st / 500.0f * MANUAL_W_MAX;      // right stick -> negative (clockwise) yaw rate
-    steer = steer_pid(w, st == 0 && fabsf(fwd) > 0.0f, ESC_MAX_OFFSET, dt);
-  } else {
-    holding = false; i_term = 0.0f;
-    steer = -st * MANUAL_SCALE;                 // plain mix, like the race-bot code without the gyro
-  }
+  // the stick sets a yaw rate and the PID holds it; centred steer while driving holds the heading
+  float w = -st / 500.0f * MANUAL_W_MAX;        // right stick -> negative (clockwise) yaw rate
+  float steer = (fwd == 0.0f && st == 0) ? 0.0f : steer_pid(w, st == 0, ESC_MAX_OFFSET, dt);
+  if (fwd == 0.0f && st == 0) { holding = false; i_term = 0.0f; }   // sticks centred: stand still
   // steering priority: shrink forward so neither side passes the clamp
   float room = ESC_MAX_OFFSET - fabsf(steer);
   fwd = constrain(fwd, -room, room);
@@ -326,8 +324,8 @@ void update_mode(uint32_t now) {
   char want;
   uint16_t v = ch[CH_MODE];
   if (!rx_ok || v < 1250) want = M_OFF;
-  else if (v > 1750) want = M_AUTO;
-  else if (v >= 1300 && v <= 1700) want = M_MANUAL;
+  else if (v > 1750) want = M_MANUAL;           // operator 2026-12-17: middle = AUTO, high = MANUAL
+  else if (v >= 1300 && v <= 1700) want = M_AUTO;
   else want = (mode == M_OFF) ? M_OFF : mode;      // between bands: keep the current mode (hysteresis)
   if (want != mode_candidate) { mode_candidate = want; candidate_since = now; }
   uint32_t need = want == M_OFF ? 0 : (want == M_AUTO ? AUTO_ENTER_MS : MANUAL_ENTER_MS);   // OFF at once
@@ -408,7 +406,13 @@ void loop() {
   else if (mode == M_AUTO) run_auto(dt);
   else { holding = false; i_term = 0.0f; all_safe(); }
 
-  if (now - last_status >= 100) last_status_now(now);
+  if (now - last_status >= 100) {
+    last_status_now(now);
+    char b[80];
+    if (rx_ok) snprintf(b, sizeof b, "R,%lu,%u,%u,%u,%u,%u,%u", (unsigned long)now, ch[0], ch[1], ch[2], ch[3], ch[4], ch[5]);
+    else snprintf(b, sizeof b, "R,%lu,0,0,0,0,0,0", (unsigned long)now);
+    send(b);
+  }
   // LED: off = OFF, slow blink = MANUAL, fast blink = AUTO (active low)
   digitalWrite(PC13, mode == M_OFF ? HIGH : ((now / (mode == M_MANUAL ? 500 : 100)) % 2));
   IWatchdog.reload();
