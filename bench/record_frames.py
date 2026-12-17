@@ -14,8 +14,9 @@ import sys
 import time
 
 CAM = ['rpicam-vid', '-n', '-t', '0', '--codec', 'mjpeg', '--width', '1536', '--height', '864', '--framerate', '2',
-       '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '0.5', '--flush', '-o', '-']
+       '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '12', '--flush', '-o', '-']
 # sport exposure, not a fixed 4 ms shutter: 4 ms blows out sunlit sand (Fable review); sport keeps shutters short.
+# lens-position 12: measured 2026-12-17, only 12-15 is sharp on this module (0.5-8 all blurred, autofocus picks 12).
 # --flush: without it the end of each JPEG waits in rpicam's buffer until the next frame, stamping files 0.5 s late.
 
 
