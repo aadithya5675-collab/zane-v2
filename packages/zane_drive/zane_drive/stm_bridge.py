@@ -1,6 +1,7 @@
 """ROS 2 node: Pi side of the STM32 controller (operator 2026-12-17). Replaces esc_driver when drive:=stm.
 
-The transmitter's CH6 sets the mode on the STM32 (~1000 OFF, ~1500 AUTO, ~2000 MANUAL). This node only matters in AUTO:
+The transmitter's CH6 sets the mode on the STM32 (~1000 OFF, ~1500 MANUAL, ~2000 AUTO). On a change the STM32
+sends an event at once; on AUTO the Pi takes over. This node only matters in AUTO:
   /cmd_vel (planner Twist) -> drive frames at send_hz (also the keep-alive; the STM32 stops 300 ms after the last).
      straight (w == 0): the STM32 holds its heading; curving: yaw rate; v == 0, w != 0: pivot at pivot_us; never back.
   /servo_cmd (Int32MultiArray [tilt_us, lift_us], 0 = release) -> servo frames (on change and every second).
@@ -44,6 +45,7 @@ class StmBridge(Node):
         self.need_gains = True
         self.last_ack = None
         self.refused = 0
+        self.last_event = None
         self.mode_pub = self.create_publisher(String, 'stm/mode', 10)
         self.yaw_pub = self.create_publisher(Float32, 'stm/yaw', 10)
         self.pulse_pub = self.create_publisher(Int32MultiArray, 'esc/pulse_us', 10)
@@ -109,6 +111,13 @@ class StmBridge(Node):
             if msg is None:
                 continue
             kind, d = msg
+            if kind == 'E':
+                name = {'O': 'OFF', 'M': 'MANUAL', 'A': 'AUTONOMY: Pi in command'}[d['mode']]
+                if d['mode'] != self.last_event:
+                    self.get_logger().warn(f'STM32 switched to {name}')
+                    self.last_event = d['mode']
+                self.mode_pub.publish(String(data=d['mode']))
+                continue
             if kind == 'R':
                 self.ch_pub.publish(Int32MultiArray(data=d['ch']))
                 continue

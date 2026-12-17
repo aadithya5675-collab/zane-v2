@@ -18,6 +18,8 @@ def test_parse_ack_and_status():
     assert kind == 'M' and d['mode'] == 'A' and d['rx'] and not d['failsafe']
     assert (d['right_us'], d['left_us'], d['tilt_us'], d['lift_us']) == (1322, 1340, 1500, 0)
     assert d['yaw'] == -1.571 and d['calibrated'] and d['saturated'] and not d['i2c_error']
+    assert parse(_line('E,90,A')) == ('E', {'ms': 90, 'mode': 'A'})
+    assert parse(_line('E,90,X')) is None
     assert parse(_line('R,77,1500,1501,1000,2000,1500,1000')) == ('R', {'ms': 77, 'ch': [1500, 1501, 1000, 2000, 1500, 1000]})
 
 

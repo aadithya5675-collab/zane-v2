@@ -2,10 +2,12 @@
 // (receiver -> ESC with gyro yaw correction), extended with modes, a yaw-rate PID, the Pi link and two servos.
 //
 // The transmitter is the commander: CH6 (3-position switch) selects the mode, read from the FlySky i-BUS receiver.
-//   OFF  (~1000 us, also the transmitter failsafe): ESC neutral, servos released (no pulses).
-//   AUTO (~1500):   the Pi commands drive and servos; this board executes them with the PID and acks each one.
-//   MANUAL (~2000): receiver sticks drive with the gyro yaw-rate PID (always on, operator 2026-12-17); CH3/CH4 move
-//                   the lift/tilt servos. Pi drive/servo commands are refused (acked NOTAUTO).
+//   OFF  (~1000 us, also the transmitter failsafe): no action at all whatever the other channels say: ESC neutral,
+//                   servos released (no pulses), Pi refused.
+//   MANUAL (~1500): only the receiver: sticks drive with the gyro yaw-rate PID (always on); CH3 lift, CH5 tilt.
+//                   Pi drive/servo commands are refused (acked NOTAUTO).
+//   AUTO (~2000):   the board tells the Pi (#E,<ms>,A) and then does what the Pi commands, with the PID; each
+//                   command is acked.
 //   Receiver lost (no valid i-BUS frame for RX_TIMEOUT_MS) or CH6 out of range = OFF.
 //   NOTE: the FS-iA6B keeps sending its last channels when the TRANSMITTER is lost; set the transmitter's failsafe
 //   (FS-i6: System setup > Failsafe) with CH6 at OFF so a lost link means OFF here.
@@ -25,6 +27,7 @@
 //   #A,<seq>,<result>*XX                   ack for each command: OK | NOTAUTO | FAILSAFE | BAD
 //   #M,<ms>,<mode>,<rx>,<fs>,<right_us>,<left_us>,<tilt_us>,<lift_us>,<yaw_mrad>,<flags>*XX   10 Hz + on mode change
 //   #R,<ms>,<ch1>,...,<ch6>*XX             10 Hz: receiver channels in us (0 = receiver lost), for checking the transmitter
+//   #E,<ms>,<mode>*XX                       on every mode change, sent 3 times (O off, M manual, A auto: Pi takes over)
 //        mode O/M/A, rx 1 = receiver frames ok, fs 1 = Pi link failsafe, flags: 1 gyro calibrated, 2 I2C error,
 //        4 steering saturated, 8 the last reset was the watchdog
 //
@@ -43,13 +46,12 @@ static const uint32_t RX_TIMEOUT_MS = 100;     // i-BUS frames every ~7 ms
 static const uint32_t MANUAL_ENTER_MS = 25, AUTO_ENTER_MS = 50;   // switch must settle this long (OFF is immediate)
 static const uint32_t PI_TIMEOUT_MS = 300;
 static const uint32_t LOOP_US = 5000;          // 200 Hz
-static const float GYRO_Z_SIGN = 1.0f;         // + = left turn; verify by hand after flashing (status yaw rises on a left turn)
 static const uint8_t MPU_ADDR = 0x68;
 
-// receiver channels (0-based i-BUS index; CH1 = 0), operator 2026-12-17: CH1 steer, CH2 throttle, CH3 lift, CH4 tilt,
-// CH6 mode. The gyro is always on (no assist switch).
-static const int CH_STEER = 0, CH_THROTTLE = 1, CH_LIFT = 2, CH_TILT = 3, CH_MODE = 5;
-static const int STICK_DEADZONE = 15;          // us around 1500
+// receiver channels (0-based i-BUS index; CH1 = 0), operator 2026-12-17: CH1 steer, CH2 throttle, CH3 lift, CH5 tilt,
+// CH6 mode; CH4 not used. The gyro is always on (no assist switch).
+static const int CH_STEER = 0, CH_THROTTLE = 1, CH_LIFT = 2, CH_TILT = 4, CH_MODE = 5;
+static const int STICK_DEADZONE = 5;           // us around 1500 (operator 2026-12-17)
 static const float MANUAL_SCALE = 0.6f;        // full stick (500 us) -> 300 us offset
 static const float MANUAL_W_MAX = 2.0f;        // rad/s for full steer stick
 
@@ -77,7 +79,9 @@ int pi_tilt = 0, pi_lift = 0;                  // 0 = released
 
 // yaw control
 float kp_head = 2.0f, kff = 75.0f, kp = 45.0f, ki = 25.0f, i_max = 120.0f, w_max = 1.2f;
-float gz = 0.0f, bias_z = 0.0f, yaw = 0.0f, i_term = 0.0f, heading_ref = 0.0f;
+float gz = 0.0f, yaw = 0.0f, i_term = 0.0f, heading_ref = 0.0f;   // gz = earth yaw rate, yaw unwrapped (rad)
+float yaw_prev_wrapped = 0.0f;
+uint32_t last_imu_us = 0;
 bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
@@ -126,26 +130,83 @@ bool mpu_init() {
       && mpu_write(0x1B, 1 << 3)               // +-500 deg/s, 65.5 LSB per deg/s
       && mpu_write(0x1C, 0);                   // +-2 g
 }
-bool gyro_z_raw(float &z) {                    // rad/s, no bias removed
-  Wire.beginTransmission(MPU_ADDR); Wire.write(0x47);
-  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((int)MPU_ADDR, 2) != 2) return false;
-  int16_t h = Wire.read();
-  int16_t v = (int16_t)((h << 8) | Wire.read());
-  z = v * ((3.14159265f / 180.0f) / 65.5f) * GYRO_Z_SIGN;
+// MPU6050 burst read: gyro rad/s and accel in g, body frame x forward, y left, z up (board flat, z up: verified
+// on the Pi 2026-12-17, left turn = +z). If the board is ever mounted upside down set MOUNT_FLIP: it negates y and z
+// together on both sensors (negating only z would make a left-handed frame; research: agy_madgwick).
+static const bool MOUNT_FLIP = false;
+bool imu_read(float g[3], float a[3]) {
+  Wire.beginTransmission(MPU_ADDR); Wire.write(0x3B);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((int)MPU_ADDR, 14) != 14) return false;
+  int16_t v[7];
+  for (int i = 0; i < 7; i++) { int16_t h = Wire.read(); v[i] = (int16_t)((h << 8) | Wire.read()); }
+  const float G = (3.14159265f / 180.0f) / 65.5f, A = 1.0f / 16384.0f;
+  const float f = MOUNT_FLIP ? -1.0f : 1.0f;
+  a[0] = v[0] * A; a[1] = f * v[1] * A; a[2] = f * v[2] * A;
+  g[0] = v[4] * G; g[1] = f * v[5] * G; g[2] = f * v[6] * G;
   return true;
 }
-void calibrate_gyro() {                        // 3 s still at power-up (ESC arms at neutral meanwhile)
+
+// Madgwick 6-axis filter (Madgwick 2010, IMU update; rad/s, accel any unit). beta 0.033 = the paper's 6-axis value,
+// low for a vibrating rover. 6-axis: the accelerometer corrects roll/pitch only; yaw is tilt-compensated gyro.
+static const float MADGWICK_BETA = 0.033f;
+float q0 = 1, q1 = 0, q2 = 0, q3 = 0;
+void madgwick(float gx, float gy, float gz_, float ax, float ay, float az, float dt) {
+  float qd0 = 0.5f * (-q1 * gx - q2 * gy - q3 * gz_);
+  float qd1 = 0.5f * (q0 * gx + q2 * gz_ - q3 * gy);
+  float qd2 = 0.5f * (q0 * gy - q1 * gz_ + q3 * gx);
+  float qd3 = 0.5f * (q0 * gz_ + q1 * gy - q2 * gx);
+  float an = ax * ax + ay * ay + az * az;
+  if (an > 0.0f) {
+    float r = 1.0f / sqrtf(an);
+    ax *= r; ay *= r; az *= r;
+    float _2q0 = 2 * q0, _2q1 = 2 * q1, _2q2 = 2 * q2, _2q3 = 2 * q3, _4q0 = 4 * q0, _4q1 = 4 * q1, _4q2 = 4 * q2;
+    float _8q1 = 8 * q1, _8q2 = 8 * q2, q0q0 = q0 * q0, q1q1 = q1 * q1, q2q2 = q2 * q2, q3q3 = q3 * q3;
+    float s0 = _4q0 * q2q2 + _2q2 * ax + _4q0 * q1q1 - _2q1 * ay;
+    float s1 = _4q1 * q3q3 - _2q3 * ax + 4 * q0q0 * q1 - _2q0 * ay - _4q1 + _8q1 * q1q1 + _8q1 * q2q2 + _4q1 * az;
+    float s2 = 4 * q0q0 * q2 + _2q0 * ax + _4q2 * q3q3 - _2q3 * ay - _4q2 + _8q2 * q1q1 + _8q2 * q2q2 + _4q2 * az;
+    float s3 = 4 * q1q1 * q3 - _2q1 * ax + 4 * q2q2 * q3 - _2q2 * ay;
+    float sn = s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3;
+    if (sn > 0.0f) {
+      r = 1.0f / sqrtf(sn);
+      qd0 -= MADGWICK_BETA * s0 * r; qd1 -= MADGWICK_BETA * s1 * r;
+      qd2 -= MADGWICK_BETA * s2 * r; qd3 -= MADGWICK_BETA * s3 * r;
+    }
+  }
+  q0 += qd0 * dt; q1 += qd1 * dt; q2 += qd2 * dt; q3 += qd3 * dt;
+  float r = 1.0f / sqrtf(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3);
+  q0 *= r; q1 *= r; q2 *= r; q3 *= r;
+}
+float quat_yaw() { return atan2f(2 * (q0 * q3 + q1 * q2), 1 - 2 * (q2 * q2 + q3 * q3)); }
+// yaw rate about the vertical (earth z) from the body rates: right on slopes, where body z is tilted
+float earth_yaw_rate(float gx, float gy, float gz_) {
+  return 2 * (q1 * q3 - q0 * q2) * gx + 2 * (q2 * q3 + q0 * q1) * gy + (1 - 2 * (q1 * q1 + q2 * q2)) * gz_;
+}
+
+float bias[3] = {0, 0, 0};
+// 3 s still at power-up (the ESC arms at neutral meanwhile): gyro bias on all axes, filter started level from the
+// accelerometer. Retried if the rover moved (gyro spread > 0.5 deg/s or |a| not ~1 g).
+void calibrate_gyro() {
   for (int attempt = 0; attempt < 5 && !calibrated; attempt++) {
-    double s = 0, s2 = 0; int n = 0;
+    double sg[3] = {0, 0, 0}, sa[3] = {0, 0, 0}, s2 = 0; int n = 0;
     for (int i = 0; i < 700; i++) {
-      float z;
+      float g[3], a[3];
       IWatchdog.reload();
-      if (gyro_z_raw(z) && i >= 100) { s += z; s2 += z * z; n++; }
+      if (imu_read(g, a) && i >= 100) {
+        for (int k = 0; k < 3; k++) { sg[k] += g[k]; sa[k] += a[k]; }
+        s2 += g[2] * g[2]; n++;
+      }
       delay(5);
     }
     if (n < 400) { i2c_recover(); mpu_init(); continue; }
-    double m = s / n, sd = sqrt(fmax(0.0, s2 / n - m * m));
-    if (sd < 0.5 * 3.14159265 / 180.0) { bias_z = (float)m; calibrated = true; }   // < 0.5 deg/s: standing still
+    double mz = sg[2] / n, sd = sqrt(fmax(0.0, s2 / n - mz * mz));
+    double ax = sa[0] / n, ay = sa[1] / n, az = sa[2] / n, an = sqrt(ax * ax + ay * ay + az * az);
+    if (sd < 0.5 * 3.14159265 / 180.0 && an > 0.9 && an < 1.1) {
+      for (int k = 0; k < 3; k++) bias[k] = (float)(sg[k] / n);
+      float roll = atan2f(ay, az), pitch = atan2f(-ax, sqrtf(ay * ay + az * az));   // start level from gravity
+      float cr = cosf(roll / 2), sr = sinf(roll / 2), cp = cosf(pitch / 2), sp = sinf(pitch / 2);
+      q0 = cr * cp; q1 = sr * cp; q2 = cr * sp; q3 = -sr * sp;
+      calibrated = true;
+    }
   }
 }
 
@@ -324,8 +385,8 @@ void update_mode(uint32_t now) {
   char want;
   uint16_t v = ch[CH_MODE];
   if (!rx_ok || v < 1250) want = M_OFF;
-  else if (v > 1750) want = M_MANUAL;           // operator 2026-12-17: middle = AUTO, high = MANUAL
-  else if (v >= 1300 && v <= 1700) want = M_AUTO;
+  else if (v > 1750) want = M_AUTO;             // operator 2026-12-17 (final): middle = MANUAL, high = AUTO
+  else if (v >= 1300 && v <= 1700) want = M_MANUAL;
   else want = (mode == M_OFF) ? M_OFF : mode;      // between bands: keep the current mode (hysteresis)
   if (want != mode_candidate) { mode_candidate = want; candidate_since = now; }
   uint32_t need = want == M_OFF ? 0 : (want == M_AUTO ? AUTO_ENTER_MS : MANUAL_ENTER_MS);   // OFF at once
@@ -336,6 +397,9 @@ void update_mode(uint32_t now) {
     pi_failsafe = true; pi_drive = 'S';         // entering/leaving AUTO: wait for a fresh stop from the Pi
     if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = out_lift; }   // hold the servos
     else { pi_tilt = pi_lift = 0; }
+    char e[24];
+    snprintf(e, sizeof e, "E,%lu,%c", (unsigned long)now, mode);
+    for (int i = 0; i < 3; i++) send(e);        // tell the Pi at once (A = autonomy starts)
     last_status_now(now);
   }
 }
@@ -385,14 +449,26 @@ void loop() {
   const float dt = LOOP_US * 1e-6f;
   uint32_t now = millis();
 
-  float z;
-  if (gyro_z_raw(z)) {
+  float g[3], a[3];
+  if (imu_read(g, a)) {
     i2c_error = false;
-    gz = z - bias_z;
+    float imu_dt = last_imu_us ? constrain((now_us - last_imu_us) * 1e-6f, 0.001f, 0.02f) : dt;   // real interval
+    last_imu_us = now_us;
+    for (int k = 0; k < 3; k++) g[k] -= bias[k];
     bool moving = out_right != NEUTRAL || out_left != NEUTRAL;
     if (moving) moving_ms = now;
-    if (!moving && now - moving_ms > 500 && fabsf(gz) < 1.5f * 3.14159265f / 180.0f) bias_z += 0.005f * gz;  // parked
-    else yaw += gz * dt;
+    float gmax = fmaxf(fabsf(g[0]), fmaxf(fabsf(g[1]), fabsf(g[2])));
+    float an = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    bool parked = !moving && now - moving_ms > 500 && gmax < 1.5f * 3.14159265f / 180.0f && fabsf(an - 1.0f) < 0.1f;
+    if (parked) {                              // track slow bias drift; filter sees no rotation, so the heading holds
+      for (int k = 0; k < 3; k++) bias[k] += 0.005f * g[k];
+      g[0] = g[1] = g[2] = 0.0f;
+    }
+    madgwick(g[0], g[1], g[2], a[0], a[1], a[2], imu_dt);
+    gz = earth_yaw_rate(g[0], g[1], g[2]);
+    float w = quat_yaw();
+    yaw += wrap_pi(w - yaw_prev_wrapped);      // unwrap: multi-turn heading for the hold loop
+    yaw_prev_wrapped = w;
   } else {
     i2c_error = true;
     gz = 0.0f;                                 // no gyro this tick: feed-forward only

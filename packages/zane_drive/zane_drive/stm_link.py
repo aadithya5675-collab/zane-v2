@@ -1,7 +1,7 @@
 """Pi <-> STM32 protocol (firmware/stm32_esc/src/main.cpp header, docs/STM32_PROTOCOL.md). Pure, tested.
 
 ASCII lines: '$' Pi -> STM32, '#' STM32 -> Pi, comma fields, '*', two hex digits = XOR of the chars between the start
-char and '*'. The receiver's CH6 sets the mode on the STM32 (~1000 O off, ~1500 A auto, ~2000 M manual); Pi commands only act in A.
+char and '*'. The receiver's CH6 sets the mode on the STM32 (~1000 O off, ~1500 M manual, ~2000 A auto); Pi commands only act in A.
 """
 
 # Forward pulse offset per m/s. shortcut: nominal, 178 us = 0.15 m/s (the cruise the operator set); the real speed at
@@ -41,7 +41,8 @@ STATUS_FIELDS = ('ms', 'mode', 'rx', 'failsafe', 'right_us', 'left_us', 'tilt_us
 
 def parse(line):
     """'#A,seq,result*XX' -> ('A', {'seq', 'result'}) ; '#M,...*XX' -> ('M', status dict) ;
-    '#R,ms,ch1..ch6*XX' -> ('R', {'ms', 'ch': [6 x us], 0 = receiver lost}) ; else None."""
+    '#R,ms,ch1..ch6*XX' -> ('R', {'ms', 'ch': [6 x us], 0 = receiver lost}) ;
+    '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ; else None."""
     if isinstance(line, bytes):
         line = line.decode('ascii', 'replace')
     line = line.strip()
@@ -54,6 +55,8 @@ def parse(line):
         f = body.split(',')
         if f[0] == 'A' and len(f) == 3:
             return 'A', {'seq': int(f[1]), 'result': f[2]}
+        if f[0] == 'E' and len(f) == 3 and f[2] in ('O', 'M', 'A'):
+            return 'E', {'ms': int(f[1]), 'mode': f[2]}
         if f[0] == 'R' and len(f) == 8:
             return 'R', {'ms': int(f[1]), 'ch': [int(x) for x in f[2:]]}
         if f[0] == 'M' and len(f) == 11:

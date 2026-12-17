@@ -9,9 +9,9 @@ The **transmitter is the commander**: CH6 (3-position switch) on the FlySky rece
 
 | CH6 | Mode | Drive | Tilt / lift servos | Pi commands |
 |---|---|---|---|---|
-| ~1000 | OFF | ESC neutral | released (no pulses) | refused (NOTAUTO) |
-| ~1500 | MANUAL | sticks: CH2 throttle, CH1 steer; CH5 up = gyro yaw-rate PID | CH4 tilt, CH3 lift (positions) | refused (NOTAUTO) |
-| ~2000 | AUTO | from the Pi, executed with the yaw PID | from the Pi | executed, acked OK |
+| ~1000 (also failsafe) | OFF | nothing, whatever the other channels say: ESC neutral | released (no pulses) | refused (NOTAUTO) |
+| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt, CH3 lift (positions); CH4 unused | refused (NOTAUTO) |
+| ~2000 | AUTO | the STM32 sends `#E,<ms>,A` at once, then the Pi drives, executed with the yaw PID | from the Pi | executed, acked OK |
 
 Receiver frames lost for 100 ms, or CH6 out of range → OFF. OFF is immediate; MANUAL needs the switch steady 25 ms,
 AUTO 50 ms. Entering AUTO: drive waits for a stop frame from the Pi; servos keep their positions from MANUAL.
@@ -42,7 +42,15 @@ STM32 → Pi:
 | `#A,<seq>,<result>*XX` | every command | OK, NOTAUTO (switch not in AUTO), FAILSAFE (send a stop first), BAD (invalid) |
 | `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
 
+`#R,<ms>,<ch1..ch6>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.
 No IMU stream to the Pi (operator 2026-12-17). Corrupt frames are ignored without an ack.
+
+## Heading: Madgwick filter (operator 2026-12-17; research `docs/research/agy_madgwick_2026-12-17.md`)
+Madgwick 6-axis IMU update in the firmware, β = 0.033, real measured dt, started level from the accelerometer, gyro
+bias removed on all axes (3 s at power-up, then tracked while parked, when the filter is fed zero rotation so the
+heading holds). The heading hold uses the filter's yaw (unwrapped); the rate loop uses the yaw rate about the vertical,
+so both stay right on slopes. 6-axis cannot correct yaw drift: bias removal matters. PID gains: tune after the IMU is
+mounted in the rover.
 
 ## Firmware safety
 Outputs neutral/released before anything else; 3 s gyro calibration at standstill (doubles as ESC arming, retried if

@@ -42,7 +42,7 @@ body{font-family:sans-serif;background:#111;color:#eee;margin:16px}td{padding:4p
 #mode{font-size:40px;font-weight:bold}</style></head><body>
 <div id="mode">-</div><div id="info"></div><h3>Receiver</h3><table id="ch"></table><h3>Outputs</h3><table id="out"></table>
 <script>
-const names=['CH1 steer','CH2 throttle','CH3 lift','CH4 tilt','CH5','CH6 mode'];
+const names=['CH1 steer','CH2 throttle','CH3 lift','CH4 (unused)','CH5 tilt','CH6 mode'];
 function bar(us){if(!us)return '<i>lost</i>';const x=Math.max(0,Math.min(300,(us-1000)*0.3));
  return '<div class="bar"><div class="mid"></div><div class="fill" style="left:0;width:'+x+'px"></div></div>';}
 function tick(){fetch('/s').then(r=>r.json()).then(s=>{const st=s.status;
