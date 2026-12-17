@@ -39,6 +39,8 @@ MIN_DIFF = 2.0        # mean |difference| of 64x36 grey thumbnails (0..255) to t
 JUMP = 0.30           # m between neighbouring valid beams -> both dropped (object edge)
 Z_MIN = 0.35          # nearer returns are the robot's own body
 BLANK = 30.0          # Laplacian variance below this = blank frame (rover against the white wall)
+NEAR = 0.60           # m from the camera: anything this close in view -> drop the frame's labels (parallax, below)
+BODY = (-0.55, 0.34, 0.26)   # base_link box x min/max, |y| max: the rover outline (+3 cm), so self-hits are not 'near'
 
 
 def project(ranges, angle_min, angle_inc, c=CALIB):
@@ -52,6 +54,20 @@ def project(ranges, angle_min, angle_inc, c=CALIB):
     v = c['cy'] - c['fy'] * c['dh'] / x[front]
     inside = (u >= 0) & (u < c['w']) & (v >= 0) & (v < c['h'])
     return u[inside], v[inside], x[front][inside]
+
+
+def near_in_view(ranges, angle_min, angle_inc, c=CALIB, near=NEAR):
+    """True if a real return (outside the rover outline) is closer than `near` to the camera and inside its view.
+    The lidar is 0.23 m behind the camera: past the edge of an object this close it sees the background, which then
+    lands on the object in the photo (2026-12-17: 6.6 m labels on a tree trunk 0.15 m from the camera)."""
+    r = np.asarray(ranges, float)
+    a = angle_min + np.arange(len(r)) * angle_inc + c['lidar_yaw']
+    ok = np.isfinite(r) & (r > 0.05)
+    X, Y = c['lidar_x'] + r[ok] * np.cos(a[ok]), c['lidar_y'] + r[ok] * np.sin(a[ok])
+    outside = (X < BODY[0]) | (X > BODY[1]) | (np.abs(Y) > BODY[2])
+    xc, yc = X - c['cam_x'], Y - c['cam_y']
+    in_view = (xc > 0) & (np.abs(yc) < np.tan(np.radians(43)) * xc)   # half-FOV 38 deg + 5 deg margin
+    return bool(np.any(outside & in_view & (np.hypot(xc, yc) < near)))
 
 
 def drop_jumps(ranges, jump=JUMP):
@@ -104,7 +120,8 @@ def label_run(run):
     out = os.path.join(DATA, 'depth_labeled', run)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    why = dict(yaw_src=yaw_src, frames=len(frames), no_scan=0, turning=0, blank=0, duplicate=0, kept=0, labels=0, with5=0)
+    why = dict(yaw_src=yaw_src, frames=len(frames), no_scan=0, turning=0, blank=0, close_object=0, duplicate=0, kept=0,
+               labels=0, with5=0)
     last = None
     for f in frames:
         ft = int(os.path.basename(f)[:-4]) * 1e-9
@@ -120,6 +137,9 @@ def label_run(run):
         grey = cv2.imread(f, cv2.IMREAD_GRAYSCALE)
         if cv2.Laplacian(grey, cv2.CV_64F).var() < BLANK:
             why['blank'] += 1
+            continue
+        if near_in_view(*scans[i][1:]):
+            why['close_object'] += 1
             continue
         thumb = cv2.resize(grey, (64, 36), interpolation=cv2.INTER_AREA).astype(np.float32)
         if last is not None and np.abs(thumb - last).mean() < MIN_DIFF:
@@ -148,5 +168,10 @@ if __name__ == '__main__':
     r[[3, 4]] = np.inf
     d = drop_jumps(r)
     assert np.isnan(d[[3, 4, 9, 10]]).all() and np.isfinite(d[[0, 2, 5, 8, 11, 19]]).all(), d   # self-check
+    beam = lambda deg, rng: (np.array([rng]), np.radians(deg) - CALIB['lidar_yaw'], 0.0)   # one beam at base_link angle
+    assert near_in_view(*beam(0, 0.70))            # 0.47 m ahead of the camera
+    assert not near_in_view(*beam(0, 1.00))        # 0.77 m: fine
+    assert not near_in_view(*beam(0, 0.30))        # inside the rover outline (self-hit)
+    assert not near_in_view(*beam(90, 0.40))       # beside the rover, out of the camera's view
     for run in sys.argv[1:]:
         label_run(run)

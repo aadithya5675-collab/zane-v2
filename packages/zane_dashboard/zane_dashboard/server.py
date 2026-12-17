@@ -23,7 +23,7 @@ LAUNCH = ['ros2', 'launch', 'zane_bringup', 'run.launch.py']
 MODES = {
     'scan': LAUNCH + ['motors:=false', 'nav:=false', 'explore:=false'],
     # simple run (operator 2026-12-15): forward + lidar avoid, no Nav2/costmaps/exploration
-    'run': LAUNCH + ['motors:=true', 'nav:=false', 'explore:=false', 'simple:=true', 'frames:=true'],
+    'run': LAUNCH + ['motors:=true', 'nav:=false', 'explore:=false', 'simple:=true'],   # no frame capture (operator 2026-12-17)
 }
 # processes of ours that must be gone after a stop. Matched on the PROGRAM being run (first argument, or the
 # script after python3/taskset), never on text anywhere in the command line: that once matched an SSH shell
