@@ -34,7 +34,7 @@ OUTDOOR = 'depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf'
 INDOOR = 'depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf'
 LIN = (0.0935, -0.281)                                 # the Pi's linear correction (fitted on the 4 lidar_points frames)
 BINS = [('<1', 0, 1), ('1-2', 1, 2), ('2-4', 2, 4), ('>4', 4, 1e9), ('all', 0, 1e9)]
-DEV = 'cuda'
+DEV = 'cuda' if torch.cuda.is_available() else 'cpu'   # cpu: scoring only (the GPU vanished mid-session 2026-12-17)
 
 
 # ---------------------------------------------------------------- data

@@ -1,3 +1,114 @@
+# Camera-only metric depth: ground alignment + distillation, no lidar in training — 2026-12-17
+
+Scripts: `../bench/ground_align.py` (numpy only, runs on the Pi, `python ground_align.py` = self-test), `ft3.py align | train |
+test | export base|ft|rel`. All rows, logs, files: `out/ft3/` (`tables.md`, `calib.json`, `*_log.txt`, `ft3.pt`).
+Lidar was used only to score. Runs 103246 + 103510 were never trained on.
+
+**Verdict: deploy the un-tuned Metric-Outdoor-Small + per-frame ground alignment (`ground_align`, mode auto). The distilled
+model is NOT deployed (it reads the indoor bricks 0.4-1 m too far). Nothing passes D6: good under 1 m (median error
+6-12 cm), ~0.3-0.5 m at 1-2 m, not usable as a distance beyond ~2 m (reads 20-50 % short).**
+
+## What the ground can and cannot give (the main finding)
+A flat ground has inverse depth linear in the picture coordinates, so a plane fitted to the model output on the ground gives
+3 numbers. Scale, shift, pitch and roll are 4. **A shift of the model's inverse depth cannot be told from camera pitch.**
+- Scale `s` is well fixed: the ground of every model is flat to +-5 % over the whole lower picture (so lens distortion in
+  this 76 deg centre crop does not matter; no undistortion).
+- Shift `t` needs the pitch. 1 deg of pitch = 0.07 1/m = 0.3 m at 2 m, 1.2 m at 4 m. The rover really tilts outdoors
+  (fit reads -2 to -5 deg nose-down in many frames) and the IMU was off.
+- So: `affine` (pitch = 0) is best indoors and blows up outdoors; `scale` (t = 0) the reverse. `auto` = affine unless that
+  puts the farthest pixel behind infinity, then the farthest pixel is taken as sky. It is the only mode that is never the
+  worst. **With the IMU pitch passed in (`GroundAligner(...)(raw, pitch_deg)`), `affine` is exact in the self-test; not
+  yet tested on real frames (no IMU data today). This is the cheapest next gain.**
+- A bigger teacher does not help: DAv2 Small/Base/Large at 518x924 + the same alignment score the same as Small at 252x448
+  (held 2-4 m median error 0.6-0.8 m for all). The limit is the alignment, not the network.
+- Grayscale input (NoIR purple leaves): no consistent change. Kept RGB.
+
+## Step 1: un-tuned models + alignment (median abs error m / d<1.25; MAE is in `out/ft3/tables.md`)
+MAE is dominated by lidar labels that fall on object edges (e.g. between two legs), so medians are shown.
+"held" = 103246 + 103510 (n = 52 / 81 / 582 / 2341 per bin), "other" = 102330 + 102935 (11 / 153 / 1492 / 4820),
+lab_01 (617 / 645 / 220 / 414), test4 = the 4 bricks (1 / 1 / 2).
+
+| set | method | <1 m | 1-2 m | 2-4 m | >4 m |
+|---|---|---|---|---|---|
+| held | (a) relative Small + ground auto | 0.06 / 0.79 | 0.31 / 0.35 | 0.64 / 0.51 | 2.68 / 0.13 |
+| held | (b) Metric-Outdoor + old floor_align | 0.08 / 0.81 | 0.42 / 0.12 | 1.10 / 0.24 | 5.01 / 0.00 |
+| held | Metric-Outdoor + ground auto  **(deploy)** | 0.06 / 0.83 | 0.33 / 0.38 | 0.67 / 0.49 | 4.08 / 0.02 |
+| held | Metric-Outdoor, fixed s,t (no fit) | 0.07 / 0.81 | 0.37 / 0.44 | 0.38 / 0.67 | 2.00 / 0.41 |
+| held | (c) Metric-Indoor + ground auto | 0.06 / 0.83 | 0.37 / 0.32 | 0.94 / 0.41 | 1.51 / 0.51 |
+| other | (a) relative Small + ground auto | 0.13 / 0.55 | 0.38 / 0.27 | 0.90 / 0.34 | 3.54 / 0.23 |
+| other | (b) Metric-Outdoor + old floor_align | 0.07 / 0.91 | 0.45 / 0.00 | 1.53 / 0.01 | 4.00 / 0.00 |
+| other | Metric-Outdoor + ground auto  **(deploy)** | 0.11 / 0.55 | 0.52 / 0.01 | 1.05 / 0.29 | 2.21 / 0.30 |
+| other | (c) Metric-Indoor + ground auto | 0.12 / 0.55 | 0.17 / 0.93 | 0.85 / 0.41 | 3.29 / 0.20 |
+| lab_01 | (a) relative Small + ground auto | 0.15 / 0.47 | 0.29 / 0.64 | 0.54 / 0.29 | 1.30 / 0.46 |
+| lab_01 | (b) Metric-Outdoor + old floor_align | 0.21 / 0.22 | 0.57 / 0.03 | 1.00 / 0.04 | 3.05 / 0.00 |
+| lab_01 | Metric-Outdoor + ground auto  **(deploy)** | 0.12 / 0.47 | 0.41 / 0.39 | 0.66 / 0.30 | 1.93 / 0.26 |
+| lab_01 | (c) Metric-Indoor + ground auto | 0.10 / 0.50 | 0.37 / 0.37 | 0.80 / 0.13 | 2.15 / 0.21 |
+| test4 | (a) relative Small + ground auto | 0.06 | 0.11 | 1.06 | - |
+| test4 | (b) Metric-Outdoor + old floor_align | 0.12 | 0.17 | 0.56 | - |
+| test4 | Metric-Outdoor + ground auto  **(deploy)** | 0.11 | 0.28 | 0.24 | - |
+| test4 | (c) Metric-Indoor + ground auto | 0.10 | 0.71 | 3.50 | - |
+
+- Frames rejected by the new fit: held 0/199, other 2/309, lab_01 3/11 (obstacle close), test4 0/4.
+- At 1-2 m every model and every set reads about 20 % short (median signed error -0.19 to -0.30). Short = stops early,
+  the safe side, but the cause is not found (not distortion; maybe labels 4.8 cm above the lens axis, maybe the models).
+- The relative model is as good per frame, but its scale changes x2 between frames (s p10-p90 0.25-0.52) so "keep the
+  last good fit" is unsafe when the ground is hidden, and its int8 file read the 1 m brick as 5.9 m. Metric-Outdoor's scale
+  is nearly a constant of this camera: s = 15.1 (p10-p90 14.0-17.4 over 917 frames, same indoors). That is why it is the
+  deploy model: when the fit is rejected (wall in the face) the last / start (s, t) is still right to ~12 %.
+
+## Step 2: distillation (tried once, rejected)
+Student = Metric-Outdoor-Small, backbone frozen, neck + head, AdamW 2e-5, batch 12. Labels = its own output, ground-aligned
+per frame (fit ok, inliers >= 0.5, |pitch|, |roll| < 8 deg): 897 frames of the 5 training runs incl. 48 lab_01 replay
+pictures (no lidar). Loss = weighted log-L1 (weight 0.3 beyond 4 m) + 0.5 scale-shift-invariant L1 to the original output;
+flip, photometric jitter, vertical shift. Early stop on pseudo-label error of held-out run 103510: 2.149 -> 0.183 at step 700.
+
+| set | method | <1 m | 1-2 m | 2-4 m | >4 m |
+|---|---|---|---|---|---|
+| held | distilled raw (no alignment) | 0.07 / 0.77 | 0.39 / 0.37 | 0.45 / 0.57 | 3.31 / 0.30 |
+| held | distilled + ground auto | 0.12 / 0.71 | 0.42 / 0.35 | 1.58 / 0.17 | 2.88 / 0.17 |
+| lab_01 (pictures seen, lidar not) | distilled raw | 0.25 / 0.26 | 0.29 / 0.51 | 0.48 / 0.53 | 1.91 / 0.25 |
+| test4 (untouched) | distilled raw | 0.37 | 0.97 | 0.84 | - |
+| test4 (untouched) | distilled + ground auto | 0.28 | 0.62 | 0.14 | - |
+
+Outdoors the distilled model alone is as good as un-tuned + per-frame fit, without needing to see the ground. But on the
+untouched indoor bricks it reads 0.5 m as 0.87 m and 1.0 m as 2.0 m (too FAR = unsafe), and under 1 m on lab_01 it got worse
+(0.12 -> 0.25). Rule "no forgetting indoors, near range not worse" fails, so it is not exported. It cannot beat its labels
+anyway, and the labels carry the pitch/shift error above. `out/ft3/ft3.pt` kept for reference.
+The laptop GPU disappeared from the session right after training (nvidia-smi: insufficient permissions), so test and export
+ran on the CPU and no second training run was possible.
+
+## Deploy recipe
+- Model: `out/ft3/dav2_metric_outdoor_small_int8.onnx` (27 MB; fp32 99 MB beside it). Un-tuned Metric-Outdoor-Small,
+  1x3x252x448, input `pixel_values`, output `predicted_depth`, opset 17, `quantize_dynamic` QUInt8 (weights only, so the
+  Sigmoid x 80 head stays float: no 0.31 m steps).
+- Runtime: `al = ground_align.GroundAligner('metric', start=ground_align.START['dav2_metric_outdoor_small'])`,
+  `depth = al(raw)` per frame (later `al(raw, imu_pitch_deg)`); `al.last['ok']`, `al.stale` say if the fit is fresh.
+  Fit time 8 ms on the laptop.
+- int8 vs fp32 (both ground-aligned), pixels nearer than 4 m: median difference 2-3 % (0.02-0.04 m), 95th percentile
+  10-22 %. Scores against lidar are the same within noise (held <1 / 1-2 / 2-4 m: 0.08 / 0.37 / 0.79 vs 0.06 / 0.33 / 0.67).
+- Laptop CPU: fp32 174 ms, int8 153 ms per frame (onnxruntime, default threads). Rough proxy only.
+- `bench/live_depth.py` is not changed; wiring `ground_align` into it is a separate, approved step.
+
+## D6 checklist
+| check | limit | result | |
+|---|---|---|---|
+| MAE 0.3-2 m | <= 0.15 m | held: 1.50 (<1 m, edge labels; median 0.06) and 0.41 (1-2 m) | FAIL |
+| MAE 2-4 m | <= 0.30 m | held 0.65 | FAIL |
+| d<1.25 all ranges | >= 0.90 | 0.83 / 0.38 / 0.49 / 0.02 per bin | FAIL |
+| int8 vs fp32 | <= 1.10x | ~1.1x at 1-4 m | borderline |
+| live tape check on the Pi | 10 % | not done | - |
+
+## Limits
+- Beyond ~2 m the number is not a distance, only "far". Use it for free space under ~1.5 m; order (nearer / farther) is good.
+- No outdoor lidar label under 2 m in 103246, 133 in 103510 (one person, one trunk): near-range outdoor accuracy rests on that.
+- Uneven sand: the fit assumes one plane under the rover; a mound or crater edge in the lower picture biases the scale, and
+  nose-up pitch reads near (safe side), nose-down is handled only when sky or something far is in view.
+- h = 0.24 m, fx = 982, cy = 452 are built in (CAM in ground_align.py). The camera mount has moved before: if it moves,
+  cy changes and everything beyond 1 m shifts.
+- test4 is 4 points in one scene.
+
+---
+
 # Fine-tune 2 on the outdoor drive — 2026-12-17
 
 Scripts: `label_bag.py` (labels from bag + frames), `finetune2.py baseline | train [head] | test | export`. fp32 PyTorch,
