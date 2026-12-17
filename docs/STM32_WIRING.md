@@ -56,3 +56,17 @@ not by STM32 PWM to the IBT-2 + pot.)
 - So step 1 is a build-only test: a micro-ROS node with the planned topics, built for the F401 with the low-memory
   config, checking it fits in 256 KB flash / 64 KB RAM. If it does not fit, the official alternative is
   `micro_ros_stm32cubemx_utils` (STM32CubeIDE + FreeRTOS), which supports any STM32.
+
+
+## Wiring as built (operator, 2026-12-17) — supersedes the pin table above where they differ
+| From | To |
+|---|---|
+| Pi GPIO14 TX (pin 8) | STM32 PA10 |
+| Pi GPIO15 RX (pin 10) | STM32 PA9 |
+| Pi GND | STM32 GND |
+| MPU6050 VCC / GND / SCL / SDA / AD0 | 3V3 / GND / PB6 / PB7 / GND (0x68) |
+| FlySky i-BUS | PA3 (USART2 RX); receiver VCC from the 5 V buck |
+| Right ESC signal / left ESC signal | PB0 / PB1 (TIM3 CH3 / CH4) |
+| Tilt servo signal / lift servo signal | PB4 / PB5 (TIM3 CH1 / CH2), power from the servo BEC |
+| STM32 5V / GND | 5 V buck OUT+ / OUT- |
+All grounds common. Modes and protocol: docs/STM32_PROTOCOL.md.

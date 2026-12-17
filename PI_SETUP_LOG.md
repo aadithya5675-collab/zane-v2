@@ -489,3 +489,11 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
 - Compared with the fixed lidar fit for Outdoor (0.11 m): the floor calibration adapts to each frame and needs no lidar,
   but is about 2× less accurate at 2–3 m, because it fits on 0.35–1.2 m and extrapolates.
 - Live view: `live_depth.py … metric floor=metric` shows the floor-fit share. With feet on the floor it dropped to 65 %.
+
+### 31. STM32 controller on the Pi UART, 2026-12-17
+- Firmware `firmware/stm32_esc` flashed over USB DFU (PlatformIO, 47 KB): receiver modes from CH6 (OFF / MANUAL /
+  AUTO), yaw-rate PID, Pi commands with acks, tilt/lift servos. Details: `docs/STM32_PROTOCOL.md`.
+- Pi `/dev/ttyAMA0` (GPIO14/15) freed: `console=serial0,115200` removed from `/boot/firmware/cmdline.txt` (backup
+  `.bak-20261217`), `serial-getty@ttyAMA0` disabled and masked. It had been sending a login prompt into the STM32.
+- Link test: all command types acked correctly, bad checksum ignored, 200/200 acks in 10 s at 20 Hz, 0 errors, 10 ms
+  round trip. Receiver frames not seen yet (rx 0).
