@@ -3,7 +3,7 @@
 # Run 20:27:57 (42 s): 3.74 m, 70 % forward, turns 14 deg at 11 deg/s, measured 0.078 m/s at 1410 us.
 forward_avoid:
   ros__parameters:
-    forward_speed: 0.15     # m/s command = max_wheel_speed_mps -> full max_offset_us (1298 us since 2026-12-17)
+    forward_speed: 0.15     # m/s command = max_wheel_speed_mps -> full max_offset_us (1322 us since 2026-12-17)
     turn_rate: 0.6          # sign only: esc_driver turns on the spot at pivot_offset_us
     half_width: 0.23        # rover half width (STL 0.45 m)
     side_margin: 0.05       # strip ahead = body width + 5 cm each side
