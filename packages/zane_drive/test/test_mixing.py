@@ -29,13 +29,3 @@ def test_pivot_offset_mapping():
     right = speed_to_pulse(1.0, 1.0, 1500, off, off, True)
     left = speed_to_pulse(-1.0, 1.0, 1500, off, off, True)
     assert (right, left) == (1400, 1600)
-
-
-def test_esc_frame_checksum():
-    from zane_drive.mixing import esc_frame
-    f = esc_frame(1322, 1500)
-    assert f.startswith(b'$1322,1500*') and f.endswith(b'\n')
-    x = 0
-    for ch in b'1322,1500':
-        x ^= ch
-    assert f[-3:-1] == f'{x:02X}'.encode()

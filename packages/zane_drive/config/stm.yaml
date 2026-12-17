@@ -1,0 +1,19 @@
+# stm_bridge: Pi side of the STM32 drive worker (firmware/stm32_esc, docs/STM32_PROTOCOL.md).
+stm_bridge:
+  ros__parameters:
+    enabled: false            # true only when launched with motors:=true; false still streams the IMU, sends stop
+    port: /dev/ttyAMA0        # Pi 5 GPIO14/15 UART: needs dtparam=uart0=on in /boot/firmware/config.txt (check first)
+    baud: 115200
+    send_hz: 20.0             # command frames per second (the STM32 goes neutral 300 ms after the last one)
+    cmd_timeout_s: 0.5        # no /cmd_vel for this long -> stop
+    pivot_us: 236             # turn on the spot (operator 2026-12-17)
+    max_drive_us: 300         # forward offset limit (planner stuck push max 290)
+    min_drive_us: 60          # smallest forward offset sent while moving
+    frame_id: base_link       # IMU frame, as the old Pi driver published
+    # PID gains sent to the STM32 at start (research table; tune wheels-up first, then on the floor)
+    kp_head: 2.0              # heading error rad -> yaw rate rad/s
+    kff_rate: 75.0            # us per rad/s, feed-forward
+    kp_rate: 45.0             # us per rad/s of yaw-rate error
+    ki_rate: 25.0             # us per rad of accumulated yaw-rate error
+    i_max: 120.0              # us
+    w_max: 1.2                # rad/s

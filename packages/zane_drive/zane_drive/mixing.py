@@ -18,12 +18,3 @@ def speed_to_pulse(speed, max_speed, neutral, min_off, max_off, invert):
     if invert:
         sign = -sign
     return int(round(neutral + sign * off))
-
-
-def esc_frame(right_us, left_us):
-    """Serial frame for the STM32 ESC firmware (firmware/stm32_esc): '$R,L*XX\\n', XX = XOR of the chars between $ and *."""
-    body = f'{int(right_us)},{int(left_us)}'
-    x = 0
-    for ch in body:
-        x ^= ord(ch)
-    return f'${body}*{x:02X}\n'.encode()

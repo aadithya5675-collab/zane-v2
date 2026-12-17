@@ -1,9 +1,12 @@
 """Lidar (+ self filter) and IMU (+ complementary filter).
-Topics: /scan_raw -> laser_filters -> /scan ; /imu/mpu6050 -> complementary filter -> /imu/data"""
+Topics: /scan_raw -> laser_filters -> /scan ; /imu/mpu6050 -> complementary filter -> /imu/data
+imu:=pi (default) reads the MPU6050 on the Pi's I2C; imu:=stm leaves /imu/mpu6050 to stm_bridge (drive:=stm)."""
 import os
 import sys
 
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import LaunchConfigurationEquals
 from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -22,12 +25,13 @@ def generate_launch_description():
                               'scan_frequency': 10.0}],
                  remappings=[('scan', 'scan_raw')], prefix=RT_PREFIX)
     return LaunchDescription([
+        DeclareLaunchArgument('imu', default_value='pi'),
         lidar,
         Node(package='laser_filters', executable='scan_to_scan_filter_chain',
              parameters=[cfg('laser_filter.yaml')],
              remappings=[('scan', 'scan_raw'), ('scan_filtered', 'scan')], prefix=RT_PREFIX),
         Node(package='ros2_mpu6050', executable='ros2_mpu6050', name='mpu6050_sensor',
-             parameters=[cfg('imu.yaml')], prefix=RT_PREFIX),
+             parameters=[cfg('imu.yaml')], prefix=RT_PREFIX, condition=LaunchConfigurationEquals('imu', 'pi')),
         Node(package='imu_complementary_filter', executable='complementary_filter_node',
              name='complementary_filter_gain_node', parameters=[cfg('imu_filter.yaml')],
              remappings=[('imu/data_raw', 'imu/mpu6050')], prefix=RT_PREFIX),

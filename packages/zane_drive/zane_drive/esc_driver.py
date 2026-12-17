@@ -8,8 +8,6 @@ The subscription and the watchdog are in separate callback groups on a MultiThre
 share state under a lock. Safety: neutral during arming, neutral if cmd_vel stops for cmd_timeout_s,
 neutral + pulses off on shutdown, no GPIO touched unless enabled=true.
 allow_reverse=false (default) drops any backward linear command.
-output='serial' (PLAN_2026-12-17 B): pulses go as frames to the STM32 (firmware/stm32_esc) instead of Pi GPIO;
-the watchdog then also repeats the last frame every tick, because the STM32 goes neutral after 300 ms without one.
 """
 import threading
 import time
@@ -21,7 +19,7 @@ from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Int32MultiArray
 
-from zane_drive.mixing import esc_frame, skid_mix, speed_to_pulse
+from zane_drive.mixing import skid_mix, speed_to_pulse
 
 
 class EscDriver(Node):
@@ -33,7 +31,6 @@ class EscDriver(Node):
             'invert_right': True, 'invert_left': True, 'max_wheel_speed_mps': 0.15,
             'track_width_m': 0.367, 'cmd_timeout_s': 0.5, 'watchdog_hz': 10.0, 'arm_time_s': 1.0,
             'allow_reverse': False, 'pivot_offset_us': 100,
-            'output': 'gpio', 'serial_port': '/dev/ttyAMA0', 'serial_baud': 115200,
         }
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -44,13 +41,8 @@ class EscDriver(Node):
         self._start = time.monotonic()
         self._sent = None
         self._gpio = None
-        self._serial = None
 
-        if self.cfg['enabled'] and self.cfg['output'] == 'serial':
-            import serial
-            self._serial = serial.Serial(self.cfg['serial_port'], self.cfg['serial_baud'], timeout=0)
-            self.get_logger().warn(f"MOTORS ENABLED via STM32 on {self.cfg['serial_port']}")
-        elif self.cfg['enabled']:
+        if self.cfg['enabled']:
             import lgpio
             self._lg = lgpio
             self._gpio = lgpio.gpiochip_open(self.cfg['gpio_chip'])
@@ -97,15 +89,11 @@ class EscDriver(Node):
             stale = time.monotonic() - self._last_cmd > self.cfg['cmd_timeout_s']
             if stale and self._sent != (n, n):
                 self._apply(n, n)
-            elif self._serial is not None:
-                self._serial.write(esc_frame(*self._sent))   # keep the STM32 watchdog fed
 
     def _apply(self, right_us, left_us):
         """Write only on change. Callers hold the lock (or are in __init__)."""
         if (right_us, left_us) == self._sent:
             return
-        if self._serial is not None:
-            self._serial.write(esc_frame(right_us, left_us))
         if self._gpio is not None:
             self._lg.tx_servo(self._gpio, self.cfg['right_gpio'], right_us, 50)
             self._lg.tx_servo(self._gpio, self.cfg['left_gpio'], left_us, 50)
@@ -113,15 +101,9 @@ class EscDriver(Node):
         self._pub.publish(Int32MultiArray(data=[right_us, left_us]))
 
     def stop(self):
-        n = self.cfg['neutral_us']
-        if self._serial is not None:
-            with self._lock:
-                self._apply(n, n)
-            self._serial.flush()
-            self._serial.close()   # STM32 also goes neutral by itself 300 ms after the last frame
-            self._serial = None
         if self._gpio is None:
             return
+        n = self.cfg['neutral_us']
         with self._lock:
             self._apply(n, n)
         time.sleep(0.3)

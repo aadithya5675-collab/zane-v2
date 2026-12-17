@@ -1,8 +1,11 @@
 """ROS 2 node: simple run mode. Drive forward; when the lidar sees something in the strip ahead,
 turn on the spot toward the open side until the strip is clear; never reverse. Event-driven: one
 decision per filtered scan (/scan, ~13 Hz), published as /cmd_vel for esc_driver.
-Logic is in avoid.decide (unit-tested); this file only converts the scan to rover-frame points."""
+Logic is in avoid.decide (unit-tested); this file only converts the scan to rover-frame points.
+variable_speed (operator 2026-12-17): forward speed from speed_plan.SpeedPlanner (ramp up when free from the last
+run's speed, slow near obstacles, push harder when the lidar says it is stuck). Off = the fixed forward_speed."""
 import math
+from collections import deque
 
 import numpy as np
 import rclpy
@@ -15,6 +18,8 @@ from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide
+from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
+from zane_drive.stm_link import US_PER_MPS
 
 
 class ForwardAvoid(Node):
@@ -23,16 +28,57 @@ class ForwardAvoid(Node):
         defaults = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05,
                     'front_x': 0.31, 'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60,
                     'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'back_x': -0.52, 'body_margin': 0.03,
-                    'step_deg': 5.0, 'max_turn_deg': 120.0, 'max_range': 3.0}
+                    'step_deg': 5.0, 'max_turn_deg': 120.0, 'max_range': 3.0,
+                    'variable_speed': False, 'speed_file': '~/.zane/last_speed.json', 'start_us': 178.0,
+                    'min_us': 110.0, 'cap_us': 230.0, 'ramp_up_us_per_s': 10.0, 'free_distance': 2.0,
+                    'slow_distance': 1.6, 'min_valid_ratio': 0.3, 'push_lockout': 0.6, 'stuck_window_s': 1.5,
+                    'stuck_steps': 3, 'stuck_step_us': 30.0, 'stuck_max_us': 290.0, 'give_up_s': 2.0,
+                    'sector_deg': 45.0, 'motion_window_s': 1.0, 'scan_change_m': 0.02}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
         self.turning = 0
+        self.planner = None
+        if self.cfg['variable_speed']:
+            self.planner = SpeedPlanner(self.cfg, load_speed(self.cfg['speed_file'], self.cfg['start_us']))
+            self.get_logger().info(f'variable speed: starting at {self.planner.speed_us:.0f} us')
+        self.history = deque()        # (t, forward-sector ranges) for the lidar motion check
+        self.saved_us = self.planner.speed_us if self.planner else None
+        self.last_save = 0.0
+        self.last_state = None
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
         self.create_subscription(LaserScan, 'scan', self._scan, qos_profile_sensor_data)
         self.get_logger().info(f'forward_avoid: {self.cfg}')
+
+    def _plan_speed(self, m, r, a, pts, v):
+        c = self.cfg
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        ang = (a + math.pi) % (2 * math.pi) - math.pi
+        sector = np.abs(ang) < math.radians(c['sector_deg'])
+        rs = np.where(np.isfinite(r) & (r > m.range_min), r, np.nan)[sector]
+        valid = float(np.mean(np.isfinite(rs))) if rs.size else 0.0
+        half = c['half_width'] + c['side_margin']
+        ahead = pts[(pts[:, 0] > c['front_x'] - 0.02) & (np.abs(pts[:, 1]) < half)] if len(pts) else pts
+        d_ahead = float(ahead[:, 0].min() - c['front_x']) if len(ahead) else math.inf
+        self.history.append((t, rs))
+        old = None
+        while self.history and t - self.history[0][0] > c['motion_window_s']:
+            old = self.history.popleft()       # the scan just over motion_window_s ago
+        moved = moved_by_scan(old[1], rs, c['scan_change_m']) if old is not None else None
+        us = self.planner.step(t, v > 0.0, d_ahead, valid, moved)
+        p = self.planner
+        if p.state != self.last_state:
+            self.get_logger().info(f'speed: {p.state} {us:.0f} us (free speed {p.speed_us:.0f}, ahead {d_ahead:.2f} m, '
+                                   f'lidar valid {valid:.0%})')
+            self.last_state = p.state
+        if p.state == 'cruise' and abs(p.speed_us - self.saved_us) >= 1.0 and t - self.last_save > 2.0:
+            save_speed(c['speed_file'], p.speed_us)
+            self.saved_us, self.last_save = p.speed_us, t
+        if v <= 0.0:
+            return v
+        return us / US_PER_MPS * (v / c['forward_speed'])   # keeps decide's steer-zone factor
 
     def _scan(self, m):
         try:
@@ -47,6 +93,8 @@ class ForwardAvoid(Node):
         ok = np.isfinite(r) & (r > m.range_min) & (r < self.cfg['max_range'])
         pts = np.column_stack((lx + r[ok] * np.cos(a[ok]), ly + r[ok] * np.sin(a[ok])))
         v, w, new_turn = decide(pts, self.cfg, self.turning)
+        if self.planner is not None:
+            v = self._plan_speed(m, r, a, pts, v)
         if new_turn != self.turning:
             self.get_logger().info('clear: forward' if new_turn == 0 else f'blocked: turning {"left" if new_turn > 0 else "right"}')
         self.turning = new_turn
@@ -67,6 +115,8 @@ def main():
             node.pub.publish(Twist())   # stop
         except Exception:
             pass
+        if node.planner is not None and node.planner.boost_steps == 0:
+            save_speed(node.cfg['speed_file'], node.planner.speed_us)   # next run starts from here
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

@@ -9,14 +9,14 @@ import time
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, TimerAction
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS, RT_PREFIX  # noqa: E402
 
-BAG_TOPICS = ['/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+BAG_TOPICS = ['/stm/yaw', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_rf2o', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
@@ -41,14 +41,16 @@ def generate_launch_description():
         DeclareLaunchArgument('record', default_value='true'),
         DeclareLaunchArgument('nav', default_value='true'),   # false = scan mode: sensors, odometry, SLAM, map view only
         DeclareLaunchArgument('simple', default_value='false'),   # true = forward + lidar avoid (no Nav2, no costmaps)
-        DeclareLaunchArgument('frames', default_value='false'),   # true = record Pi Cam frames for depth training
+        DeclareLaunchArgument('frames', default_value='false'),
+        DeclareLaunchArgument('stm', default_value='false'),   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),
         DeclareLaunchArgument('lidar_y', default_value='0.038'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
         DeclareLaunchArgument('lidar_yaw', default_value='0.264'),  # +15.1 deg, 4-face test after re-fix
         inc('zane_description', 'description.launch.py', lidar_args),
-        inc('zane_bringup', 'sensors.launch.py'),
-        inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors')}),
+        inc('zane_bringup', 'sensors.launch.py', {'imu': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'pi'"])}),
+        inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors'),
+                                                'drive': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'gpio'"])}),
         Node(package='zane_viz', executable='map_view', name='map_view', prefix=f'taskset -c {NAV_CPUS}'),
         TimerAction(period=8.0, actions=[Node(
             package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
