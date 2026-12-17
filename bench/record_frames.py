@@ -3,7 +3,7 @@
   python3 record_frames.py SESSION         -> ~/depthdata/SESSION/<unix_time_ns>.jpg + camera.json
 Started by run.launch.py (frames:=true) with the same SESSION name as the bag, so frames match /scan_raw by time
 (wall clock = ROS time on the Pi). Stamps are arrival time, ~50-100 ms after exposure (plan D1, ignored when straight).
-Settings: the 1536x864 crop mode used for all calibration (fx 982, cy 452); 2 fps; 4 ms fixed shutter so motion blur
+Settings: the 1536x864 crop mode used for all calibration (fx 982, cy 452); 2 fps; short (sport) exposure so motion blur
 is small and the spinning lidar dot draws only a short arc; fixed focus so the image scale never changes.
 """
 import json
@@ -14,7 +14,9 @@ import sys
 import time
 
 CAM = ['rpicam-vid', '-n', '-t', '0', '--codec', 'mjpeg', '--width', '1536', '--height', '864', '--framerate', '2',
-       '--shutter', '4000', '--autofocus-mode', 'manual', '--lens-position', '0.5', '-o', '-']
+       '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '0.5', '--flush', '-o', '-']
+# sport exposure, not a fixed 4 ms shutter: 4 ms blows out sunlit sand (Fable review); sport keeps shutters short.
+# --flush: without it the end of each JPEG waits in rpicam's buffer until the next frame, stamping files 0.5 s late.
 
 
 def split_jpegs(buf):
