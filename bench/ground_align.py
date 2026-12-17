@@ -45,7 +45,8 @@ def grid(H, W, cam=CAM):
 
 def fit(raw, kind, mode=None, cam=CAM, rng=None, pitch_deg=None):
     """raw: (H,W) model output. kind: 'rel' (bigger = nearer) or 'metric' (metres, any scale).
-    Returns a dict: ok, s, t (1/z = s*q + t), inliers (fraction), pitch, roll (deg; + pitch = nose up), sky (auto used the sky)."""
+    Returns a dict: ok, s, t (1/z = s*q + t), inliers (fraction), pitch, roll (deg; + pitch = nose up), sky (auto used the sky),
+    plane (A, B, C of the fitted ground, absent when there were too few pixels)."""
     mode = mode or ('auto' if pitch_deg is None else 'affine')
     rng = rng or np.random.default_rng(0)
     H, W = raw.shape
@@ -92,6 +93,7 @@ def fit(raw, kind, mode=None, cam=CAM, rng=None, pitch_deg=None):
     m = np.abs(q - pr) < cam['tol'] * np.abs(pr)
     A, B, C = p
     res['inliers'] = float(m.mean())
+    res['plane'] = (float(A), float(B), float(C))                # q on the ground = A*x + B*y + C
     res['roll'] = float(np.degrees(np.arctan2(A, B)))
     p0 = np.radians(pitch_deg or 0.0)
     if mode == 'auto' and C > q_far:                             # pitch-0 fit would send the far pixels behind infinity

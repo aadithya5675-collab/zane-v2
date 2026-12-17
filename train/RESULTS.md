@@ -1,3 +1,139 @@
+# ft4: calibration check, IMU pitch, and a lidar + pseudo-label fine-tune — 2026-12-17 afternoon
+
+Script: `ft4.py` (stages in its header). Everything else: `out/ft4/` (`DEPLOY.md`, `tables.md`, `variants.md`, `train_*.txt`,
+`export_base_log.txt`, `imu_test.py`, `labels/` = my re-labelling of every run, `ft4_final.pt` = the rejected model).
+GPU: RTX 4060, present the whole session, about 1.7 h of training (14 runs of 5-8 min).
+
+**Verdict: keep the current recipe (un-tuned Metric-Outdoor-Small int8 + `ground_align` auto). The fine-tune looked much
+better on the validation run but was not better on the held-out runs and read the indoor bricks ~50 % too far. New and
+important: the current recipe itself reads the bricks up to 28 % too far, so `out/ft4/DEPLOY.md` adds a x0.8 margin, a
+3 m trust range and a "camera may only add obstacles" rule.**
+
+Cells in all tables: `n: median abs error m / d<1.25 / share of labels read more than 10 % too far` (the unsafe side).
+
+## Split (whole runs)
+| role | runs | sharp frames | lidar labels <1 / 1-2 / 2-4 m |
+|---|---|---|---|
+| train | 102035 102153 102330 102749 115840 120209 + lab_01 photos 1-8 | 922 + 8 | 89 / 246 / 1556 (+ lab) |
+| validation (selection) | 102935 + lab_01 photos 9-11 | 210 + 3 | 5 / 93 / 604; lab 202 / 78 / 19 |
+| test (scored once, at the end) | 103246 103510 120019 | 521 | 51 / 96 / 824 |
+| indoor test (untouched) | lidar_points_2026-12-16, 4 bricks | 4 | 1 / 1 / 2 |
+
+101219 is 140 blank frames (unused). On the IMU runs the turn gate is |gyro z| averaged over 0.5 s < 8 deg/s (raw gyro on
+dirt is vibration), which keeps 109 / 18 / 21 labelled frames instead of 13 / 8 / 8.
+
+## 1. The ~20 % short reading at 1-2 m is the model, not the calibration
+- **Geometry is right.** On the 4 brick photos the floor-contact row predicted from h = 0.24, cy = 452, fy = 982 and the lidar
+  distance lands on the brick base (1 m brick: predicted row 683, seen ~690, i.e. h = 0.25), and the lidar row lands on the
+  visible laser line. So h, cy, fy, dh and the lidar "truth" agree to about 1 cm / a few pixels.
+- **Joint fit** of camera height and horizon pitch to the lidar labels (each label's model value normalised by its own
+  frame's ground plane, so 1/z = cos(p)/h * xi - sin(p)/h): every set (train, validation, held, lab_01) runs to the edge of
+  the grid, h >= 0.40 m with p = -2.4 to -5.5 deg. That is not a physical camera. Shifting the labels by -0.1 to +0.2 m
+  (wrong lidar-camera offset) does not remove it.
+- What it means: the model's inverse depth on upright objects is not on the same line as on the ground, and the sign
+  changes with the scene. With pitch 0, "apparent camera height" (0.24 = perfect): outdoors 0.22 under 1 m, 0.27-0.33 at
+  1-2 m (12-27 % short); lab_01 0.19-0.21 under 0.65 m, 0.37 at 0.65-1.5 m (short); the bricks the other way
+  (0.50 -> 0.61, 1.02 -> 1.30: **22-28 % too far**).
+- Also: the raw output is ~15x metres and the head is a sigmoid x 80, so nothing can read beyond ~5.3 m.
+- The earlier tables showed absolute error only, which hid that the brick errors are on the far (unsafe) side.
+
+## 2. Alignment variants (no training). Not better than `auto`
+Development data only (`out/ft4/variants.md`).
+
+| set | method | <1 m | 1-2 m | 2-4 m |
+|---|---|---|---|---|
+| train | auto (current) | 89: 0.13 / 0.83 / 20% | 246: 0.44 / 0.39 / 19% | 1556: 1.08 / 0.23 / 24% |
+| train | auto, median of the last 5 fits | 89: 0.12 / 0.89 / 11% | 246: 0.46 / 0.36 / 17% | 1556: 1.04 / 0.27 / 29% |
+| train | scale (t = 0) | 89: 0.33 / 0.03 / 8% | 246: 0.76 / 0.02 / 1% | 1556: 1.73 / 0.00 / 0% |
+| validation | auto (current) | 5: 0.11 / 0.60 / 0% | 93: 0.50 / 0.00 / 1% | 604: 0.82 / 0.33 / 44% |
+| validation | auto, median of the last 5 fits | 5: 0.12 / 0.60 / 0% | 93: 0.50 / 0.00 / 1% | 604: 0.83 / 0.28 / 39% |
+
+- Temporal smoothing: no gain. `scale` (t = 0) never over-reads the bricks (+10 %, +1 %, -30 %, -29 %) but reads everything
+  outdoors about half: too cautious to drive with.
+- **IMU pitch (runs 115840, 120209; `out/ft4/imu_test.py`): no gain.** IMU pitch is -4.9 deg median with the rover
+  standing (mount offset and/or slope; -9.1 in 120019) and moves 14 deg over a run. It does not follow the pitch the ground
+  fit sees (r = -0.34; -0.22 after removing the slow part). `affine` with IMU pitch minus any constant, or high-passed, is
+  no better than `auto` (115840, 1-2 m: 0.33 auto vs 0.36-0.93). Gravity pitch is not camera-to-ground pitch on a
+  sloping, bumpy yard. IMU roll does match the fit (r = -0.96, opposite sign convention), but roll was already free.
+
+## 3. Fine-tune (rejected)
+Student = Metric-Outdoor-Small. Loss = dense log-L1 to ground-aligned pseudo-labels (median fit over +-1.5 s) + 3 x sparse
+log-L1 to lidar (weight 2/z) + 0.5 scale-shift-invariant term to the original output; reading too far costs `asym` times
+more; flip, photometric jitter, 10 % grey, vertical shift; indoor replay = lab_01 photos 1-8 with lidar (8 % of samples);
+AdamW one-cycle, batch 12, 3000 steps. Validation numbers = mean of the last third of each run's evaluations.
+
+| run | change | val 1-2 m | val 2-4 m (too far) | lab 9-11 <1 m (too far) | lab 9-11 1-2 m |
+|---|---|---|---|---|---|
+| current recipe | - | 0.50 | 0.82 (44 %) | 0.06 (40 %) | 0.45 |
+| A | neck + head, asym 2 | 0.13 | 0.57 (47 %) | 0.05 (34 %) | 0.19 |
+| C | A without lidar (camera only) | 0.47 | 0.80 (0 %) | 0.06 (21 %) | 0.38 |
+| D | A + L2-SP 0.05 | 0.14 | 0.60 (46 %) | 0.05 (36 %) | 0.18 |
+| E | A, asym 4 | 0.24 | 0.49 (33 %) | 0.05 (28 %) | 0.21 |
+| B | A + last 4 backbone blocks at lr 2e-6 | 0.18 | 0.33 (27 %) | 0.05 (45 %) | 0.24 |
+| **F** | **B, asym 4** | 0.23 | 0.33 (17 %) | 0.06 (35 %) | 0.25 |
+| F1, F2 | F, seeds 1 and 2 | 0.24, 0.28 | 0.32 (13 %), 0.36 (12 %) | 0.06 (34 %, 35 %) | 0.25, 0.25 |
+| G | whole backbone at 2e-6 (stopped at 2700) | 0.28 | 0.54 (51 %) | 0.05 (58 %) | 0.18 |
+| H | F, backbone lr 5e-6 | 0.29 | 0.44 (34 %) | 0.05 (47 %) | 0.17 |
+| K | F, lidar weight 6 | 0.17 | 0.36 (30 %) | 0.05 (42 %) | 0.25 |
+
+- Camera-only distillation (C) only reproduces its teacher. All of the gain on validation comes from the lidar labels.
+- Three seeds of F agree closely, and the mean of their weights scores the same as each one (so one file can be deployed).
+- Flip TTA: no consistent gain, twice the CPU. A ground fit on top of the tuned output: worse on validation.
+- Not done: a bigger teacher (ft3 already found Small = Base = Large under this alignment, and C shows pseudo-labels are
+  not what limits us); LoRA (the low-lr unfreeze of the last 4 blocks took its place); a 6000-step run (lost when a queue died).
+
+Final model = F trained on train + validation + all lab_01, 3 seeds, weights averaged, end of schedule (no step picking).
+**Scored once on the test sets:**
+
+| set | method | <1 m | 1-2 m | 2-4 m | >4 m |
+|---|---|---|---|---|---|
+| held (3 runs) | current recipe | 51: 0.07 / 0.76 / 41% | 96: 0.39 / 0.33 / 4% | 824: 0.73 / 0.44 / 11% | 2837: 3.91 / 0.02 / 0% |
+| held (3 runs) | ft4 tuned | 51: 0.12 / 0.67 / 47% | 96: 0.38 / 0.28 / 8% | 824: 0.68 / 0.48 / 18% | 2837: 3.69 / 0.14 / 0% |
+| 103246 | current recipe | - | - | 501: 0.66 / 0.48 / 14% | 2517: 4.01 / 0.01 / 0% |
+| 103246 | ft4 tuned | - | - | 501: 0.62 / 0.60 / 26% | 2517: 3.77 / 0.15 / 0% |
+| 103510 | current recipe | 48: 0.07 / 0.81 / 44% | 81: 0.33 / 0.40 / 5% | 294: 0.80 / 0.41 / 6% | 297: 3.26 / 0.12 / 0% |
+| 103510 | ft4 tuned | 48: 0.12 / 0.65 / 50% | 81: 0.38 / 0.26 / 10% | 294: 1.00 / 0.31 / 7% | 297: 3.51 / 0.00 / 0% |
+| 120019 (IMU run) | current recipe | 3: 0.22 / 0.00 / 0% | 15: 0.83 / 0.00 / 0% | 29: 1.33 / 0.00 / 0% | 23: 9.89 / 0.00 / 0% |
+| 120019 (IMU run) | ft4 tuned | 3: 0.13 / 1.00 / 0% | 15: 0.37 / 0.40 / 0% | 29: 0.67 / 0.24 / 0% | 23: 9.04 / 0.00 / 0% |
+
+| 4 bricks | 0.50 m | 1.02 m | 2.10 m | 3.18 m |
+|---|---|---|---|---|
+| current recipe (fp32) | 0.61 (+22 %) | 1.30 (+28 %) | 2.02 (-4 %) | 3.54 (+11 %) |
+| current recipe (int8) | 0.61 (+22 %) | 1.20 (+17 %) | 2.04 (-3 %) | 3.57 (+12 %) |
+| ft4 tuned | 0.52 (+5 %) | 1.55 (+51 %) | 3.14 (+49 %) | 4.74 (+49 %) |
+
+Acceptance: better held-out median and d<1.25 under 1 m and at 1-2 m -> **no** (worse under 1 m, equal at 1-2 m);
+no brick more than 10 % too far and not worse than the current recipe -> **no** (three bricks ~50 % too far).
+The validation gain (1-2 m: 0.50 -> 0.25) did not carry over to other runs: ~250 lidar labels at 1-2 m from one yard teach
+the scene, not the distance. Same lesson as ft2, now with a clean test. The only held-out gain is run 120019.
+
+## 4. What is deployed
+`out/ft4/dav2_metric_outdoor_small_int8.onnx` + `ground_align` auto, exactly as ft3, plus the usage rules in
+`out/ft4/DEPLOY.md` (x0.8 margin, readings under 3 m only, camera only adds obstacles, what to do on a rejected fit).
+- int8 vs fp32 on the held-out runs: <1 m 0.08 vs 0.07, 1-2 m 0.42 vs 0.39, 2-4 m 0.82 vs 0.73. Aligned depth nearer than
+  4 m: median 3 % apart, 95th percentile 12-28 %.
+- Laptop CPU: fp32 121 ms, int8 86 ms per frame. Fit rejected on 0 % of frames in 103246 and 103510, 31 % in 120019.
+- Over-reading of the current recipe on the development data (`ft4.py margin`): reading / truth 90th percentile is 1.02 at
+  0.6-1 m, 0.91-1.02 at 1-2 m, 1.05 at 2-3 m, 1.55 at 3-4 m. Under 0.6 m (lab_01) it is 1.46.
+
+## Limits
+- One yard, one day. Held-out near range is 51 labels under 1 m and 96 at 1-2 m, almost all from run 103510.
+- In 103510 about 1 label in 6 at 0.6-1 m is read many times too far (thin objects, edges, lidar-camera parallax). No
+  margin fixes that: the lidar must stay the near-field stop sensor.
+- The bricks are 4 points in one room; the x0.8 margin was chosen with them in view.
+- `bench/ground_align.py`: only change is that `fit()` also returns `plane` (A, B, C). Self-test passes.
+
+## Data to collect next (this is what limits training, not the GPU)
+1. Solid objects at **0.4-2 m** outdoors, many of them, in 3+ different places: boxes, bricks, rocks, a person standing
+   still. Drive slowly straight at them and stop; today's training runs have ~340 labels under 2 m in total.
+2. Truth that is not on the lidar row: the ToF, or a tape-measured static set (10 placements, 0.5-3 m) per place, indoor
+   and on M-sand. That is also the only fair test of any future model.
+3. Indoor frames from more than one room (11 photos today), or indoor stops being a requirement.
+4. Rover standing level on flat ground for 10 s at the start of each run, to zero the IMU pitch; then IMU pitch can be
+   tested again as a change from that zero.
+
+---
+
 # Camera-only metric depth: ground alignment + distillation, no lidar in training — 2026-12-17
 
 Scripts: `../bench/ground_align.py` (numpy only, runs on the Pi, `python ground_align.py` = self-test), `ft3.py align | train |
