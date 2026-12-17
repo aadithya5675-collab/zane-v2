@@ -21,9 +21,9 @@ def frame(body):
 
 
 def cmd(seq, mode, effort_us, arg_milli):
-    """Drive: S stop | D forward at effort_us with yaw rate arg (mrad/s, + left; 0 = hold heading) | P pivot at
-    effort_us, direction = sign(arg)."""
-    assert mode in ('S', 'D', 'P')
+    """Drive: S stop | D forward at effort_us with yaw rate arg (mrad/s, + left; 0 = hold heading) | B the same
+    backward (test sequence only; the planner never reverses) | P pivot at effort_us, direction = sign(arg)."""
+    assert mode in ('S', 'D', 'B', 'P')
     return frame(f'C,{int(seq)},{mode},{int(effort_us)},{int(round(arg_milli))}')
 
 

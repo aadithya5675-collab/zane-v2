@@ -19,7 +19,8 @@
 //
 // Pi -> STM32 (ASCII line, '*XX' = XOR of the chars between '$' and '*'):
 //   $C,<seq>,<mode>,<effort_us>,<arg>*XX   drive: S stop | D drive forward effort_us at yaw rate arg mrad/s (+ left;
-//                                           0 = hold the heading it had when the rate went to 0) | P pivot at
+//                                           0 = hold the heading it had when the rate went to 0) | B same backward
+//                                           (operator 2026-12-17 test sequence) | P pivot at
 //                                           effort_us, direction sign(arg). Send >= 10 Hz (keep-alive).
 //   $V,<seq>,<tilt_us>,<lift_us>*XX        servos: 500..2500 us, 0 = release (no pulses)
 //   $K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX   yaw PID gains (us per rad/s; w_max rad/s)
@@ -273,7 +274,7 @@ void handle_pi(char *s, uint8_t n) {
   if (!next_long(p, seq)) return;
   switch (s[1]) {
     case 'C': {
-      if (*p != ',' || !strchr("SDP", p[1]) || p[2] != ',') { ack(seq, "BAD"); return; }
+      if (*p != ',' || !strchr("SDBP", p[1]) || p[2] != ',') { ack(seq, "BAD"); return; }
       char m = p[1]; p += 2;
       long eff, a;
       if (!next_long(p, eff) || !next_long(p, a) || *p || eff < 0 || eff > ESC_MAX_OFFSET) { ack(seq, "BAD"); return; }
@@ -373,9 +374,10 @@ void run_auto(float dt) {
     holding = false; i_term = 0.0f;
     float d = pi_arg >= 0 ? 1.0f : -1.0f;      // + = left: right side forward, left side back
     write_esc(d * pi_effort, -d * pi_effort);
-  } else {                                     // 'D': forward, never a wheel backward
-    float steer = steer_pid(pi_arg, pi_arg == 0.0f, (float)pi_effort, dt);
-    write_esc(pi_effort + steer, pi_effort - steer);
+  } else {                                     // 'D' forward / 'B' backward: no wheel ever turns the other way
+    float dir = pi_drive == 'B' ? -1.0f : 1.0f;
+    float steer = steer_pid(pi_arg, pi_arg == 0.0f, (float)pi_effort, dt);   // + steer = turn left either way
+    write_esc(dir * pi_effort + steer, dir * pi_effort - steer);
   }
   write_servos(pi_tilt, pi_lift);              // held through a Pi failsafe: a lifted load must not drop; OFF releases
 }

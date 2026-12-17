@@ -7,6 +7,7 @@ def _line(body):
 
 def test_frames():
     assert cmd(7, 'D', 178, 300.4) == f'$C,7,D,178,300*{checksum("C,7,D,178,300"):02X}\n'.encode()
+    assert cmd(3, 'B', 178, 0).startswith(b'$C,3,B,178,0*')
     assert servos(8, 1500, 0) == f'$V,8,1500,0*{checksum("V,8,1500,0"):02X}\n'.encode()
     assert gains(9, 2, 75, 45, 25, 120, 1.2).startswith(b'$K,9,2,75,45,25,120,1.2*')
 
