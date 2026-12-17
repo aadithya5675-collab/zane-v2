@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS, RT_PREFIX  # noqa: E402
 
 BAG_TOPICS = ['/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
-              '/odom_rf2o', '/imu/data', '/scan', '/plan', '/tf', '/tf_static', '/explore/frontiers']
+              '/odom_rf2o', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
 def inc(pkg, name, args=None, cond=None):
@@ -33,6 +33,7 @@ def on_nav_cores(launch_file, cond=None):
 
 
 def generate_launch_description():
+    session = time.strftime('run_%Y%m%d_%H%M%S')   # bag and depth frames share this name
     lidar_args = {a: LaunchConfiguration(a) for a in ('lidar_x', 'lidar_y', 'lidar_z', 'lidar_yaw')}
     return LaunchDescription([
         DeclareLaunchArgument('motors', default_value='false'),
@@ -40,6 +41,7 @@ def generate_launch_description():
         DeclareLaunchArgument('record', default_value='true'),
         DeclareLaunchArgument('nav', default_value='true'),   # false = scan mode: sensors, odometry, SLAM, map view only
         DeclareLaunchArgument('simple', default_value='false'),   # true = forward + lidar avoid (no Nav2, no costmaps)
+        DeclareLaunchArgument('frames', default_value='false'),   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),
         DeclareLaunchArgument('lidar_y', default_value='0.038'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
@@ -54,8 +56,10 @@ def generate_launch_description():
             prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
         # --max-cache-size 0: write every message straight to disk (the crash bag of 2026-12-15 was 0 bytes).
         ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'bag', 'record', '--max-cache-size', '0', '-o',
-                            os.path.expanduser(time.strftime('~/bags/run_%Y%m%d_%H%M%S'))] + BAG_TOPICS,
+                            os.path.expanduser(f'~/bags/{session}')] + BAG_TOPICS,
                        condition=IfCondition(LaunchConfiguration('record'))),
+        ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'python3', os.path.expanduser('~/zane-v2/bench/record_frames.py'),
+                            session], output='screen', condition=IfCondition(LaunchConfiguration('frames'))),
         TimerAction(period=4.0, actions=[inc('zane_bringup', 'localization.launch.py')]),
         TimerAction(period=7.0, actions=[on_nav_cores('slam.launch.py')]),
         TimerAction(period=12.0, actions=[on_nav_cores('navigation.launch.py',

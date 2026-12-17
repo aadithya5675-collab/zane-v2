@@ -23,13 +23,14 @@ LAUNCH = ['ros2', 'launch', 'zane_bringup', 'run.launch.py']
 MODES = {
     'scan': LAUNCH + ['motors:=false', 'nav:=false', 'explore:=false'],
     # simple run (operator 2026-12-15): forward + lidar avoid, no Nav2/costmaps/exploration
-    'run': LAUNCH + ['motors:=true', 'nav:=false', 'explore:=false', 'simple:=true'],
+    'run': LAUNCH + ['motors:=true', 'nav:=false', 'explore:=false', 'simple:=true', 'frames:=true'],
 }
 # processes of ours that must be gone after a stop. Matched on the PROGRAM being run (first argument, or the
 # script after python3/taskset), never on text anywhere in the command line: that once matched an SSH shell
 # whose command merely mentioned these paths and killed it (2026-12-15).
 OUR_PROGRAM_DIRS = ('/opt/ros/jazzy/lib/', '/home/zane/zane-v2/install/')
 OUR_ROS2_VERBS = (('launch', 'zane_bringup'), ('bag', 'record'), ('run', 'zane_'))
+OUR_RECORDER = '/home/zane/zane-v2/bench/record_frames.py'   # depth frames, started by run.launch.py frames:=true
 LOG = '/tmp/zane_dashboard_launch.log'
 
 
@@ -63,7 +64,7 @@ def is_ours(cmd):
     if not args or 'zane_dashboard' in args[0]:
         return False
     prog = args[0]
-    if prog.startswith(OUR_PROGRAM_DIRS):
+    if prog.startswith(OUR_PROGRAM_DIRS) or prog == OUR_RECORDER:
         return True
     if os.path.basename(prog) == 'ros2' and len(args) >= 3:
         return any(args[1] == v and args[2].startswith(p) for v, p in OUR_ROS2_VERBS)
