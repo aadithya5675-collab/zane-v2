@@ -20,7 +20,7 @@ forward_avoid:
     max_range: 3.0
     # Variable speed (operator 2026-12-17, zane_drive/speed_plan.py). Offsets in us, 178 = today's cruise.
     # With drive:=gpio (esc_driver) anything above 178 us is clipped there (its max_offset_us); drive:=stm uses it all.
-    variable_speed: true
+    variable_speed: false     # off: the fixed 178 us run that worked on 2026-12-17 (operator: don't change the core)
     speed_file: ~/.zane/last_speed.json   # free-running speed saved here; the next run starts from it
     start_us: 178.0           # first run, when no file yet
     min_us: 110.0             # slowest, right at the stop zone (Fable proposal: below ~93 us the inner wheel stalls)
