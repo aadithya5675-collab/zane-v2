@@ -1,0 +1,21 @@
+# Boot-time launcher (operator 2026-12-18): idles until the STM32 reports AUTO (transmitter CH6 high), then starts the
+# simple lidar run through the STM32; stops it when CH6 leaves AUTO. zane_drive/auto_launcher.py.
+# Install:  sudo cp systemd/zane-run.service /etc/systemd/system/ && sudo systemctl daemon-reload \
+#           && sudo systemctl enable --now zane-run
+# Off:      sudo systemctl disable --now zane-run      Log: journalctl -u zane-run  (run output: ~/zane_run.log)
+[Unit]
+Description=zane rover: start the run when the STM32 reports AUTO
+After=network.target
+
+[Service]
+User=zane
+WorkingDirectory=/home/zane
+Environment=HOME=/home/zane
+ExecStart=/bin/bash -c 'source /opt/ros/jazzy/setup.bash && source /home/zane/zane-v2/install/setup.bash && exec ros2 run zane_drive auto_launcher'
+Restart=always
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
