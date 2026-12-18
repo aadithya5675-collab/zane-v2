@@ -29,7 +29,8 @@ from sensor_msgs.msg import LaserScan
 # Calibration (PI_SETUP_LOG steps 22, 29, 30). Lidar pose in base_link from the 4-face wall test; camera pose measured;
 # fx = fy = 982 px (1536x864 is a 3072x1728 crop binned 2x); horizon row 452; the lidar plane appears 0.048 m above the
 # lens (from where the lidar line falls in the 0.5/1/3 m frames: f * dh = 47.5 px m).
-CALIB = {'lidar_yaw': 0.264, 'lidar_x': 0.0, 'lidar_y': 0.038, 'cam_x': 0.23, 'cam_y': 0.0,
+CALIB = {'lidar_yaw': 1.155, 'lidar_x': -0.01,   # lidar remounted 2026-12-18 (was 0.264 / 0.0)
+         'lidar_y': 0.038, 'cam_x': 0.23, 'cam_y': 0.0,
          'fx': 982.0, 'fy': 982.0, 'cx': 768.0, 'cy': 452.0, 'dh': 0.048, 'w': 1536, 'h': 864}
 
 

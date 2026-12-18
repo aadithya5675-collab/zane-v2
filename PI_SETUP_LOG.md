@@ -509,3 +509,22 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   per 3 s step (PID not tuned yet).
 - Open: yaw read -724 deg at the first start and changed +363 deg between runs; not yet known whether the rover was
   spun in MANUAL or the heading drifts. IMU to be mounted in the rover, then PID tuning.
+
+### 33. Lidar remounted; 4-face wall calibration, 2026-12-18
+`bench/raw_wall_fit.py`, rover square against a wall on each face (raw lidar frame):
+
+| Face | Wall normal | Yaw it implies | Distance from lidar | Fit |
+|---|---|---|---|---|
+| front | −66.0° | +66.0° | 0.314 m | 0.5 mm, 210 pts |
+| left | 23.2° | +66.8° | 0.199 m | 0.5 mm, 210 pts |
+| right | −157.0° | +67.0° | 0.274 m | 0.5 mm, 210 pts |
+| back | 115.0° | +65.0° | 0.458 m | 3.5 mm, 67 pts |
+
+- **Yaw +66.2° (1.155 rad)**, mean of 4 faces, spread ±1° (was +15.1°).
+- **y +0.038 m** ((0.274 − 0.199)/2, unchanged). Left + right = 0.473 m vs 0.45 m width: one side ~2 cm off the wall.
+- **x −0.01 m** (front bumper 0.302 − 0.314). Front + back = 0.772 m vs 0.744 on 12-15: a face may have been 1–3 cm
+  off; the error direction makes obstacles look slightly closer (safe side).
+- Updated in the URDF, `run.launch.py`, `description.launch.py`, `bench/collect.py`. `train/label_bag.py` keeps the
+  old pose: its bags were recorded with the old mount.
+- Also today: the simple run drives through the STM32 (`stm:=true`, moves only in AUTO), dashboard removed, live map
+  view off unless `view:=true`. Variable speed off (yesterday's fixed 178 µs run).
