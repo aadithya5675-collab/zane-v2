@@ -561,3 +561,18 @@ Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_sid
 - Bag replay (runs 23:04, 23:05): side obstacles newly visible in 20 / 9 scans; the old planner made 12 / 1 curves that
   would sweep the body into something, the new one changed them; memory + decide 0.5 ms median, 12 ms worst (laptop).
 - To check on the Pi: build, `ros2 run tf2_tools view_frames` (one tree), collision monitor active (lifecycle), dry run.
+
+### 36. Spins after the enhancements: STM32 yaw reads 2x the real rotation, 2026-12-19
+- Operator: straight driving good, but on a turn it rotated 360° for no reason. Bag `run_20261217_231839`: once blocked
+  it turned one way for up to 7 s, or flipped left/right every few tenths of a second.
+- Cause: the STM32's yaw (Madgwick) changed **2x the real rotation**. A full real turn (the scan matches the start scan
+  again after 5.5 s) read ~715°. The obstacle memory moved remembered points with that yaw, so during a pivot they
+  swung round twice as fast as the world, smeared all round the rover, and the strip ahead never cleared.
+  Replay: memory with the yaw as is 158 turning scans / 8 flips; yaw halved 99 / 2; no memory 88 / 2.
+- 2x is what the MPU6050 gives at its default ±250 °/s range read as ±500 °/s: its configuration write did not take or
+  it reset while the STM32 kept running (WHO_AM_I mismatch on a clone skips the configuration). Earlier bags were
+  plausible (~80 °/s), so it is intermittent.
+- Now: `memory` and `age_correct` off (the only users of the yaw on the Pi). The STM32's own heading hold uses the same
+  gyro, so its gains are effectively doubled while this happens.
+- Proposed firmware fix (needs the operator's OK, firmware was declared final): read the MPU's configuration back
+  after init and every second, re-initialise if it differs; accept clone WHO_AM_I values.
