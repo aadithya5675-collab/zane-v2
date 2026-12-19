@@ -27,7 +27,7 @@ from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide, find_gap, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
-from zane_drive.goal import goal_step
+from zane_drive.goal import at_goal, goal_step, heading_clear, wrap
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
@@ -53,7 +53,7 @@ class ForwardAvoid(Node):
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
                     'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0,
                     'goal_m': 0.0, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
-                    'goal_gain': 1.0, 'goal_max_w': 0.15}
+                    'goal_gain': 1.0, 'goal_max_w': 0.15, 'goal_near_m': 1.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -98,7 +98,7 @@ class ForwardAvoid(Node):
         self.pose = [0.0, 0.0]        # local-frame position (m), integrated from the real speed along the yaw
         self.pose_t = None
         self.move = None              # escape drive / reverse running: (start xy, distance, give-up time, v, w)
-        self.odom_pose, self.goal_start, self.goal_done = None, None, False
+        self.odom_pose, self.goal_start, self.goal_done, self.goal_aligned = None, None, False, False
         if self.cfg['goal_m'] > 0.0:
             # yalio's own pose: the EKF gets no gyro with stm:=true (no /imu/data), so its heading never changes
             self.create_subscription(Odometry, 'odom_yalio', self._on_odom, 10)
@@ -273,6 +273,31 @@ class ForwardAvoid(Node):
             age = min(max(now - (Time.from_msg(m.header.stamp).nanoseconds * 1e-9 + scan_t / 2), 0.0), 0.5)
             pts = age_correct(pts, yaw_rate, speed, age)
         all_pts = pts
+        if self.goal_start is not None and self.odom_pose is not None and at_goal(self.odom_pose, self.goal_start, c):
+            # arrival first, before avoidance and escape (zane_drive/goal.py, run 01:56): one turn back to the start
+            # heading if the pivot touches nothing, then stop for good, whatever is ahead
+            self.pub.publish(Twist())
+            self.last_v = 0.0
+            if self.turn_pending_since is not None and now - self.turn_pending_since < c['turn_wait_s']:
+                return                                   # a turn (the align, or one already running) is not done yet
+            e = wrap(self.goal_start[2] - self.odom_pose[2])
+            if not self.goal_aligned and abs(e) > math.radians(c['goal_align_deg']) and self.stm_mode == 'A' \
+                    and heading_clear(all_pts, c, e, 0.0):
+                self.goal_aligned = True
+                self.turn_pub.publish(Float32(data=float(e)))
+                self.turn_pending_since = now
+                self.get_logger().info(f'goal: at the goal, turning {math.degrees(e):+.0f} deg to the start heading')
+                return
+            self.goal_done = True
+            x, y, th = self.odom_pose
+            sx, sy, sth = self.goal_start
+            along = (x - sx) * math.cos(sth) + (y - sy) * math.sin(sth)
+            side = -(x - sx) * math.sin(sth) + (y - sy) * math.cos(sth)
+            self.get_logger().info(f'goal reached: {along:.2f} m along, {side:+.2f} m sideways, heading '
+                                   f'{math.degrees(wrap(th - sth)):+.0f} deg from the start' +
+                                   ('' if abs(wrap(th - sth)) <= math.radians(c['goal_align_deg']) or self.goal_aligned
+                                    else ' (no room to turn back)'))
+            return
         if self.esc is not None and yaw is not None:
             if self.pose_t is not None:
                 dt = min(now - self.pose_t, 0.5)
@@ -353,16 +378,11 @@ class ForwardAvoid(Node):
             kind, val = goal_step(self.odom_pose, self.goal_start, all_pts, c)
             if kind == 'steer':
                 w = val
-            else:
-                if kind == 'done':
-                    self.goal_done = True
-                    x, y, th = self.odom_pose
-                    self.get_logger().info(f'goal reached: at ({x:.2f}, {y:.2f}) heading {math.degrees(th):+.0f} deg')
-                else:                                    # 'turn' toward the goal / 'align' to the start heading
-                    self.turn_pub.publish(Float32(data=float(val)))
-                    self.turn_pending_since = now
-                    self._reset_stuck()
-                    self.get_logger().info(f'goal: {kind} {math.degrees(val):+.0f} deg')
+            else:                                        # 'turn' toward the goal
+                self.turn_pub.publish(Float32(data=float(val)))
+                self.turn_pending_since = now
+                self._reset_stuck()
+                self.get_logger().info(f'goal: turn {math.degrees(val):+.0f} deg')
                 self.pub.publish(Twist())
                 self.last_v = 0.0
                 return

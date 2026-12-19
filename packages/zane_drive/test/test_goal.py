@@ -2,12 +2,12 @@ import math
 
 import numpy as np
 
-from zane_drive.goal import goal_step, heading_clear
+from zane_drive.goal import at_goal, goal_step, heading_clear
 
 CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54, 'body_margin': 0.0,
        'pivot_margin': 0.03, 'stop_distance': 0.60, 'steer_distance': 0.60, 'step_deg': 5.0,
-       'goal_m': 5.8, 'goal_tol': 0.10, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0, 'goal_gain': 1.0,
-       'goal_max_w': 0.15}
+       'goal_m': 5.8, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0, 'goal_gain': 1.0,
+       'goal_max_w': 0.15, 'goal_near_m': 1.0}
 NONE = np.zeros((0, 2))
 START = (0.0, 0.0, 0.0)
 
@@ -36,17 +36,19 @@ def test_cannot_pivot_into_something_beside():
     assert not heading_clear(beside, CFG, math.radians(-40), 1.0)
 
 
-def test_at_goal_aligns_then_done():
-    kind, ang = goal_step((5.75, 0.02, 0.3), START, NONE, CFG)
-    assert kind == 'align' and math.isclose(ang, -0.3)
-    assert goal_step((5.75, 0.02, 0.01), START, NONE, CFG) == ('done', 0.0)
+def test_arrival_within_tolerance_or_past_the_line():
+    assert at_goal((5.77, 0.03), START, CFG)                  # 4 cm off, as in run 01:56 at 13.5 s
+    assert at_goal((5.9, 0.6), START, CFG)                    # past the goal line, off to the side
+    assert not at_goal((5.6, 0.0), START, CFG)
+    assert not at_goal((5.77, 0.2), START, CFG)               # beside the goal, not past it
 
 
-def test_past_the_goal_line_stops():
-    assert goal_step((5.9, 0.6, 0.0), START, NONE, CFG)[0] == 'done'
+def test_no_turn_near_the_goal():
+    kind, w = goal_step((5.35, -0.20, math.radians(5)), START, NONE, CFG)   # run 01:56 at 11 s: turned +15 deg
+    assert kind == 'steer' and 0 < w <= 0.15
 
 
 def test_start_heading_is_used():
     start = (1.0, 1.0, math.pi / 2)                          # started facing +y
     assert goal_step((1.0, 3.0, math.pi / 2), start, NONE, CFG) == ('steer', 0.0)
-    assert goal_step((1.0, 6.8, math.pi / 2), start, NONE, CFG)[0] == 'done'
+    assert at_goal((1.0, 6.8), start, CFG) and not at_goal((1.0, 6.7), start, CFG)
