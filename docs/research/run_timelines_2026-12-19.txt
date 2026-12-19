@@ -1,0 +1,393 @@
+25 runs in log
+
+===== run 1 (36 events)
+   5.2 blocked: turn +20 deg
+   5.2 turn 1: +20 deg
+   6.0 turn 1 OK: turned +23.0 deg
+   6.0 turn done: asked +20 deg, turned +23 deg
+   6.0 clear: forward
+  11.2 speed: stuck_push_1 260 us (free speed 230, ahead 0.98 m, lidar valid 92%)
+  14.2 speed: stuck_push_1 260 us (free speed 230, ahead 0.94 m, lidar valid 92%)
+  15.7 speed: stuck_push_2 290 us (free speed 230, ahead 0.93 m, lidar valid 93%)
+  17.2 speed: stuck_push_3 290 us (free speed 230, ahead 0.93 m, lidar valid 92%)
+  18.8 speed: gave_up 0 us (free speed 230, ahead 0.93 m, lidar valid 92%)
+  22.4 speed: stuck_push_1 260 us (free speed 230, ahead 0.93 m, lidar valid 93%)
+  23.9 speed: stuck_push_2 290 us (free speed 230, ahead 0.93 m, lidar valid 94%)
+  25.5 speed: stuck_push_3 290 us (free speed 230, ahead 0.93 m, lidar valid 92%)
+  27.0 speed: gave_up 0 us (free speed 230, ahead 0.93 m, lidar valid 91%)
+  30.6 speed: stuck_push_1 260 us (free speed 230, ahead 0.93 m, lidar valid 92%)
+  32.2 speed: stuck_push_2 290 us (free speed 230, ahead 0.93 m, lidar valid 92%)
+  33.7 speed: stuck_push_3 290 us (free speed 230, ahead 0.93 m, lidar valid 94%)
+  35.3 speed: gave_up 0 us (free speed 230, ahead 0.93 m, lidar valid 93%)
+  38.9 speed: stuck_push_1 260 us (free speed 230, ahead 0.93 m, lidar valid 93%)
+  40.4 speed: stuck_push_2 290 us (free speed 230, ahead 0.93 m, lidar valid 93%)
+  41.9 speed: stuck_push_3 290 us (free speed 230, ahead 0.93 m, lidar valid 92%)
+  43.5 speed: gave_up 0 us (free speed 230, ahead 0.93 m, lidar valid 92%)
+  47.1 speed: stuck_push_1 260 us (free speed 230, ahead 0.93 m, lidar valid 93%)
+  48.6 speed: stuck_push_2 290 us (free speed 230, ahead 0.93 m, lidar valid 91%)
+  50.2 speed: stuck_push_3 290 us (free speed 230, ahead 0.93 m, lidar valid 91%)
+  51.7 speed: gave_up 0 us (free speed 230, ahead 0.93 m, lidar valid 93%)
+  55.3 speed: stuck_push_1 260 us (free speed 230, ahead 0.92 m, lidar valid 91%)
+  56.8 speed: stuck_push_2 290 us (free speed 230, ahead 0.93 m, lidar valid 91%)
+  58.4 speed: stuck_push_3 290 us (free speed 230, ahead 0.92 m, lidar valid 92%)
+  60.0 speed: gave_up 0 us (free speed 230, ahead 0.92 m, lidar valid 93%)
+  62.9 STM32: mode MANUAL, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  63.6 speed: stuck_push_1 260 us (free speed 230, ahead 0.92 m, lidar valid 93%)
+  64.3 blocked: turning left
+ 409.8 STM32: mode AUTO, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+ 409.9 STM32: mode AUTO, receiver ok, pi_failsafe=False, gyro_calibrated=True, i2c_error=False
+ 417.8 variable speed: starting at 230 us
+
+===== run 2 (158 events)
+  19.9 speed: stuck_push_1 260 us (free speed 230, ahead 0.66 m, lidar valid 89%)
+  19.9 not moving while driving (lidar): escape mode
+  20.0 escape: reverse +0.40 +0.00
+  21.6 escape: reverse +0.40 -0.35
+  22.9 escape: turn -0.79
+  22.9 turn 1: -45 deg
+  23.0 turn 1 OK: turned +23.0 deg
+  23.0 turn done: asked -45 deg, turned +23 deg
+  23.0 escape: exit
+  31.2 not moving while driving (pulses): escape mode
+  31.3 escape: reverse +0.25 +0.00
+  32.4 escape: reverse +0.25 -0.35
+  33.4 escape: reverse +0.40 -0.35
+  34.7 escape: exit
+  44.7 speed: stuck_push_1 260 us (free speed 230, ahead 0.64 m, lidar valid 87%)
+  44.7 not moving while driving (lidar): escape mode
+  44.8 escape: reverse +0.40 +0.00
+  46.4 escape: turn -0.52
+  46.4 turn 2: -30 deg
+  47.4 turn 2 OK: turned -31.6 deg
+  47.4 turn done: asked -30 deg, turned -32 deg
+  47.6 escape: reverse +0.40 -0.35
+  49.2 escape: drive +0.10
+  49.8 escape: exit
+  58.2 blocked: turn +78 deg
+  58.2 turn 3: +78 deg
+  59.9 turn 3 OK: turned +79.2 deg
+  59.9 turn done: asked +78 deg, turned +79 deg
+  59.9 not moving while driving (pulses): escape mode
+  60.1 escape: turn +0.79
+  60.1 turn 4: +45 deg
+  61.2 turn 4 OK: turned +48.0 deg
+  61.2 turn done: asked +45 deg, turned +48 deg
+  61.2 escape: turn +1.05
+  61.2 turn 5: +60 deg
+  62.5 turn 5 OK: turned +62.1 deg
+  62.5 turn done: asked +60 deg, turned +62 deg
+  62.6 escape: exit
+  71.2 turn 6: +10 deg
+  71.2 blocked: turn +10 deg
+  71.9 turn 6 OK: turned +11.3 deg
+  71.9 turn done: asked +10 deg, turned +11 deg
+  71.9 tight spot (window 15 deg): escape mode
+  72.2 escape: drive +0.10
+  72.7 escape: reverse +0.25 -0.35
+  74.1 escape: reverse +0.25 -0.35
+  75.3 escape: reverse +0.25 -0.35
+  75.7 escape: reverse +0.25 +0.00
+  76.6 escape: exit
+  78.1 tight spot (window 15 deg): escape mode
+  79.4 escape: reverse +0.40 -0.35
+  82.9 escape: reverse +0.10 +0.00
+  84.5 escape: wait
+  84.5 escape: reverse +0.10 +0.00
+  86.1 escape: wait
+  86.2 escape: reverse +0.10 +0.00
+  87.8 escape: wait
+  87.9 escape: reverse +0.10 +0.00
+  89.5 escape: wait
+  89.5 escape: reverse +0.10 +0.00
+  91.1 escape: wait
+  91.2 escape: reverse +0.10 +0.00
+  92.8 escape: wait
+  92.9 escape: wait
+  93.0 escape: wait
+  93.0 escape: wait
+  93.1 escape: wait
+  93.2 escape: wait
+  93.3 escape: wait
+  93.3 escape: wait
+  93.4 escape: wait
+  93.5 escape: wait
+  93.6 escape: wait
+  93.6 escape: wait
+  93.7 escape: wait
+  93.8 escape: wait
+  93.9 escape: wait
+  93.9 escape: wait
+  94.0 escape: wait
+  94.1 escape: wait
+  94.2 escape: wait
+  94.2 escape: wait
+  94.3 escape: exit
+  94.3 blocked: turn +5 deg
+  94.3 turn 7: +5 deg
+  94.8 turn 7 OK: turned +7.4 deg
+  94.8 turn done: asked +5 deg, turned +7 deg
+  94.8 clear: forward
+ 100.1 blocked: turn +40 deg
+ 100.1 turn 8: +40 deg
+ 101.5 turn 8 OK: turned +42.6 deg
+ 101.5 turn done: asked +40 deg, turned +43 deg
+ 101.5 clear: forward
+ 102.3 blocked: turn +35 deg
+ 102.3 turn 9: +35 deg
+ 103.3 turn 9 OK: turned +37.0 deg
+ 103.3 turn done: asked +35 deg, turned +37 deg
+ 103.3 clear: forward
+ 105.1 turn 10: +8 deg
+ 105.1 blocked: turn +8 deg
+ 105.6 turn 10 OK: turned +9.5 deg
+ 105.7 turn done: asked +8 deg, turned +9 deg
+ 105.7 clear: forward
+ 109.7 tight spot (window 160 deg): escape mode
+ 112.4 escape: turn -0.52
+ 112.4 turn 11: -30 deg
+ 113.3 turn 11 OK: turned -31.8 deg
+ 113.4 turn done: asked -30 deg, turned -32 deg
+ 113.4 escape: reverse +0.25 +0.00
+ 114.4 escape: reverse +0.60 +0.00
+ 116.6 escape: drive +0.25
+ 117.7 escape: reverse +0.40 +0.00
+ 119.2 escape: turn -0.52
+ 119.2 turn 12: -30 deg
+ 120.2 turn 12 OK: turned -32.4 deg
+ 120.2 turn done: asked -30 deg, turned -32 deg
+ 120.2 escape: exit
+ 121.1 tight spot (window 55 deg): escape mode
+ 121.8 escape: turn +0.26
+ 121.8 turn 13: +15 deg
+ 122.5 turn 13 OK: turned +17.4 deg
+ 122.5 turn done: asked +15 deg, turned +17 deg
+ 122.5 escape: reverse +0.40 +0.35
+ 124.1 escape: drive +0.10
+ 124.7 escape: drive +0.10
+ 125.1 escape: turn +0.79
+ 125.1 turn 14: +45 deg
+ 126.2 turn 14 OK: turned +47.3 deg
+ 126.2 turn done: asked +45 deg, turned +47 deg
+ 127.6 escape: drive +0.10
+ 127.8 escape: reverse +0.25 +0.00
+ 128.9 escape: reverse +0.40 -0.35
+ 130.6 escape: reverse +0.25 -0.35
+ 133.0 escape: drive +0.25
+ 135.2 escape: drive +0.10
+ 136.0 escape: drive +0.10
+ 136.5 escape: turn -0.79
+ 136.5 turn 15: -45 deg
+ 137.7 turn 15 OK: turned -46.6 deg
+ 137.7 turn done: asked -45 deg, turned -47 deg
+ 138.0 escape: reverse +0.40 -0.35
+ 139.5 escape: turn -0.79
+ 139.5 turn 16: -45 deg
+ 140.7 turn 16 OK: turned -47.4 deg
+ 140.7 turn done: asked -45 deg, turned -47 deg
+ 140.7 escape: exit
+ 142.2 tight spot (window 85 deg): escape mode
+ 142.6 escape: turn +0.52
+ 142.6 turn 17: +30 deg
+ 143.5 turn 17 OK: turned +31.7 deg
+ 143.5 turn done: asked +30 deg, turned +32 deg
+ 143.5 escape: reverse +0.40 +0.00
+ 145.1 escape: reverse +0.25 -0.35
+ 145.8 STM32: mode MANUAL, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+ 145.8 blocked: turning left
+ 148.5 clear: forward
+ 176.8 STM32: mode AUTO, receiver ok, pi_failsafe=False, gyro_calibrated=True, i2c_error=False
+ 184.6 variable speed: starting at 230 us
+
+===== run 3 (45 events)
+   2.9 speed: stuck_push_1 260 us (free speed 230, ahead 2.20 m, lidar valid 72%)
+   2.9 not moving while driving (lidar): escape mode
+   3.0 escape: drive +0.25
+   6.1 escape: turn +0.52
+   6.1 turn 1: +30 deg
+   7.0 turn 1 OK: turned +31.5 deg
+   7.0 turn done: asked +30 deg, turned +31 deg
+   7.3 escape: drive +0.10
+   8.9 escape: drive +0.10
+  10.5 escape: drive +0.10
+  12.1 escape: drive +0.10
+  13.9 escape: drive +0.10
+  15.2 escape: drive +0.10
+  16.8 escape: drive +0.10
+  18.4 escape: drive +0.10
+  20.0 escape: drive +0.10
+  21.6 escape: drive +0.25
+  24.9 escape: drive +0.25
+  28.0 STM32: mode MANUAL, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  28.4 escape: turn +1.05
+  28.5 turn 2: +60 deg
+  28.5 turn done: asked +60 deg, turned +0 deg (not completed)
+  30.8 STM32: mode AUTO, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  30.9 STM32: mode AUTO, receiver ok, pi_failsafe=False, gyro_calibrated=True, i2c_error=False
+  31.4 tight spot (window 125 deg): escape mode
+  32.1 escape: turn +1.05
+  32.1 turn 3: +60 deg
+  33.5 turn 3 OK: turned +62.6 deg
+  33.5 turn done: asked +60 deg, turned +63 deg
+  33.5 escape: turn +1.57
+  33.5 turn 4: +90 deg
+  35.3 turn 4 OK: turned +91.6 deg
+  35.3 turn done: asked +90 deg, turned +92 deg
+  35.4 escape: exit
+  35.4 not moving while driving (pulses): escape mode
+  35.7 escape: drive +0.10
+  37.0 escape: drive +0.50
+  42.9 escape: wait
+  43.0 escape: drive +0.50
+  43.5 STM32: mode MANUAL, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  45.0 blocked: turning left
+  46.1 clear: forward
+  60.9 STM32: mode AUTO, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  61.0 STM32: mode AUTO, receiver ok, pi_failsafe=False, gyro_calibrated=True, i2c_error=False
+  68.9 variable speed: starting at 230 us
+
+===== run 4 (91 events)
+   3.6 speed: stuck_push_1 260 us (free speed 230, ahead 0.70 m, lidar valid 93%)
+   3.6 not moving while driving (lidar): escape mode
+   3.8 escape: drive +0.25
+   7.0 escape: drive +0.25
+  10.2 escape: drive +0.25
+  13.4 escape: drive +0.25
+  16.0 escape: turn -0.52
+  16.0 turn 1: -30 deg
+  16.9 turn 1 OK: turned -31.3 deg
+  16.9 turn done: asked -30 deg, turned -31 deg
+  16.9 escape: exit
+  19.1 blocked: turn +20 deg
+  19.1 turn 2: +20 deg
+  19.8 turn 2 OK: turned +22.7 deg
+  19.8 turn done: asked +20 deg, turned +23 deg
+  19.8 clear: forward
+  25.1 tight spot (window 60 deg): escape mode
+  25.2 escape: reverse +0.40 +0.35
+  26.9 escape: reverse +0.40 +0.35
+  28.2 escape: drive +0.50
+  30.2 escape: turn +0.26
+  30.2 turn 3: +15 deg
+  31.0 turn 3 OK: turned +16.7 deg
+  31.0 turn done: asked +15 deg, turned +17 deg
+  31.0 escape: exit
+  35.6 blocked: turn +85 deg
+  35.6 turn 4: +85 deg
+  37.3 turn 4 OK: turned +88.2 deg
+  37.3 turn done: asked +85 deg, turned +88 deg
+  37.3 not moving while driving (pulses): escape mode
+  37.4 escape: drive +0.50
+  39.2 escape: turn +0.52
+  39.2 turn 5: +30 deg
+  40.1 turn 5 OK: turned +32.8 deg
+  40.1 turn done: asked +30 deg, turned +33 deg
+  40.1 escape: exit
+  42.5 tight spot (window 50 deg): escape mode
+  42.7 escape: drive +0.10
+  42.7 escape: turn -1.05
+  42.7 turn 6: -60 deg
+  44.1 turn 6 OK: turned -63.2 deg
+  44.1 turn done: asked -60 deg, turned -63 deg
+  44.2 escape: exit
+  53.1 blocked: turn +25 deg
+  53.1 turn 7: +25 deg
+  54.0 turn 7 OK: turned +28.0 deg
+  54.0 turn done: asked +25 deg, turned +28 deg
+  54.0 clear: forward
+  71.0 tight spot (window 40 deg): escape mode
+  71.1 escape: turn +0.79
+  71.1 turn 8: +45 deg
+  72.5 turn 8 OK: turned +46.7 deg
+  72.5 turn done: asked +45 deg, turned +47 deg
+  72.6 escape: exit
+  81.0 tight spot (window 60 deg): escape mode
+  81.1 escape: reverse +0.40 +0.00
+  82.6 escape: turn +0.26
+  82.6 turn 9: +15 deg
+  83.2 turn 9 OK: turned +17.9 deg
+  83.2 turn done: asked +15 deg, turned +18 deg
+  83.3 escape: drive +0.25
+  84.3 escape: drive +0.50
+  86.1 escape: turn +0.26
+  86.1 turn 10: +15 deg
+  86.8 turn 10 OK: turned +16.9 deg
+  86.8 turn done: asked +15 deg, turned +17 deg
+  86.8 escape: exit
+  90.4 tight spot (window 35 deg): escape mode
+  90.5 escape: reverse +0.40 -0.35
+  92.4 escape: reverse +0.25 +0.00
+  93.3 escape: turn +0.52
+  93.3 turn 11: +30 deg
+  94.8 turn 11 OK: turned +28.4 deg
+  94.8 turn done: asked +30 deg, turned +28 deg
+  94.9 escape: exit
+ 108.1 not moving while driving (pulses): escape mode
+ 108.1 escape: reverse +0.40 +0.00
+ 112.9 escape: turn +0.52
+ 112.9 turn 12: +30 deg
+ 113.8 turn 12 OK: turned +32.4 deg
+ 113.8 turn done: asked +30 deg, turned +32 deg
+ 113.9 escape: exit
+147985.2 turn 13: -25 deg
+147985.2 blocked: turn -25 deg
+147986.4 turn 13 OK: turned -24.0 deg
+147986.4 turn done: asked -25 deg, turned -24 deg
+147986.5 clear: forward
+147995.8 STM32: mode MANUAL, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+148124.4 STM32: mode AUTO, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+148124.5 STM32: mode AUTO, receiver ok, pi_failsafe=False, gyro_calibrated=True, i2c_error=False
+148132.5 variable speed: starting at 230 us
+
+===== run 5 (3 events)
+  41.6 STM32: mode MANUAL, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  68.3 STM32: mode AUTO, receiver ok, pi_failsafe=False, gyro_calibrated=True, i2c_error=False
+  76.3 variable speed: starting at 230 us
+
+===== run 6 (47 events)
+  15.1 tight spot (window 35 deg): escape mode
+  15.2 escape: drive +0.25
+  16.2 escape: turn +0.52
+  16.2 turn 1: +30 deg
+  17.6 turn 1 OK: turned +31.6 deg
+  17.6 turn done: asked +30 deg, turned +32 deg
+  17.6 escape: exit
+  30.7 turn 2: +30 deg
+  30.7 blocked: turn +30 deg
+  31.8 turn 2 OK: turned +29.7 deg
+  31.8 turn done: asked +30 deg, turned +30 deg
+  31.8 blocked: turn +10 deg
+  31.8 turn 3: +10 deg
+  32.6 turn 3 OK: turned +12.9 deg
+  32.6 turn done: asked +10 deg, turned +13 deg
+  32.6 clear: forward
+  51.8 speed: stuck_push_1 260 us (free speed 230, ahead 0.69 m, lidar valid 76%)
+  51.8 not moving while driving (lidar): escape mode
+  51.9 escape: turn +0.52
+  51.9 turn 4: +30 deg
+  52.8 turn 4 OK: turned +30.0 deg
+  52.8 turn done: asked +30 deg, turned +30 deg
+  52.9 escape: exit
+  66.6 not moving while driving (pulses): escape mode
+  66.7 escape: reverse +0.40 -0.35
+  68.2 escape: turn -0.79
+  68.2 turn 5: -45 deg
+  69.5 turn 5 OK: turned -42.1 deg
+  69.5 turn done: asked -45 deg, turned -42 deg
+  69.5 escape: exit
+  72.1 speed: stuck_push_1 260 us (free speed 230, ahead 0.97 m, lidar valid 71%)
+  72.1 not moving while driving (lidar): escape mode
+  72.5 escape: drive +0.50
+  74.0 escape: drive +0.50
+  75.7 escape: turn -0.52
+  75.7 turn 6: -30 deg
+  76.9 turn 6 OK: turned -30.2 deg
+  76.9 turn done: asked -30 deg, turned -30 deg
+  77.0 escape: drive +0.25
+  77.8 escape: turn -0.26
+  77.8 turn 7: -15 deg
+  78.5 turn 7 OK: turned -15.1 deg
+  78.5 turn done: asked -15 deg, turned -15 deg
+  78.5 escape: exit
+  80.8 STM32: mode MANUAL, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  82.2 STM32: mode OFF, receiver ok, pi_failsafe=True, gyro_calibrated=True, i2c_error=False
+  83.7 speed: stuck_push_1 260 us (free speed 230, ahead 1.14 m, lidar valid 78%)
