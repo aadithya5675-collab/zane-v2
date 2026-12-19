@@ -539,3 +539,25 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
 - **Yaw −117.3° (−2.047 rad)**, 4-face mean, spread ±1.2°. **y +0.040** ((0.273 − 0.194)/2; left + right 0.467 m).
   **x 0.0** (front bumper 0.302 − 0.303). Back reads 0.532 m (front + back 0.835 vs 0.744): the back fit probably caught
   the bucket, not the frame; x taken from the front only.
+
+### 35. Avoidance enhancements (current planner kept), 2026-12-19 — built on the laptop, not yet on the rover
+Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_side_collisions_2026-12-19.md`,
+`agy_avoid_implementation_2026-12-19.md`. Operator approved B–G + variable speed (no TF self-check: mount is final).
+- **B** self box outline + 1.5 cm (was + 6 cm, hid obstacles 3–6 cm beside the body; bags: the band had points in only
+  1–4 scans per run, never in one place, so not the rover). **C** 3-scan temporal median removed (pivots 80–90 °/s
+  smeared ~10°). **D** body margin 5 cm.
+- **E** arc check: the steer-zone curve is simulated 1.5 s with the real outline; it curves less, goes straight, or
+  falls back to the unchanged stop-zone turn if the body would touch something.
+- **F** obstacle memory: close points (< 1.2 m) kept 1.5 s, one per 5 cm cell, moved with the STM32 yaw and the real
+  speed from the STM32's actual pulses (0.35 m/s at 178 µs); not a TF frame (base_link keeps one parent).
+- **TF/timing** (operator's TF post): laser→base_link looked up at the scan stamp; whole-scan age correction from the
+  STM32 yaw rate. Per-beam deskew not possible: sllidar's `time_increment` is wrong (1080 × 1.275 ms = 1.38 s) and
+  `angle_compensate` re-bins beams.
+- **G** `nav2_collision_monitor` (approach mode, real footprint + 2 cm, 0.8 s, no odom) between forward_avoid
+  (`/cmd_vel_raw`) and stm_bridge (`/cmd_vel`). Approach, not stop: a stop polygon also zeroes pivots (deadlock for a
+  rover that never reverses). The bridge treats a braked pivot (|w| < 0.3) as stop (pivots are fixed effort).
+  Stuck detection pauses while it brakes.
+- **Variable speed** on, with real-speed calibration (`real_speed_scale` 2.33, `mps_per_us` 0.00197).
+- Bag replay (runs 23:04, 23:05): side obstacles newly visible in 20 / 9 scans; the old planner made 12 / 1 curves that
+  would sweep the body into something, the new one changed them; memory + decide 0.5 ms median, 12 ms worst (laptop).
+- To check on the Pi: build, `ros2 run tf2_tools view_frames` (one tree), collision monitor active (lifecycle), dry run.

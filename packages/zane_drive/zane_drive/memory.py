@@ -43,6 +43,12 @@ class ObstacleMemory:
         old, ot = old[keep], self.t[keep]
         live = np.asarray(live, float).reshape(-1, 2)
         close = live[np.hypot(live[:, 0], live[:, 1]) < self.max_range]
-        self.pts = np.vstack((old, close))[-self.max_points:]
-        self.t = np.concatenate((ot, np.full(len(close), now)))[-self.max_points:]
+        pts = np.vstack((old, close))
+        ts = np.concatenate((ot, np.full(len(close), now)))
+        # one point per 5 cm cell, the newest (research: voxel de-duplication keeps the planner fast)
+        cells = np.round(pts / 0.05).astype(np.int64)
+        order = np.argsort(-ts, kind='stable')
+        _, first = np.unique(cells[order], axis=0, return_index=True)
+        keep_idx = np.sort(order[first])
+        self.pts, self.t = pts[keep_idx][-self.max_points:], ts[keep_idx][-self.max_points:]
         return old

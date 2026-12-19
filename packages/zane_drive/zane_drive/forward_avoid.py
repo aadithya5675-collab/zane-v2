@@ -19,7 +19,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Float32
+from std_msgs.msg import Float32, Int32MultiArray
 from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide
@@ -42,7 +42,7 @@ class ForwardAvoid(Node):
                     'sector_deg': 45.0, 'motion_window_s': 1.0, 'scan_change_m': 0.02,
                     'real_speed_scale': 1.0, 'arc_horizon_s': 1.0, 'arc_dt': 0.1,
                     'age_correct': True, 'memory': True, 'memory_age_s': 1.5, 'memory_range': 1.2,
-                    'yaw_timeout_s': 0.5}
+                    'yaw_timeout_s': 0.5, 'mps_per_us': 0.35 / 178.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -61,6 +61,16 @@ class ForwardAvoid(Node):
         self.last_v = 0.0             # last commanded forward speed (m/s, planner units)
         self.mem_t, self.mem_yaw = None, None
         self.create_subscription(Float32, 'stm/yaw', self._on_yaw, 10)
+        # the rover's real forward speed from the pulses the STM32 actually outputs (after the collision monitor and
+        # its own failsafe), not the planner's request: a held rover must not 'move' the memory (research item 3)
+        self.real_speed, self.real_speed_t = 0.0, 0.0
+        self.create_subscription(Int32MultiArray, 'esc/pulse_us', self._on_pulses, 10)
+        self.cm_active_until = 0.0    # collision monitor braking (+0.5 s grace): no stuck detection
+        try:
+            from nav2_msgs.msg import CollisionMonitorState
+            self.create_subscription(CollisionMonitorState, 'collision_monitor_state', self._on_cm, 10)
+        except ImportError:
+            pass
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
@@ -82,6 +92,8 @@ class ForwardAvoid(Node):
         while self.history and t - self.history[0][0] > c['motion_window_s']:
             old = self.history.popleft()       # the scan just over motion_window_s ago
         moved = moved_by_scan(old[1], rs, c['scan_change_m']) if old is not None else None
+        if self._now() < self.cm_active_until:
+            moved = None              # the collision monitor is holding it: not 'stuck', don't push harder
         us = self.planner.step(t, v > 0.0, d_ahead, valid, moved)
         p = self.planner
         if p.state != self.last_state:
@@ -103,6 +115,16 @@ class ForwardAvoid(Node):
         if self.yaw:
             y = self.yaw[-1][1] + (y - self.yaw[-1][1] + math.pi) % (2 * math.pi) - math.pi   # unwrap
         self.yaw = (self.yaw + [(t, y)])[-5:]
+
+    def _on_pulses(self, m):
+        if len(m.data) == 2:
+            r_off, l_off = 1500 - m.data[0], 1500 - m.data[1]      # forward = below 1500 on this ESC
+            fwd = (r_off + l_off) / 2 if r_off * l_off > 0 else 0.0   # opposite sides = pivot: no travel
+            self.real_speed, self.real_speed_t = fwd * self.cfg['mps_per_us'], self._now()
+
+    def _on_cm(self, m):
+        if m.action_type != 0:
+            self.cm_active_until = self._now() + 0.5
 
     def _yaw_now(self, now):
         """(yaw, yaw_rate) from the STM32, or (None, 0) if it is stale or missing (drive:=gpio)."""
@@ -129,7 +151,7 @@ class ForwardAvoid(Node):
         c = self.cfg
         now = self._now()
         yaw, yaw_rate = self._yaw_now(now)
-        speed = max(self.last_v, 0.0) * c['real_speed_scale']
+        speed = self.real_speed if now - self.real_speed_t < 0.5 else max(self.last_v, 0.0) * c['real_speed_scale']
         if c['age_correct']:
             scan_t = m.scan_time if 0.05 < m.scan_time < 0.15 else 1 / 13.4   # sllidar's first scans report garbage
             age = min(max(now - (Time.from_msg(m.header.stamp).nanoseconds * 1e-9 + scan_t / 2), 0.0), 0.5)

@@ -33,3 +33,10 @@ def test_memory_ignores_far_points_and_drops_points_inside_the_body():
     assert len(m.pts) == 1                                              # 2.5 m is not kept
     old = m.update(0.1, np.zeros((0, 2)), 0.0, 0.3)                     # drove onto it: now inside the outline
     assert len(old) == 0
+
+
+def test_memory_merges_duplicates_on_a_5cm_grid():
+    m = ObstacleMemory(CFG, max_range=1.2)
+    for k in range(10):                                                  # same post seen in 10 scans
+        m.update(k * 0.1, np.array([[0.8, 0.4], [0.801, 0.401]]), 0.0, 0.0)
+    assert len(m.pts) == 1 and m.t[0] == 0.9                            # one point, the newest
