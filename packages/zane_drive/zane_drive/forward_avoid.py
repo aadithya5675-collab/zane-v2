@@ -30,8 +30,8 @@ from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import arc_hits, decide, find_gap, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
-from zane_drive.goal import (add_crumb, at_goal, blend_start, brake_speed, corner_kind, from_odom, goal_distance,
-                             goal_step, heading_clear, leg_heading, simplify_path, to_odom, wrap)
+from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, corner_kind, from_odom,
+                             goal_distance, goal_step, heading_clear, leg_heading, simplify_path, to_odom, wrap)
 from zane_drive import snap
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
@@ -63,7 +63,8 @@ class ForwardAvoid(Node):
                     'turn_still_s': 0.3, 'corner_pass_deg': 20.0, 'corner_blend_deg': 75.0, 'blend_v': 0.28,
                     'blend_w': 0.45, 'blend_done_deg': 8.0, 'brake_decel': 0.45, 'brake_latency': 0.12,
                     'snap': False, 'snap_range': 3.0, 'snap_dist': 1.0, 'snap_min_points': 15, 'snap_max_rms': 0.05,
-                    'snap_max_shift': 0.6, 'snap_max_deg': 10.0,
+                    'snap_max_shift': 0.6, 'snap_max_deg': 10.0, 'goal_detour_deg': 120.0, 'goal_away_deg': 90.0,
+                    'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
                     'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0}
         for k, v in defaults.items():
@@ -115,6 +116,7 @@ class ForwardAvoid(Node):
         self.leg, self.hold_until, self.arrived = 0, None, False
         self.still_since, self.correcting, self.blend, self.waiting_still = None, False, None, False
         self.snap_ref, self.pose_fix, self.snap_tries = None, None, 0
+        self.away_since = None
         self.crumbs = [] if self.route and self.route[-1] == ('back',) else None   # driven path for 'back'
         # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
         self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
@@ -189,6 +191,14 @@ class ForwardAvoid(Node):
         self.leg, self.goal_aligned, self.hold_until, self.arrived = self.leg + 1, False, None, False
         self.correcting = False
         self._reset_stuck()
+
+    def _goal_err(self):
+        """Bearing of the current waypoint relative to the heading (rad, + left), or None outside a route leg."""
+        if self.goal_start is None or self.odom_pose is None or self.arrived or self.goal_done:
+            return None
+        x, y, th = self._rpose()
+        b = self._leg()[1]
+        return wrap(math.atan2(b[1] - y, b[0] - x) - th)
 
     def _blend_cmd(self, sign):
         cmd = Twist()
@@ -498,6 +508,28 @@ class ForwardAvoid(Node):
                     self.blend = (leg_heading(lb, nxt), math.copysign(1.0, d), now + 2 * abs(d) / c['blend_w'] + 1.0)
                     self._blend_cmd(self.blend[1])
                     return
+        ge = self._goal_err() if self.stm_mode == 'A' and self.blend is None else None
+        if ge is not None and abs(ge) > math.radians(c['goal_away_deg']) and self.turn_pending_since is None:
+            # wrong-way guard (run 03:44: after avoiding it curved on until it faced the start, 100 deg off the goal):
+            # heading this far away for goal_away_s -> stop, then turn to the clear heading nearest the goal
+            self.away_since = self.away_since or now
+            if now - self.away_since >= c['goal_away_s']:
+                ang = best_heading(all_pts, c, ge, c['stop_distance'] + c['steer_distance'])
+                if ang is not None and abs(ang) > math.radians(c['goal_turn_deg']):
+                    self.pub.publish(Twist())
+                    self.last_v = 0.0
+                    if not self._still(now):
+                        return                           # stop fully before turning (research item 1)
+                    self.turn_pub.publish(Float32(data=float(ang)))
+                    self.turn_pending_since = now
+                    self._reset_stuck()
+                    self.away_since = None
+                    self.get_logger().info(f'goal: heading away ({math.degrees(ge):+.0f} deg off) for '
+                                           f'{c["goal_away_s"]:g} s: turn {math.degrees(ang):+.0f} deg to the clear '
+                                           f'heading nearest the goal')
+                    return
+        else:
+            self.away_since = None
         plan_cfg = c
         if self.esc is not None and yaw is not None:
             plan_cfg = dict(c, reverse_enabled=False)    # tight spots go to the escape planner instead
@@ -532,6 +564,15 @@ class ForwardAvoid(Node):
                 self._escape(now, yaw)
                 return
             if v == 0.0 and w != 0.0 and self.stm_mode == 'A':
+                ge = self._goal_err()
+                if ge is not None and abs(ge) > math.radians(c['goal_turn_deg']):
+                    # both ways open: prefer the goal's side unless its gap is goal_side_extra_deg further (run 03:44
+                    # turned +80 deg past the goal direction and drove on away)
+                    gaps = find_gap(all_pts, c)
+                    side = 1 if ge > 0 else -1
+                    if side != new_turn and gaps[side][0] is not None and (gaps[-side][0] is None or gaps[side][0]
+                                                                           <= gaps[-side][0] + math.radians(c['goal_side_extra_deg'])):
+                        new_turn, w = side, side * c['turn_rate']
                 if self.esc is not None and yaw is not None:
                     gaps = find_gap(all_pts, c)
                     window = sum(r for _, r in gaps.values())
