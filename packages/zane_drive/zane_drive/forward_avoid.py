@@ -22,7 +22,8 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray, String
 from tf2_ros import Buffer, TransformListener
 
-from zane_drive.avoid import decide, turn_angle
+from zane_drive.avoid import decide, find_gap, turn_angle
+from zane_drive.escape import EscapeController, LocalGrid
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
@@ -45,7 +46,8 @@ class ForwardAvoid(Node):
                     'yaw_timeout_s': 0.5, 'mps_per_us': 0.35 / 178.0,
                     'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5,
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
-                    'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5}
+                    'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
+                    'escape': False, 'escape_speed': 0.12}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -83,6 +85,13 @@ class ForwardAvoid(Node):
             self.create_subscription(CollisionMonitorState, 'collision_monitor_state', self._on_cm, 10)
         except ImportError:
             pass
+        # confined-space escape (plan docs/PLAN_confined_planner_2026-12-19.md): local grid in a frame that follows
+        # the STM32 yaw and the real pulses; only used in turn_mode angle
+        self.esc = EscapeController() if self.cfg['escape'] else None
+        self.grid = LocalGrid()
+        self.pose = [0.0, 0.0]        # local-frame position (m), integrated from the real speed along the yaw
+        self.pose_t = None
+        self.move = None              # escape drive / reverse running: (start xy, distance, give-up time, v, w)
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
@@ -151,6 +160,52 @@ class ForwardAvoid(Node):
         (t0, y0), (t1, y1) = self.yaw[-2], self.yaw[-1]
         return y1, (y1 - y0) / max(t1 - t0, 1e-3)
 
+    def _escape(self, now, yaw):
+        """Escape mode: one planned move at a time (turn-by-angle on the STM32, or a timed drive / reverse that the
+        STM32 holds straight or on the planned yaw rate), re-planned from the updated grid after each. True while
+        escape mode owns the motors."""
+        e, c = self.esc, self.cfg
+        if not e.active:
+            return False
+        if self.stm_mode != 'A':
+            e.active = False                          # left AUTO: start fresh next time
+            return False
+        if self.turn_pending_since is not None and now - self.turn_pending_since < c['turn_wait_s']:
+            self.pub.publish(Twist())
+            return True
+        self.turn_pending_since = None
+        if self.move is not None:
+            (sx, sy), dist, give_up, v, w = self.move
+            # ends by distance (real pulses), so the collision monitor slowing it near something only takes longer
+            if math.hypot(self.pose[0] - sx, self.pose[1] - sy) < 0.95 * dist and now < give_up:
+                cmd = Twist()
+                cmd.linear.x, cmd.angular.z = v, w
+                self.pub.publish(cmd)
+                return True
+            self.move = None
+        act = e.next_action(now, self.grid, (self.pose[0], self.pose[1], yaw))
+        self.get_logger().info('escape: ' + ' '.join(f'{x:+.2f}' if isinstance(x, float) else str(x) for x in act))
+        if act[0] == 'exit':
+            self.turning = 0
+            return False
+        if act[0] == 'wait':                          # nothing fits yet: hold still, plan again on the next scan
+            self.pub.publish(Twist())
+            return True
+        if act[0] == 'turn':
+            self.turn_pub.publish(Float32(data=float(act[1])))
+            self.turn_pending_since = now
+            self.pub.publish(Twist())
+            return True
+        real = c['escape_speed'] * c['real_speed_scale']             # m/s the rover actually does
+        dur = act[1] / real
+        sign = 1.0 if act[0] == 'drive' else -1.0
+        w = act[2] / dur if act[0] == 'reverse' else 0.0
+        self.move = (tuple(self.pose), act[1], now + 3 * dur + 0.5, sign * c['escape_speed'], w)
+        cmd = Twist()
+        cmd.linear.x, cmd.angular.z = self.move[3], self.move[4]
+        self.pub.publish(cmd)
+        return True
+
     def _scan(self, m):
         try:   # at the scan's own time (static TF, but the right habit: research item 1)
             t = self.tf.lookup_transform('base_link', m.header.frame_id, Time.from_msg(m.header.stamp)).transform
@@ -175,6 +230,15 @@ class ForwardAvoid(Node):
             age = min(max(now - (Time.from_msg(m.header.stamp).nanoseconds * 1e-9 + scan_t / 2), 0.0), 0.5)
             pts = age_correct(pts, yaw_rate, speed, age)
         all_pts = pts
+        if self.esc is not None and yaw is not None:
+            if self.pose_t is not None:
+                dt = min(now - self.pose_t, 0.5)
+                self.pose[0] += speed * dt * math.cos(yaw)
+                self.pose[1] += speed * dt * math.sin(yaw)
+            self.pose_t = now
+            self.grid.update(now, (self.pose[0], self.pose[1], yaw), pts, (lx, ly))
+            if self._escape(now, yaw):
+                return
         if self.memory is not None and yaw is not None:
             dyaw = 0.0 if self.mem_yaw is None else yaw - self.mem_yaw
             dx = 0.0 if self.mem_t is None else speed * (now - self.mem_t)
@@ -182,7 +246,9 @@ class ForwardAvoid(Node):
             self.mem_t, self.mem_yaw = now, yaw
             all_pts = np.vstack((pts, remembered))
         plan_cfg = c
-        if now < self.reverse_until + c['reverse_block_s']:
+        if self.esc is not None and yaw is not None:
+            plan_cfg = dict(c, reverse_enabled=False)    # tight spots go to the escape planner instead
+        elif now < self.reverse_until + c['reverse_block_s']:
             plan_cfg = dict(c, reverse_enabled=False)    # just reversed: turn into the new room first
         v, w, new_turn = decide(all_pts, plan_cfg, self.turning)
         if now < self.reverse_until or (v < 0.0 and self.turn_pending_since is None):
@@ -204,12 +270,28 @@ class ForwardAvoid(Node):
                     self.last_v = 0.0
                     return
                 self.turn_pending_since = None       # no report: plan again
+            if v == 0.0 and w == 0.0 and self.stm_mode == 'A' and self.esc is not None and yaw is not None \
+                    and now >= self.esc.cooldown_until:
+                self.get_logger().info('wedged (cannot turn either way): escape mode')
+                self.esc.enter(now, yaw, tuple(self.pose))
+                self._escape(now, yaw)
+                return
             if v == 0.0 and w != 0.0 and self.stm_mode == 'A':
+                if self.esc is not None and yaw is not None:
+                    gaps = find_gap(all_pts, c)
+                    window = sum(r for _, r in gaps.values())
+                    if self.esc.check_turn(now, tuple(self.pose), new_turn, gaps[new_turn][0] is not None, window):
+                        self.get_logger().info(f'tight spot (window {math.degrees(window):.0f} deg): escape mode')
+                        self.esc.enter(now, yaw, tuple(self.pose))
+                        self._escape(now, yaw)
+                        return
                 ang = turn_angle(all_pts, c, new_turn)
                 ang += math.copysign(math.radians(c['turn_extra_deg']), ang)
                 self.turn_pub.publish(Float32(data=float(ang)))
                 self.turn_pending_since = now
                 self.get_logger().info(f'blocked: turn {ang * 57.3:+.0f} deg')
+                if self.esc is not None:
+                    self.esc.turned(now, ang)
                 self.turning = new_turn              # remembered for the next plan; cleared once it drives on
                 self.pub.publish(Twist())
                 self.last_v = 0.0
@@ -222,6 +304,16 @@ class ForwardAvoid(Node):
         if self.planner is not None:
             v = self._plan_speed(m, r, a, all_pts, v)
         self.last_v = v
+        if self.esc is not None and yaw is not None:
+            if v > 0.0:
+                self.esc.drove_on(tuple(self.pose))
+                if c['turn_mode'] == 'angle' and self.stm_mode == 'A' and self.esc.held(now, tuple(self.pose)):
+                    self.get_logger().info('held by the collision monitor: escape mode')
+                    self.esc.enter(now, yaw, tuple(self.pose))
+                    self._escape(now, yaw)
+                    return
+            else:
+                self.esc.not_driving()
         if new_turn != self.turning:
             self.get_logger().info('clear: forward' if new_turn == 0 else f'blocked: turning {"left" if new_turn > 0 else "right"}')
         self.turning = new_turn

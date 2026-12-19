@@ -67,3 +67,10 @@ forward_avoid:
     reverse_s: 0.4
     reverse_turn_rate: 0.5    # rad/s for the curved reverse candidates (left / right); straight is also tried
     reverse_block_s: 1.5      # after a reverse, turn first: no second reverse for this long (run 00:14 backed off 13x)
+    # confined-space escape (operator 2026-12-19, plan docs/PLAN_confined_planner_2026-12-19.md): a turn without a
+    # gap, a turn against the committed direction, a swing window < 70 deg, > 1 flip in 8 s or > 150 deg turned with
+    # < 0.3 m progress -> escape mode: multi-step search (pivot / forward / reverse arcs) on a 4 x 4 m local grid that
+    # follows the STM32 yaw and real pulses; one move at a time, re-planned after each; back to normal once 0.95 m is
+    # clear ahead at a heading it was not stuck at. Replaces the wedge reverse while on. Needs turn_mode angle.
+    escape: true
+    escape_speed: 0.12        # planner m/s for escape drives / reverses (~0.28 m/s real)

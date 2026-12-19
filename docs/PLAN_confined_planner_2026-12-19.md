@@ -55,3 +55,42 @@ perfect); this only changes what happens once the rover is in a tight spot.
 ## Order
 Part 1 first (small; stops the ping-pong even before Part 2), then Part 2 with the bag replay and the simulation, then
 the rover.
+
+## Built (operator: "Build both parts", 2026-12-19)
+- `zane_drive/escape.py`: LocalGrid, footprint masks (72 headings x 4 sub-cell positions, exact outline), A* over
+  pivots ±15/30/45/60/90, forward 0.1/0.25/0.5, reverse 0.1/0.25/0.4 (straight / ±20° arcs), HeadingTabu,
+  margin escalation 3 → 1.5 → 0 cm, EscapeController (triggers + one move at a time).
+- `forward_avoid.py` (angle mode, `escape: true`): grid updated every scan (STM32 yaw + real pulses); escape mode
+  replaces the wedge reverse. Drives / reverses end by distance from the real pulses (the collision monitor slowing it
+  near something only makes them take longer).
+- Changes found necessary by the tests (beyond the plan):
+  - 10 cm nudges + ±45° pivots: in a tight pocket the bucket cannot swing until it has moved a little.
+  - Collision-monitor room (8 cm) at the end of every drive / reverse, so a move is never planned into the monitor.
+  - Hand-back test = the normal planner's own strip (±0.23 m, 0.9 m > its 0.75 m stop zone); a stricter one made
+    escape turn past the way out.
+  - Stick to the planned sequence while its next move still fits (re-planning every move shuffled it 10 cm back
+    and forth).
+  - Two more triggers: the normal planner's "cannot turn either way: wait" (it waited forever), and "asked to drive
+    but < 5 cm in 2 s" (collision monitor holding it on something just outside the ±0.23 m strip but inside its
+    ±0.25 m outline: it sat there forever).
+  - Fallback when no plan exists: the first single move that fits (short reverse, 10 cm nudge, 15/30° turn), one turn
+    direction per escape, never undoing its last move, at most 360° of turning and 6 moves; then back to the normal
+    planner for 10 s. No blind turns.
+
+## Results
+- Bag replay (`bench/escape_replay.py`): every stop-zone moment of runs 23:50, 00:01, 00:14, 00:16, 00:28 gets a
+  plan (e.g. 00:28 t=41 s: back 0.4 → back 0.25 → turn −30, where it had ping-ponged −31 +46 −47 +52 …).
+  The grid is sharp with the STM32 yaw sign as published (745 occupied cells vs 1325 with the sign flipped).
+  Search 5–400 ms on the laptop, only while stopped.
+- Simulation (`bench/escape_sim.py`, 140 random boulder pockets, 20–40 % rays dropped, ±2.5° turn error, ±15 % slip,
+  collision-monitor approach-mode stand-in):
+
+  | seeds | new | old planner |
+  |---|---|---|
+  | 1, 2, 3 (used while fixing) | 96 / 100 | 69 / 100 |
+  | 4 (not looked at before) | 40 / 40 | 30 / 40 |
+
+  Zero contacts in all; the old planner reached up to 42 direction flips in 10 s (the real-run behaviour), the new
+  one ≤ 3 while in escape mode.
+- Not tested yet: the rover. Pi search time is unmeasured (expect 2–3× the laptop; the scan callback is blocked
+  while it plans, the collision monitor is separate).
