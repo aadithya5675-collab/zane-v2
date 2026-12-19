@@ -47,7 +47,7 @@ class ForwardAvoid(Node):
                     'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5,
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
-                    'escape': False, 'escape_speed': 0.12}
+                    'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -141,6 +141,8 @@ class ForwardAvoid(Node):
         if len(m.data) == 2:
             r_off, l_off = 1500 - m.data[0], 1500 - m.data[1]      # forward = below 1500 on this ESC
             fwd = (r_off + l_off) / 2 if r_off * l_off > 0 else 0.0   # opposite sides = pivot: no travel
+            if abs(fwd) < self.cfg['move_min_us']:
+                fwd = 0.0             # too small to turn the wheels (run 00:35: 46-74 us offsets, rover stood still)
             self.real_speed, self.real_speed_t = fwd * self.cfg['mps_per_us'], self._now()
 
     def _on_turn_done(self, m):
@@ -307,8 +309,15 @@ class ForwardAvoid(Node):
         if self.esc is not None and yaw is not None:
             if v > 0.0:
                 self.esc.drove_on(tuple(self.pose))
-                if c['turn_mode'] == 'angle' and self.stm_mode == 'A' and self.esc.held(now, tuple(self.pose)):
-                    self.get_logger().info('held by the collision monitor: escape mode')
+                # not moving although told to drive: the lidar stuck check (speed planner; run 00:35 sat 50 s curving
+                # into an obstacle beside the bucket) or no travel from the pulses
+                lidar_stuck = self.planner is not None and (self.planner.boost_steps > 0 or self.planner.state == 'gave_up')
+                if c['turn_mode'] == 'angle' and self.stm_mode == 'A' and now >= self.esc.cooldown_until \
+                        and (lidar_stuck or self.esc.held(now, tuple(self.pose))):
+                    self.get_logger().info('not moving while driving (' + ('lidar' if lidar_stuck else 'pulses')
+                                           + '): escape mode')
+                    if self.planner is not None:
+                        self.planner.boost_steps, self.planner.stuck_since, self.planner.give_up_until = 0, None, None
                     self.esc.enter(now, yaw, tuple(self.pose))
                     self._escape(now, yaw)
                     return

@@ -19,6 +19,7 @@ from zane_drive.avoid import decide, find_gap                    # noqa: E402
 from zane_drive.escape import HeadingTabu, LocalGrid, plan_escape  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+EVERY = 0.0          # --every=N: also plan every N s wherever it is (e.g. stuck while driving)
 cfg = yaml.safe_load(open(ROOT / 'packages/zane_drive/config/forward_avoid.yaml'))['forward_avoid']['ros__parameters']
 
 
@@ -77,7 +78,8 @@ def main(bag):
                 last_t = t
                 grid.update(t, (pose[0], pose[1], yaw), pts, (lx, ly))
                 v, w, d = decide(pts, dict(cfg, reverse_enabled=False), 0)
-                if v == 0.0 and w != 0.0 and not pivoting and t - last_eval > 1.5:
+                forced = EVERY and t - last_eval > EVERY
+                if (forced or (v == 0.0 and w != 0.0 and not pivoting)) and t - last_eval > 1.5:
                     last_eval = t
                     gaps = find_gap(pts, cfg)
                     window = math.degrees(sum(rr for _, rr in gaps.values()))
@@ -95,6 +97,9 @@ def main(bag):
 
 
 if __name__ == '__main__':
-    for b in sys.argv[1:]:
+    for a in sys.argv[1:]:
+        if a.startswith('--every='):
+            EVERY = float(a[8:])
+    for b in [a for a in sys.argv[1:] if not a.startswith('--')]:
         print('==', b)
         main(b)
