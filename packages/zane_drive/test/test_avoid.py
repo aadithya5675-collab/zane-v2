@@ -105,3 +105,13 @@ def test_turn_aims_into_the_middle_of_a_wide_gap():
     gap = find_gap(pts, CFG)[1][0]
     a = turn_angle(pts, CFG, 1)
     assert abs(a - (gap + np.radians(20))) < 1e-9       # capped at 20 deg past the first clear angle
+
+
+def test_after_a_turn_it_does_not_go_back_to_the_other_gap():
+    # blocked ahead with a gap on each side: from a standing start it takes the nearer one, but once it is turning
+    # one way it keeps that way while the body can sweep, instead of ping-ponging to the other side
+    pts = np.vstack([wall(0.75, -0.35, 0.75, 0.35), wall(0.9, 0.9, 1.6, 0.9), wall(0.9, -0.9, 1.6, -0.9)])
+    g = find_gap(pts, CFG)
+    assert g[1][1] > 0 and g[-1][1] > 0
+    assert decide(pts, CFG, 1)[2] == 1
+    assert decide(pts, CFG, -1)[2] == -1

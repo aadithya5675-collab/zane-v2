@@ -599,3 +599,13 @@ Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_sid
 - Fixes: the turn direction is remembered after a turn (cleared when it drives on); with no gap either way it keeps
   turning the same way; turns aim halfway into the clear range (≤ 20° past the first clear angle), no extra 5°.
   Turns are only asked for in AUTO (in MANUAL the planner kept asking and the bridge cancelled each).
+
+### 39. Ping-pong between two gaps, 2026-12-19
+- All runs with turn by angle (23:50, 23:59, 00:00, 00:01): turns are accurate; the only problem is chains of turns
+  without driving that change direction: 00:00 −72 +82 +68 −63 +21 (3 flips); 00:01 −32 +41 +8 −58 +57 +122 +36 and
+  a 17-turn ping-pong −16 +22 −21 +21 −22 +22 … (16 flips).
+- Cause: after a turn, if the path was still blocked, the planner picked the nearest gap, often the one ~25° back on
+  the side it came from. The remembered direction only helped when there was no gap at all.
+- Fix (turn choice only, `_turn_to_gap`): once turning, keep turning that way as long as the body can sweep that way;
+  reverse only when it physically cannot. Replay of the 00:01 ping-pong scans: mostly right turns in one direction.
+  The same scans show the rover was wedged there: both sweeps limited to ~5–35° by obstacles at both corners.

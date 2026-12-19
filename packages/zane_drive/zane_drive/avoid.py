@@ -75,8 +75,10 @@ def _turn_to_gap(pts, cfg, turning):
     """Stop-zone behaviour: turn on the spot toward the nearest gap the body fits through (unchanged logic)."""
     gaps = find_gap(pts, cfg)
     options = [(g, d) for d, (g, _) in gaps.items() if g is not None]
-    if turning and gaps[turning][0] is not None:
-        d = turning                                    # keep going the way we were turning
+    if turning and gaps[turning][1] > 0.0:
+        # keep turning the way we were as long as the body can sweep that way, even if the other side has a nearer
+        # gap: going back is what made it ping-pong between two gaps ~25 deg apart (runs 00:00 / 00:01, 16 flips)
+        d = turning
     elif options:
         d = min(options, key=lambda o: (o[0], o[1] != turning))[1]   # nearest gap
     else:
