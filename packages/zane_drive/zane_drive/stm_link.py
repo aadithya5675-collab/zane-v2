@@ -27,6 +27,12 @@ def cmd(seq, mode, effort_us, arg_milli):
     return frame(f'C,{int(seq)},{mode},{int(effort_us)},{int(round(arg_milli))}')
 
 
+def turn(seq, turn_id, effort_us, angle_rad):
+    """Turn on the spot by angle_rad (+ left) at effort_us; the STM32 measures it with its gyro, stops, and reports
+    '#D'. Repeat the same turn_id as keep-alive while waiting."""
+    return frame(f'T,{int(seq)},{int(turn_id)},{int(effort_us)},{int(round(angle_rad * 1000))}')
+
+
 def servos(seq, tilt_us, lift_us):
     """Servo pulses in us (500..2500), 0 = release (no pulses)."""
     return frame(f'V,{int(seq)},{int(tilt_us)},{int(lift_us)}')
@@ -42,7 +48,8 @@ STATUS_FIELDS = ('ms', 'mode', 'rx', 'failsafe', 'right_us', 'left_us', 'tilt_us
 def parse(line):
     """'#A,seq,result*XX' -> ('A', {'seq', 'result'}) ; '#M,...*XX' -> ('M', status dict) ;
     '#R,ms,ch1..ch6*XX' -> ('R', {'ms', 'ch': [6 x us], 0 = receiver lost}) ;
-    '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ; else None."""
+    '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ;
+    '#D,id,result,turned_mrad*XX' -> ('D', {'id', 'result' OK|TIMEOUT|ABORT, 'turned' rad}) ; else None."""
     if isinstance(line, bytes):
         line = line.decode('ascii', 'replace')
     line = line.strip()
@@ -55,6 +62,8 @@ def parse(line):
         f = body.split(',')
         if f[0] == 'A' and len(f) == 3:
             return 'A', {'seq': int(f[1]), 'result': f[2]}
+        if f[0] == 'D' and len(f) == 4:
+            return 'D', {'id': int(f[1]), 'result': f[2], 'turned': int(f[3]) / 1000.0}
         if f[0] == 'E' and len(f) == 3 and f[2] in ('O', 'M', 'A'):
             return 'E', {'ms': int(f[1]), 'mode': f[2]}
         if f[0] == 'R' and len(f) == 8:

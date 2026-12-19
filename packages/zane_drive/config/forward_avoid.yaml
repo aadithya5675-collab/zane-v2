@@ -14,7 +14,8 @@ forward_avoid:
     steer_rate: 0.3         # rad/s for that curve
     steer_speed_factor: 0.7 # drive at 70 % speed while curving away
     back_x: -0.52           # back of the body/bucket behind base_link (STL; the wall test touched at -0.44)
-    body_margin: 0.05       # clearance kept from the outline while turning/curving (0.03 until 2026-12-19, item D)
+    body_margin: 0.05       # clearance kept from the outline on curves (arc check, item E)
+    pivot_margin: 0.03      # clearance for turning on the spot (5 cm made it rock left/right beside an obstacle, run 23:44)
     step_deg: 5.0           # gap search: rotate the outline in 5 deg steps
     max_turn_deg: 120.0     # look for a gap up to this far each way
     max_range: 3.0
@@ -48,3 +49,10 @@ forward_avoid:
     memory_range: 1.2         # m: only points this close are remembered
     yaw_timeout_s: 0.5        # STM32 yaw older than this = no age correction / memory
     mps_per_us: 0.00197       # real m/s per us of forward pulse offset (0.35 m/s at 178 us, bag 23:05)
+    # turn-by-angle (operator 2026-12-19): in the stop zone ask the STM32 to turn the gap angle (+ turn_extra_deg); it
+    # turns with its gyro, stops by itself and reports done; then plan again. 'continuous' = the old pivot-until-clear,
+    # with commit_s so it cannot flip left/right every scan.
+    turn_mode: angle
+    turn_extra_deg: 5.0
+    turn_wait_s: 6.0          # no done report this long -> plan again
+    commit_s: 1.5             # continuous mode only

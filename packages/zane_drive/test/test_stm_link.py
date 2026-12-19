@@ -1,4 +1,4 @@
-from zane_drive.stm_link import US_PER_MPS, checksum, cmd, gains, parse, servos, twist_to_cmd
+from zane_drive.stm_link import US_PER_MPS, checksum, cmd, gains, parse, servos, turn, twist_to_cmd
 
 
 def _line(body):
@@ -47,3 +47,10 @@ def test_twist_mapping():
 def test_scaled_down_pivot_means_brake():
     assert twist_to_cmd(0.0, 0.6, 236, 300, 60, 0.3) == ('P', 236, 1000)
     assert twist_to_cmd(0.0, 0.1, 236, 300, 60, 0.3) == ('S', 0, 0)   # collision monitor slowed the turn: stop
+
+
+def test_turn_frame_and_done_report():
+    assert turn(5, 3, 236, 0.5236) == f'$T,5,3,236,524*{checksum("T,5,3,236,524"):02X}\n'.encode()
+    assert turn(6, 4, 236, -1.0).startswith(b'$T,6,4,236,-1000*')
+    assert parse(_line('D,3,OK,531')) == ('D', {'id': 3, 'result': 'OK', 'turned': 0.531})
+    assert parse(_line('D,4,TIMEOUT,-120'))[1]['result'] == 'TIMEOUT'

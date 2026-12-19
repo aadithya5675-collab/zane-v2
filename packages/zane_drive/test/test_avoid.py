@@ -1,6 +1,6 @@
 import numpy as np
 
-from zane_drive.avoid import arc_hits, decide, find_gap
+from zane_drive.avoid import arc_hits, decide, find_gap, turn_angle
 
 CFG = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05, 'front_x': 0.31,
        'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60, 'steer_rate': 0.3,
@@ -73,3 +73,20 @@ def test_steer_zone_curves_less_when_the_curve_would_hit_the_side():
     v2, w2, t2 = decide(pts, CFG, 0)
     assert v2 > 0 and w2 > -CFG['steer_rate'] and t2 == 0   # curves less (or goes straight) instead
     assert not arc_hits(pts, CFG, v2, w2)
+
+
+def test_turn_angle_is_the_gap_angle_with_sign():
+    pts = wall(0.8, -1.5, 0.8, 0.35)                   # wall ahead, open on the left
+    a = turn_angle(pts, CFG, 1)
+    gap = find_gap(pts, CFG)[1][0]
+    assert a > 0 and abs(a - gap) < 1e-9
+    assert turn_angle(pts, CFG, -1) <= 0               # right: negative (gap or reach)
+
+
+def test_pivot_margin_separate_from_curve_margin():
+    # a post 5 cm off the left side beside the front half: blocks a pivot with a 5 cm margin, not with 3 cm
+    post = np.array([[0.15, 0.28]])
+    cfg5 = dict(CFG, body_margin=0.05)
+    cfg3 = dict(CFG, body_margin=0.05, pivot_margin=0.03)
+    assert find_gap(post, cfg5)[1][1] == 0.0           # can't even start turning left
+    assert find_gap(post, cfg3)[1][1] > 0.0

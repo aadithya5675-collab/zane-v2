@@ -5,6 +5,9 @@ sends an event at once; on AUTO the Pi takes over. This node only matters in AUT
   /cmd_vel (planner Twist) -> drive frames at send_hz (also the keep-alive; the STM32 stops 300 ms after the last).
      straight (w == 0): the STM32 holds its heading; curving: yaw rate; v == 0, w != 0: pivot at pivot_us; never back.
   /servo_cmd (Int32MultiArray [tilt_us, lift_us], 0 = release) -> servo frames (on change and every second).
+  /turn_cmd (Float32, rad, + left) -> turn-by-angle on the STM32 (operator 2026-12-19): it turns that angle with its
+     gyro at pivot_us and reports done; /turn_done (Float32MultiArray [asked, turned, ok 1/0]) is published then.
+     While a turn runs, /cmd_vel is ignored (the turn's own frame is the keep-alive).
   Outside AUTO, or before the STM32 has armed, it sends stop frames.
 From the STM32: acks (each command executed or refused: OK / NOTAUTO / FAILSAFE / BAD) and a 10 Hz status ->
   /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /esc/pulse_us (Int32MultiArray [right, left]),
@@ -18,7 +21,7 @@ import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from std_msgs.msg import Float32, Int32MultiArray, String
+from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray, String
 
 from zane_drive import stm_link
 
@@ -52,6 +55,10 @@ class StmBridge(Node):
         self.ch_pub = self.create_publisher(Int32MultiArray, 'stm/channels', 10)
         self.create_subscription(Twist, 'cmd_vel', self._on_cmd, 10)
         self.create_subscription(Int32MultiArray, 'servo_cmd', self._on_servo, 10)
+        self.turn = None              # active turn: {'id', 'angle', 't'}
+        self.turn_id = 0
+        self.turn_pub = self.create_publisher(Float32MultiArray, 'turn_done', 10)
+        self.create_subscription(Float32, 'turn_cmd', self._on_turn, 10)
         self.create_timer(1.0 / self.cfg['send_hz'], self._send)
         threading.Thread(target=self._read, daemon=True).start()
         self.get_logger().warn(f"stm_bridge on {self.cfg['port']}: "
@@ -67,6 +74,18 @@ class StmBridge(Node):
         if len(m.data) == 2:
             with self.lock:
                 self.servo = (int(m.data[0]), int(m.data[1]))
+
+    def _on_turn(self, m):
+        with self.lock:
+            self.turn_id += 1
+            self.turn = {'id': self.turn_id, 'angle': float(m.data), 't': time.monotonic()}
+        self.get_logger().info(f'turn {self.turn_id}: {m.data * 57.3:+.0f} deg')
+
+    def _turn_over(self, turned, ok):
+        t = self.turn
+        self.turn = None
+        if t is not None:
+            self.turn_pub.publish(Float32MultiArray(data=[t['angle'], float(turned), 1.0 if ok else 0.0]))
 
     def _write(self, data):
         try:
@@ -89,6 +108,19 @@ class StmBridge(Node):
                                        c['i_max'], c['w_max']))
             self.need_gains = False
         auto_armed = st is not None and st['mode'] == 'A' and not st['failsafe'] and ack != 'FAILSAFE'
+        with self.lock:
+            turn = self.turn
+        if turn is not None:
+            if not (c['enabled'] and auto_armed) and st is not None and st['mode'] != 'A':
+                with self.lock:
+                    self._turn_over(0.0, False)      # left AUTO: the STM32 aborted it
+            elif time.monotonic() - turn['t'] > abs(turn['angle']) / 0.3 + 3.0:
+                with self.lock:
+                    self._turn_over(0.0, False)      # no report at all: give up, stop below
+                self.get_logger().warn(f"turn {turn['id']}: no report from the STM32, stopping")
+            elif c['enabled'] and auto_armed:
+                self._write(stm_link.turn(self._next(), turn['id'], c['pivot_us'], turn['angle']))
+                return                               # the turn frame is the keep-alive; cmd_vel waits
         if not c['enabled'] or stale or not auto_armed:
             v, w = 0.0, 0.0           # stop; in AUTO this also re-arms the STM32 after a failsafe
         mode, effort, arg = stm_link.twist_to_cmd(v, w, c['pivot_us'], c['max_drive_us'], c['min_drive_us'],
@@ -112,6 +144,12 @@ class StmBridge(Node):
             if msg is None:
                 continue
             kind, d = msg
+            if kind == 'D':
+                with self.lock:
+                    if self.turn is not None and d['id'] == self.turn['id']:
+                        self.get_logger().info(f"turn {d['id']} {d['result']}: turned {d['turned'] * 57.3:+.1f} deg")
+                        self._turn_over(d['turned'], d['result'] == 'OK')
+                continue
             if kind == 'E':
                 name = {'O': 'OFF', 'M': 'MANUAL', 'A': 'AUTONOMY: Pi in command'}[d['mode']]
                 if d['mode'] != self.last_event:

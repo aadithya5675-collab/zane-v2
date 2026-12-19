@@ -576,3 +576,15 @@ Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_sid
   gyro, so its gains are effectively doubled while this happens.
 - Proposed firmware fix (needs the operator's OK, firmware was declared final): read the MPU's configuration back
   after init and every second, re-initialise if it differs; accept clone WHO_AM_I values.
+
+### 37. Rocking beside obstacles; turn by angle, 2026-12-19 (built, not yet on the rover)
+- Bag `run_20261217_234415`: the long run went well; at the end, beside an obstacle 10–20 cm off the left front, the
+  planner flipped pivot left/right every ~1.5 s for 13 s (30 flips in the run; net rotation ~0). Turning right swung the
+  rear-left corner into the obstacle (5 cm margin), turning left the front-left corner. Operator switched to manual there.
+  No clean one-way pivot in that run, so the lidar-vs-gyro scale test has to wait for the next run.
+- Fixes: separate `pivot_margin` 3 cm for turning on the spot (curve check keeps 5 cm); **turn by angle** (operator's
+  design): the Pi asks for the gap angle + 5°, the STM32 turns exactly that with its gyro, stops, reports done
+  (`$T` / `#D`, docs/STM32_PROTOCOL.md); the Pi plans again after the report. `continuous` mode kept as fallback with a
+  1.5 s commit to the chosen direction. Replay of the rocking moment: one right turn of 30° instead of 30 flips.
+- Firmware `firmware/stm32_esc` (56 KB) built with turn by angle + the MPU check of step 36; flash over the UART with
+  `stm32flash` from the Pi (BOOT0 + reset first).

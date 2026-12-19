@@ -34,12 +34,14 @@ Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
 | `$C,<seq>,P,<effort_us>,<±1000>*XX` | turn on the spot at effort_us, + = left |
 | `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release |
 | `$K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX` | yaw PID gains (sent by the bridge at start) |
+| `$T,<seq>,<id>,<effort_us>,<angle_mrad>*XX` | turn on the spot by angle (+ left) at effort_us; the STM32 measures it with its gyro, stops a little early for the coast, reports `#D`. Repeat the same id as keep-alive; a repeat after it finished re-sends the report; any `$C` cancels it |
 
 STM32 → Pi:
 
 | Frame | When | Fields |
 |---|---|---|
 | `#A,<seq>,<result>*XX` | every command | OK, NOTAUTO (switch not in AUTO), FAILSAFE (send a stop first), BAD (invalid) |
+| `#D,<id>,<result>,<turned_mrad>*XX` | when a turn ends (3 times) | OK (reached; angle measured 0.3 s after stopping, coast included), TIMEOUT (slower than 0.3 rad/s: stuck), ABORT (cancelled, mode change, Pi silent) |
 | `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
 
 `#R,<ms>,<ch1..ch6>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.
@@ -74,3 +76,10 @@ recovery; 0.5 s watchdog; ESC clamp ±300 µs; in AUTO drive no wheel ever runs 
 4. [motors] Wheels up, AUTO with `ros2 launch zane_bringup drive.launch.py drive:=stm motors:=true` and a `/cmd_vel`;
    kill the bridge → stop within 0.3 s; flip to MANUAL/OFF mid-run → Pi refused at once.
 5. [motors] Floor: 1 s forward, straight 3 m (heading hold), then the simple run with `stm:=true`.
+
+## Turn by angle (operator 2026-12-19)
+The Pi asks for an angle, the STM32 turns it with its gyro, stops by itself and reports what it really turned.
+Pi: `forward_avoid` (`turn_mode: angle`) asks for the gap angle + 5° in the stop zone (`/turn_cmd`), waits for
+`/turn_done`, then plans again; `stm_bridge` sends the `$T` frame at 20 Hz (keep-alive) and ignores `/cmd_vel`
+meanwhile. Firmware: stop when the remaining angle ≤ turn rate × 0.06 s (`TURN_LEAD_S`), settle 0.3 s, report;
+timeout if slower than 0.3 rad/s. Needs the gyro scale right (MPU check, PI_SETUP_LOG 36). No IMU stream to the Pi.

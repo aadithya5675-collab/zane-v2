@@ -21,7 +21,7 @@ def _rotate(pts, phi):
 
 
 def _body_hit(pts, cfg):
-    m = cfg['body_margin']
+    m = cfg.get('pivot_margin', cfg['body_margin'])   # turn-on-the-spot sweep margin (3 cm since 2026-12-19)
     return np.any((pts[:, 0] > cfg['back_x'] - m) & (pts[:, 0] < cfg['front_x'] + m)
                   & (np.abs(pts[:, 1]) < cfg['half_width'] + m))
 
@@ -85,6 +85,13 @@ def _turn_to_gap(pts, cfg, turning):
         if reach[d] <= 0.0:
             return 0.0, 0.0, 0                         # cannot turn either way without touching: wait
     return 0.0, d * cfg['turn_rate'], d
+
+
+def turn_angle(pts, cfg, d):
+    """How far to turn on the spot in direction d (+1 left / -1 right): the smallest angle after which the strip
+    ahead is clear, else the furthest the body can sweep. Signed, rad (+ left). For turn-by-angle on the STM32."""
+    gap, reach = find_gap(np.asarray(pts, float).reshape(-1, 2), cfg)[d]
+    return d * (gap if gap is not None else reach)
 
 
 def decide(pts, cfg, turning):

@@ -19,10 +19,10 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Float32, Int32MultiArray
+from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray
 from tf2_ros import Buffer, TransformListener
 
-from zane_drive.avoid import decide
+from zane_drive.avoid import decide, turn_angle
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
@@ -42,7 +42,8 @@ class ForwardAvoid(Node):
                     'sector_deg': 45.0, 'motion_window_s': 1.0, 'scan_change_m': 0.02,
                     'real_speed_scale': 1.0, 'arc_horizon_s': 1.0, 'arc_dt': 0.1,
                     'age_correct': True, 'memory': True, 'memory_age_s': 1.5, 'memory_range': 1.2,
-                    'yaw_timeout_s': 0.5, 'mps_per_us': 0.35 / 178.0}
+                    'yaw_timeout_s': 0.5, 'mps_per_us': 0.35 / 178.0,
+                    'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -61,6 +62,11 @@ class ForwardAvoid(Node):
         self.last_v = 0.0             # last commanded forward speed (m/s, planner units)
         self.mem_t, self.mem_yaw = None, None
         self.create_subscription(Float32, 'stm/yaw', self._on_yaw, 10)
+        # turn-by-angle (operator 2026-12-19): ask the STM32 for the gap angle, wait for its done report
+        self.turn_pub = self.create_publisher(Float32, 'turn_cmd', 10)
+        self.create_subscription(Float32MultiArray, 'turn_done', self._on_turn_done, 10)
+        self.turn_pending_since = None
+        self.turn_started = 0.0       # continuous mode: when the current pivot direction was chosen
         # the rover's real forward speed from the pulses the STM32 actually outputs (after the collision monitor and
         # its own failsafe), not the planner's request: a held rover must not 'move' the memory (research item 3)
         self.real_speed, self.real_speed_t = 0.0, 0.0
@@ -122,6 +128,12 @@ class ForwardAvoid(Node):
             fwd = (r_off + l_off) / 2 if r_off * l_off > 0 else 0.0   # opposite sides = pivot: no travel
             self.real_speed, self.real_speed_t = fwd * self.cfg['mps_per_us'], self._now()
 
+    def _on_turn_done(self, m):
+        if len(m.data) == 3:
+            self.get_logger().info(f'turn done: asked {m.data[0] * 57.3:+.0f} deg, turned {m.data[1] * 57.3:+.0f} deg'
+                                   + ('' if m.data[2] else ' (not completed)'))
+        self.turn_pending_since = None
+
     def _on_cm(self, m):
         if m.action_type != 0:
             self.cm_active_until = self._now() + 0.5
@@ -164,6 +176,28 @@ class ForwardAvoid(Node):
             self.mem_t, self.mem_yaw = now, yaw
             all_pts = np.vstack((pts, remembered))
         v, w, new_turn = decide(all_pts, c, self.turning)
+        if c['turn_mode'] == 'angle':
+            if self.turn_pending_since is not None:
+                if now - self.turn_pending_since < c['turn_wait_s']:
+                    self.pub.publish(Twist())        # the STM32 is turning; the bridge ignores this meanwhile
+                    self.last_v = 0.0
+                    return
+                self.turn_pending_since = None       # no report: plan again
+            if v == 0.0 and w != 0.0:
+                ang = turn_angle(all_pts, c, new_turn)
+                ang += math.copysign(math.radians(c['turn_extra_deg']), ang)
+                self.turn_pub.publish(Float32(data=float(ang)))
+                self.turn_pending_since = now
+                self.get_logger().info(f'blocked: turn {ang * 57.3:+.0f} deg')
+                self.turning = 0                     # each turn is planned afresh when it is done
+                self.pub.publish(Twist())
+                self.last_v = 0.0
+                return
+        elif new_turn != 0 and self.turning != 0 and new_turn != self.turning \
+                and now - self.turn_started < c['commit_s']:
+            new_turn, w = self.turning, self.turning * c['turn_rate']   # keep the chosen direction for commit_s
+        if new_turn != 0 and new_turn != self.turning:
+            self.turn_started = now
         if self.planner is not None:
             v = self._plan_speed(m, r, a, all_pts, v)
         self.last_v = v

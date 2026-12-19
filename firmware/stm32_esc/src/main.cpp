@@ -24,8 +24,14 @@
 //                                           effort_us, direction sign(arg). Send >= 10 Hz (keep-alive).
 //   $V,<seq>,<tilt_us>,<lift_us>*XX        servos: 500..2500 us, 0 = release (no pulses)
 //   $K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX   yaw PID gains (us per rad/s; w_max rad/s)
+//   $T,<seq>,<id>,<effort_us>,<angle_mrad>*XX   turn on the spot by angle (+ left) at effort_us, measured with the
+//                                           gyro; stops by itself and reports #D. Repeat the same id as keep-alive
+//                                           (a repeat after it finished re-sends the report). A $C cancels it.
 // STM32 -> Pi:
 //   #A,<seq>,<result>*XX                   ack for each command: OK | NOTAUTO | FAILSAFE | BAD
+//   #D,<id>,<result>,<turned_mrad>*XX       turn finished: OK (reached; measured 0.3 s after stopping, so the coast is
+//                                           included) | TIMEOUT (did not get there: stuck) | ABORT (cancelled, mode
+//                                           change or Pi silent). Sent 3 times.
 //   #M,<ms>,<mode>,<rx>,<fs>,<right_us>,<left_us>,<tilt_us>,<lift_us>,<yaw_mrad>,<flags>*XX   10 Hz + on mode change
 //   #R,<ms>,<ch1>,...,<ch6>*XX             10 Hz: receiver channels in us (0 = receiver lost), for checking the transmitter
 //   #E,<ms>,<mode>*XX                       on every mode change, sent 3 times (O off, M manual, A auto: Pi takes over)
@@ -80,6 +86,14 @@ char pi_drive = 'S';
 int pi_effort = 0;
 float pi_arg = 0.0f;
 uint32_t last_pi_ms = 0;
+// turn by angle (operator 2026-12-19: the Pi asks for an angle, this board turns it with the gyro and reports done)
+static const float TURN_LEAD_S = 0.06f;        // stop this early (x the turn rate): the rover coasts a little
+long turn_id = -1;
+bool turn_active = false, turn_settling = false;
+float turn_target = 0.0f, turn_start_yaw = 0.0f;
+uint32_t turn_start_ms = 0, turn_stop_ms = 0;
+char turn_last[48] = "";                       // last #D body, re-sent if the Pi repeats a finished id
+void finish_turn(const char *result);
 bool pi_failsafe = true;                       // start failed-safe: a stop command arms it
 int pi_tilt = 0, pi_lift = 0;                  // 0 = released
 
@@ -294,6 +308,25 @@ void handle_pi(char *s, uint8_t n) {
   long seq;
   if (!next_long(p, seq)) return;
   switch (s[1]) {
+    case 'T': {
+      long id, eff, a;
+      if (!next_long(p, id) || !next_long(p, eff) || !next_long(p, a) || *p || eff < 0 || eff > ESC_MAX_OFFSET
+          || a == 0 || a > 6284 || a < -6284) { ack(seq, "BAD"); return; }
+      if (mode != M_AUTO) { ack(seq, "NOTAUTO"); return; }
+      if (pi_failsafe) { ack(seq, "FAILSAFE"); return; }                // a stop must re-arm first
+      last_pi_ms = millis();
+      if (id == turn_id) {                                              // keep-alive for the same turn
+        if (!turn_active && turn_last[0]) send(turn_last);            // finished: report again
+        ack(seq, "OK");
+        return;
+      }
+      if (turn_active) finish_turn("ABORT");                         // a new turn replaces the old one
+      turn_id = id; turn_target = a / 1000.0f; turn_start_yaw = yaw; turn_start_ms = millis();
+      turn_active = true; turn_settling = false; turn_last[0] = '\0';
+      pi_drive = 'T'; pi_effort = (int)eff; holding = false; i_term = 0.0f;
+      ack(seq, "OK");
+      return;
+    }
     case 'C': {
       if (*p != ',' || !strchr("SDBP", p[1]) || p[2] != ',') { ack(seq, "BAD"); return; }
       char m = p[1]; p += 2;
@@ -302,6 +335,7 @@ void handle_pi(char *s, uint8_t n) {
       if (mode != M_AUTO) { ack(seq, "NOTAUTO"); return; }
       if (pi_failsafe && m != 'S') { ack(seq, "FAILSAFE"); return; }   // re-arm only with a stop
       pi_failsafe = false;
+      if (turn_active) finish_turn("ABORT");                         // any drive command cancels a turn
       if (m != pi_drive || (m == 'D' && (a == 0) != (pi_arg == 0.0f))) i_term = 0.0f;
       pi_drive = m; pi_effort = (int)eff; pi_arg = a / 1000.0f;
       last_pi_ms = millis();
@@ -387,10 +421,38 @@ void run_manual(float dt) {
   write_servos(ch[CH_TILT], ch[CH_LIFT]);
 }
 
-void run_auto(float dt) {
+void finish_turn(const char *result) {
+  snprintf(turn_last, sizeof turn_last, "D,%ld,%s,%ld", turn_id, result, lroundf((yaw - turn_start_yaw) * 1000));
+  for (int i = 0; i < 3; i++) send(turn_last);
+  turn_active = turn_settling = false;
+  pi_drive = 'S';
+}
+
+void run_turn(uint32_t now) {
+  float dir = turn_target >= 0 ? 1.0f : -1.0f;
+  float remaining = fabsf(turn_target) - (yaw - turn_start_yaw) * dir;   // still to go in the asked direction
+  if (turn_settling) {                         // stopped: let it coast, then report what it really turned
+    write_esc(0, 0);
+    if (now - turn_stop_ms >= 300) finish_turn("OK");
+  } else if (remaining <= fabsf(gz) * TURN_LEAD_S) {
+    write_esc(0, 0);
+    turn_settling = true; turn_stop_ms = now;
+  } else if (now - turn_start_ms > 1500 + (uint32_t)(fabsf(turn_target) / 0.3f * 1000)) {   // < 0.3 rad/s: stuck
+    write_esc(0, 0);
+    finish_turn("TIMEOUT");
+  } else {
+    write_esc(dir * pi_effort, -dir * pi_effort);   // + = left: right side forward, left side back
+  }
+}
+
+void run_auto(float dt, uint32_t now) {
+  if (turn_active && (pi_failsafe || pi_drive != 'T')) finish_turn("ABORT");
   if (pi_failsafe || pi_drive == 'S') {
     holding = false; i_term = 0.0f;
     write_esc(0, 0);
+  } else if (pi_drive == 'T') {
+    holding = false; i_term = 0.0f;
+    run_turn(now);
   } else if (pi_drive == 'P') {                // turn on the spot, open loop at the Pi's effort
     holding = false; i_term = 0.0f;
     float d = pi_arg >= 0 ? 1.0f : -1.0f;      // + = left: right side forward, left side back
@@ -417,6 +479,7 @@ void update_mode(uint32_t now) {
     char prev = mode;
     mode = want;
     i_term = 0.0f; holding = false;
+    if (turn_active) finish_turn("ABORT");
     pi_failsafe = true; pi_drive = 'S';         // entering/leaving AUTO: wait for a fresh stop from the Pi
     if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = out_lift; }   // hold the servos
     else { pi_tilt = pi_lift = 0; }
@@ -527,7 +590,7 @@ void loop() {
   if (mode == M_AUTO && !pi_failsafe && now - last_pi_ms > PI_TIMEOUT_MS) { pi_failsafe = true; pi_drive = 'S'; }
 
   if (mode == M_MANUAL) run_manual(dt);
-  else if (mode == M_AUTO) run_auto(dt);
+  else if (mode == M_AUTO) run_auto(dt, now);
   else { holding = false; i_term = 0.0f; all_safe(); }
 
   if (now - last_status >= 100) {
