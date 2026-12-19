@@ -9,7 +9,7 @@ CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54,
        'goal_m': 5.8, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0, 'goal_corr_w': 0.35,
        'goal_corr_on_deg': 4.0, 'goal_corr_off_deg': 1.0, 'goal_near_m': 1.0, 'arc_horizon_s': 1.5, 'arc_dt': 0.05,
        'steer_rate': 0.3, 'corner_pass_deg': 20.0, 'corner_blend_deg': 75.0, 'blend_v': 0.28, 'blend_w': 0.45,
-       'brake_decel': 0.45, 'brake_latency': 0.12, 'goal_detour_deg': 120.0}
+       'brake_decel': 0.45, 'brake_latency': 0.12}
 NONE = np.zeros((0, 2))
 START = (0.0, 0.0, 0.0)
 A, B = (0.0, 0.0), (5.8, 0.0)          # the goal:=5.8 leg
@@ -35,11 +35,9 @@ def test_large_offset_turns_toward_goal_when_clear():
     assert kind == 'turn' and math.isclose(ang, math.atan2(-1.5, 2.8), abs_tol=1e-6)
 
 
-def test_goal_way_blocked_turns_just_clear_of_it():
+def test_goal_way_blocked_keeps_passing():
     box = np.column_stack((np.linspace(0.6, 1.2, 20), np.full(20, -0.8)))   # obstacle right-ahead, where the goal is
-    kind, ang = goal_step((3.0, 1.5, 0.0), B, box, CFG)                       # goal at -28 deg: blocked
-    assert kind == 'turn' and -28 < math.degrees(ang) < -15                    # the clear heading nearest it
-    assert heading_clear(box, CFG, ang, 1.2) and not heading_clear(box, CFG, math.atan2(-1.5, 2.8), 1.2)
+    assert goal_step((3.0, 1.5, 0.0), B, box, CFG) == ('steer', 0.0)
 
 
 def test_cannot_pivot_into_something_beside():
@@ -136,20 +134,3 @@ def test_blend_start_and_braking():
     assert brake_speed(0.5, 0.45, CFG, 0.22) > 0.45                           # 0.5 m out at cruise: no braking yet
     assert math.isclose(brake_speed(0.15, 0.45, CFG, 0.22), 0.294, abs_tol=0.005)   # 15 cm out: ~0.29 m/s
     assert brake_speed(0.06, 0.45, CFG, 0.22) == 0.22                         # 6 cm out: down to the floor
-
-
-def test_blocked_goal_way_turns_to_nearest_clear_heading():
-    # run 03:44: a line of obstacles across the way to the goal (goal 80 deg left, line 0.7 m out that way)
-    from zane_drive.goal import best_heading
-    line = np.column_stack((np.linspace(-1.5, 0.9, 40), np.full(40, 0.95)))     # wall on the left, ends at x 0.9
-    pose, b = (0.0, 0.0, 0.0), (0.5, 4.0)                                         # goal ~83 deg left, behind the wall
-    ang = best_heading(line, CFG, math.atan2(4.0, 0.5), 1.2)
-    assert ang is not None and 0 < math.degrees(ang) < 60                         # left, but only round the wall's end
-    kind, val = goal_step(pose, b, line, CFG)
-    assert kind == 'turn' and math.isclose(val, ang)
-
-
-def test_no_detour_when_nothing_is_clear():
-    from zane_drive.goal import best_heading
-    ring = np.column_stack((0.7 * np.cos(np.linspace(0, 2 * np.pi, 120)), 0.7 * np.sin(np.linspace(0, 2 * np.pi, 120))))
-    assert best_heading(ring, CFG, 1.0, 1.2) is None

@@ -91,11 +91,6 @@ forward_avoid:
     goal_corr_w: 0.35
     goal_corr_on_deg: 4.0
     goal_corr_off_deg: 1.0
-    # detours (run 03:44: a line of obstacles across the leg, it drove off away from the goal)
-    goal_detour_deg: 120.0    # goal way blocked: turn to the clear heading nearest the goal, at most this far from it
-    goal_away_deg: 90.0       # wrong-way guard: heading more than this away from the waypoint ...
-    goal_away_s: 3.0          # ... for this long -> stop, turn to the clear heading nearest it
-    goal_side_extra_deg: 30.0 # avoider turn with both sides open: take the goal's side unless its gap is this much further
     turn_still_s: 0.3         # goal / waypoint turns wait until the wheels stood still this long (run 03:22: 34 cm coast)
     # corners (research item 5): up to corner_pass_deg pass without stopping; up to corner_blend_deg curve round at
     # blend_v (real m/s) / blend_w (rad/s) if the curve is clear; bigger: stop and turn on the spot

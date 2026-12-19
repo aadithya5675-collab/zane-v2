@@ -50,25 +50,10 @@ def heading_clear(pts, cfg, ang, length):
     return not _body_hit(rp, cfg) and not _strip(rp, cfg, cfg['front_x'] + length).any()
 
 
-def best_heading(pts, cfg, e, look):
-    """The turn (rad, + left) closest to the goal bearing e whose pivot is clear and after which the strip ahead is
-    free for `look` m; searched outward from e in step_deg steps, at most goal_detour_deg either side of e. None if
-    nothing is clear (run 03:44: the leg was blocked by a line of obstacles and only the exact goal bearing was tried,
-    so it kept driving 'past' them, away from the goal)."""
-    step = math.radians(cfg['step_deg'])
-    for k in range(int(cfg['goal_detour_deg'] / cfg['step_deg']) + 1):
-        for ang in ((e,) if k == 0 else (e - k * step, e + k * step)):
-            ang = wrap(ang)
-            if heading_clear(pts, cfg, ang, look):
-                return ang
-    return None
-
-
 def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False):
     """One decision while the way ahead is clear and the rover is not at the goal (check at_goal first). Returns:
-      ('turn', ang)   the goal is more than goal_turn_deg off and further than goal_near_m: turn on the spot toward it if
-                      that way is clear, else to the clear heading nearest it (best_heading) if that is a real turn
-                      that brings it closer to the goal bearing
+      ('turn', ang)   the goal is more than goal_turn_deg off, it is further than goal_near_m and that way is clear:
+                      turn on the spot by ang
       ('steer', w)    keep driving with yaw rate w: 0 = straight (the STM32 holds the heading), else a heading
                       correction at +-goal_corr_w (2026-12-20, research item 3: the STM32 does not track small rates,
                       so no gentle steering): on above goal_corr_on_deg, off below goal_corr_off_deg (`correcting` =
@@ -85,12 +70,7 @@ def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False):
     e = wrap(math.atan2(gy - y, gx - x) - th)
     if abs(e) > math.radians(cfg['goal_turn_deg']) and dist > cfg['goal_near_m']:
         look = min(dist, cfg['stop_distance'] + cfg['steer_distance'])
-        if heading_clear(pts, cfg, e, look):
-            return 'turn', e
-        ang = best_heading(pts, cfg, e, cfg['stop_distance'] + cfg['steer_distance'])
-        if ang is not None and abs(ang) > math.radians(cfg['goal_turn_deg']) and abs(wrap(e - ang)) < abs(e):
-            return 'turn', ang                       # the clear heading nearest the goal: round the obstacle's end
-        return 'steer', 0.0
+        return ('turn', e) if heading_clear(pts, cfg, e, look) else ('steer', 0.0)
     on = math.radians(cfg['goal_corr_off_deg'] if correcting else cfg['goal_corr_on_deg'])
     if dist <= cfg['goal_near_m'] or abs(e) <= on:
         return 'steer', 0.0
