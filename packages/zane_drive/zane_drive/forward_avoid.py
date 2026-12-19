@@ -131,6 +131,16 @@ class ForwardAvoid(Node):
     def _now(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
+    def _reset_stuck(self):
+        """A turn started or ended, or escape mode began or ended: the 'not moving while driving' checks start
+        fresh. Without this the hold timer kept the time from before a pivot (a pivot does not change the position),
+        so a correct 85 deg turn was followed straight away by a false escape (runs 2026-12-19, agy item 1)."""
+        self.history.clear()
+        if self.esc is not None:
+            self.esc.not_driving()
+        if self.planner is not None:
+            self.planner.boost_steps, self.planner.stuck_since, self.planner.give_up_until = 0, None, None
+
     def _on_yaw(self, m):
         t, y = self._now(), float(m.data)
         if self.yaw:
@@ -150,6 +160,7 @@ class ForwardAvoid(Node):
             self.get_logger().info(f'turn done: asked {m.data[0] * 57.3:+.0f} deg, turned {m.data[1] * 57.3:+.0f} deg'
                                    + ('' if m.data[2] else ' (not completed)'))
         self.turn_pending_since = None
+        self._reset_stuck()
 
     def _on_cm(self, m):
         if m.action_type != 0:
@@ -171,11 +182,14 @@ class ForwardAvoid(Node):
             return False
         if self.stm_mode != 'A':
             e.active = False                          # left AUTO: start fresh next time
+            self._reset_stuck()
             return False
         if self.turn_pending_since is not None and now - self.turn_pending_since < c['turn_wait_s']:
             self.pub.publish(Twist())
             return True
-        self.turn_pending_since = None
+        if self.turn_pending_since is not None:
+            self.turn_pending_since = None            # no report: plan again
+            self._reset_stuck()
         if self.move is not None:
             (sx, sy), dist, give_up, v, w = self.move
             # ends by distance (real pulses), so the collision monitor slowing it near something only takes longer
@@ -185,10 +199,12 @@ class ForwardAvoid(Node):
                 self.pub.publish(cmd)
                 return True
             self.move = None
+            self._reset_stuck()
         act = e.next_action(now, self.grid, (self.pose[0], self.pose[1], yaw))
         self.get_logger().info('escape: ' + ' '.join(f'{x:+.2f}' if isinstance(x, float) else str(x) for x in act))
         if act[0] == 'exit':
             self.turning = 0
+            self._reset_stuck()
             return False
         if act[0] == 'wait':                          # nothing fits yet: hold still, plan again on the next scan
             self.pub.publish(Twist())
@@ -196,6 +212,7 @@ class ForwardAvoid(Node):
         if act[0] == 'turn':
             self.turn_pub.publish(Float32(data=float(act[1])))
             self.turn_pending_since = now
+            self._reset_stuck()
             self.pub.publish(Twist())
             return True
         real = c['escape_speed'] * c['real_speed_scale']             # m/s the rover actually does
@@ -272,9 +289,11 @@ class ForwardAvoid(Node):
                     self.last_v = 0.0
                     return
                 self.turn_pending_since = None       # no report: plan again
+                self._reset_stuck()
             if v == 0.0 and w == 0.0 and self.stm_mode == 'A' and self.esc is not None and yaw is not None \
                     and now >= self.esc.cooldown_until:
                 self.get_logger().info('wedged (cannot turn either way): escape mode')
+                self._reset_stuck()
                 self.esc.enter(now, yaw, tuple(self.pose))
                 self._escape(now, yaw)
                 return
@@ -284,6 +303,7 @@ class ForwardAvoid(Node):
                     window = sum(r for _, r in gaps.values())
                     if self.esc.check_turn(now, tuple(self.pose), new_turn, gaps[new_turn][0] is not None, window):
                         self.get_logger().info(f'tight spot (window {math.degrees(window):.0f} deg): escape mode')
+                        self._reset_stuck()
                         self.esc.enter(now, yaw, tuple(self.pose))
                         self._escape(now, yaw)
                         return
@@ -291,6 +311,7 @@ class ForwardAvoid(Node):
                 ang += math.copysign(math.radians(c['turn_extra_deg']), ang)
                 self.turn_pub.publish(Float32(data=float(ang)))
                 self.turn_pending_since = now
+                self._reset_stuck()
                 self.get_logger().info(f'blocked: turn {ang * 57.3:+.0f} deg')
                 if self.esc is not None:
                     self.esc.turned(now, ang)
@@ -316,8 +337,7 @@ class ForwardAvoid(Node):
                         and (lidar_stuck or self.esc.held(now, tuple(self.pose))):
                     self.get_logger().info('not moving while driving (' + ('lidar' if lidar_stuck else 'pulses')
                                            + '): escape mode')
-                    if self.planner is not None:
-                        self.planner.boost_steps, self.planner.stuck_since, self.planner.give_up_until = 0, None, None
+                    self._reset_stuck()
                     self.esc.enter(now, yaw, tuple(self.pose))
                     self._escape(now, yaw)
                     return

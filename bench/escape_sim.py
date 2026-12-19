@@ -23,6 +23,7 @@ DT = 1 / 13.4                                   # one scan
 TURN_RATE = 1.0                                 # rad/s the STM32 pivots at
 REAL = CFG['real_speed_scale']
 VERBOSE = False
+RESET = '--no-reset' not in sys.argv     # --no-reset = the stuck timer kept across turns (before 2026-12-19 fix)
 ONLY = None
 
 
@@ -82,6 +83,7 @@ class Sim:
         self.t = 0.0
         self.contacts = self.blocked = 0
         self.turn_log = []
+        self.held_trips = 0
         self.cmd = None                          # current motion: ('turn', target_yaw) / ('move', v, w, until)
 
     def yaw(self):
@@ -139,6 +141,7 @@ class Sim:
                     and self.t < self.cmd[3]:
                 return self.cmd[1], self.cmd[2]
             self.cmd = None
+            self.reset_stuck()                    # forward_avoid: turn done / escape move ended
         e = self.esc
         if e is not None and e.active:
             act = e.next_action(self.t, self.grid, (self.est[0], self.est[1], yaw))
@@ -171,12 +174,17 @@ class Sim:
             if v > 0.0:
                 e.drove_on(tuple(self.est))
                 if e.held(self.t, tuple(self.est)):
+                    self.held_trips += 1
                     e.enter(self.t, yaw, tuple(self.est))
                     return self.control_escape(yaw)
             else:
                 e.not_driving()
         self.turning = new_turn
         return v * REAL, w
+
+    def reset_stuck(self):
+        if self.esc is not None and RESET:
+            self.esc.not_driving()
 
     def control_escape(self, yaw):
         act = self.esc.next_action(self.t, self.grid, (self.est[0], self.est[1], yaw))
@@ -189,6 +197,7 @@ class Sim:
             print(f'   t={self.t:5.1f} est=({self.est[0]:+.2f},{self.est[1]:+.2f}) true=({self.true[0]:+.2f},'
                   f'{self.true[1]:+.2f}) yaw={math.degrees(yaw):+5.0f} {"ESC" if self.esc and self.esc.active else "   "} '
                   + ' '.join(f'{x:+.2f}' if isinstance(x, float) else str(x) for x in act))
+        self.reset_stuck()                        # forward_avoid: turn asked / escape move started
         if act[0] == 'turn':
             self.turn_log.append((self.t, act[1]))
             target = yaw + act[1] * (1 + self.rng.normal(0, 0.03)) + math.radians(self.rng.normal(0, 2.5))
@@ -216,6 +225,7 @@ class Sim:
 def run(n, seed, use_escape):
     passed = 0
     rows = []
+    trips = 0
     for k in range(n):
         rng = np.random.default_rng(seed * 1000 + k)            # each pocket reproducible on its own
         obs = pocket(rng)
@@ -237,7 +247,9 @@ def run(n, seed, use_escape):
         rows.append((k, ok, out_t, s.contacts, s.blocked, flips, len(s.turn_log)))
         print(f'pocket {k:2d}: {"PASS" if ok else "FAIL"}  out {"%.1f s" % out_t if out_t else "no":>7}  contacts '
               f'{s.contacts}  monitor stops {s.blocked:3d}  max flips/10 s {flips}  turns {len(s.turn_log)}')
+        trips += s.held_trips
     times = [r[2] for r in rows if r[2]]
+    print(f'escape entries from "not moving (pulses)": {trips}')
     print(f'{"escape" if use_escape else "old planner"}: {passed}/{n} passed; median time out '
           f'{np.median(times) if times else float("nan"):.1f} s')
     return passed, n

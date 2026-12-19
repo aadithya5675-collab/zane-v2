@@ -56,7 +56,10 @@ class StmBridge(Node):
         self.create_subscription(Twist, 'cmd_vel', self._on_cmd, 10)
         self.create_subscription(Int32MultiArray, 'servo_cmd', self._on_servo, 10)
         self.turn = None              # active turn: {'id', 'angle', 't'}
-        self.turn_id = 0
+        # the STM32 keeps the last turn id across Pi runs and treats a repeat as a keep-alive, so starting at 1 every
+        # run skipped the first turn (run A 2026-12-19, agy item 1): start from the clock, unique per run
+        self.turn_id = (int(time.time()) % 1_000_000) * 1000
+        self.no_cmd_since = None      # heartbeat: AUTO, no turn running, and no /cmd_vel arriving
         self.turn_pub = self.create_publisher(Float32MultiArray, 'turn_done', 10)
         self.create_subscription(Float32, 'turn_cmd', self._on_turn, 10)
         self.create_timer(1.0 / self.cfg['send_hz'], self._send)
@@ -121,6 +124,16 @@ class StmBridge(Node):
             elif c['enabled'] and auto_armed:
                 self._write(stm_link.turn(self._next(), turn['id'], c['pivot_us'], turn['angle']))
                 return                               # the turn frame is the keep-alive; cmd_vel waits
+        # heartbeat (agy item 1): run B 2026-12-19 got no /cmd_vel at all from the collision monitor and only pivoted;
+        # say so loudly instead of silently standing (report only, the stop below is unchanged)
+        if c['enabled'] and st is not None and st['mode'] == 'A' and stale:
+            if self.no_cmd_since is None:
+                self.no_cmd_since = time.monotonic()
+            elif time.monotonic() - self.no_cmd_since > 2.0:
+                self.get_logger().error(f'no /cmd_vel for {time.monotonic() - self.no_cmd_since:.0f} s in AUTO: '
+                                        'is the collision monitor passing commands?', throttle_duration_sec=5.0)
+        else:
+            self.no_cmd_since = None
         if not c['enabled'] or stale or not auto_armed:
             v, w = 0.0, 0.0           # stop; in AUTO this also re-arms the STM32 after a failsafe
         mode, effort, arg = stm_link.twist_to_cmd(v, w, c['pivot_us'], c['max_drive_us'], c['min_drive_us'],
