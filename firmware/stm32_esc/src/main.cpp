@@ -30,7 +30,8 @@
 //   #R,<ms>,<ch1>,...,<ch6>*XX             10 Hz: receiver channels in us (0 = receiver lost), for checking the transmitter
 //   #E,<ms>,<mode>*XX                       on every mode change, sent 3 times (O off, M manual, A auto: Pi takes over)
 //        mode O/M/A, rx 1 = receiver frames ok, fs 1 = Pi link failsafe, flags: 1 gyro calibrated, 2 I2C error,
-//        4 steering saturated, 8 the last reset was the watchdog
+//        4 steering saturated, 8 the last reset was the watchdog, 16 MPU configuration was found wrong and re-applied
+//        since the last status, 32 gyro bias being re-measured (rover must stand still a moment)
 //
 // Safety: ESC neutral and servos released before anything else; any doubt -> neutral. Pi link failsafe 300 ms in AUTO
 // (re-armed only by a stop command), receiver timeout, hard pulse clamps, I2C hang recovery, 0.5 s watchdog.
@@ -66,6 +67,10 @@ enum Mode { M_OFF = 'O', M_MANUAL = 'M', M_AUTO = 'A' };
 char mode = M_OFF, mode_candidate = M_OFF;
 uint32_t candidate_since = 0;
 bool watchdog_reset = false;
+bool mpu_fixed = false, rebias = false;        // config found wrong and re-applied / bias must be re-measured
+uint32_t last_mpu_check = 0;
+float rebias_sum[3] = {0, 0, 0};
+int rebias_n = 0;
 uint16_t ch[14];
 uint32_t last_rx_ms = 0;
 bool rx_ok = false;
@@ -122,14 +127,30 @@ bool mpu_write(uint8_t reg, uint8_t val) {
   Wire.beginTransmission(MPU_ADDR); Wire.write(reg); Wire.write(val);
   return Wire.endTransmission() == 0;
 }
+bool mpu_read_reg(uint8_t reg, uint8_t &val) {
+  Wire.beginTransmission(MPU_ADDR); Wire.write(reg);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((int)MPU_ADDR, 1) != 1) return false;
+  val = Wire.read();
+  return true;
+}
+// 2026-12-19: the yaw once read exactly 2x the real rotation = the gyro at its power-on default (+-250 deg/s) read as
+// +-500. So the configuration is written, read back and checked, and re-checked every second in the loop.
+static const uint8_t GYRO_CFG = 1 << 3;          // +-500 deg/s, 65.5 LSB per deg/s
+bool mpu_config_ok() {
+  uint8_t pwr, gyro;
+  return mpu_read_reg(0x6B, pwr) && mpu_read_reg(0x1B, gyro) && !(pwr & 0x40) && (gyro & 0x18) == GYRO_CFG;
+}
 bool mpu_init() {
-  Wire.beginTransmission(MPU_ADDR); Wire.write(0x75);
-  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((int)MPU_ADDR, 1) != 1 || Wire.read() != 0x68) return false;
-  return mpu_write(0x6B, 0x00)                 // wake, internal clock (v1: CLKSEL=1 hung the chip)
-      && mpu_write(0x19, 4)                    // 200 Hz
-      && mpu_write(0x1A, 3)                    // DLPF 44 Hz (motor vibration)
-      && mpu_write(0x1B, 1 << 3)               // +-500 deg/s, 65.5 LSB per deg/s
-      && mpu_write(0x1C, 0);                   // +-2 g
+  uint8_t who;
+  if (!mpu_read_reg(0x75, who)) return false;
+  if (who != 0x68 && who != 0x70 && who != 0x72 && who != 0x98) return false;   // genuine + common clone IDs
+  if (!(mpu_write(0x6B, 0x00)                  // wake, internal clock (v1: CLKSEL=1 hung the chip)
+        && mpu_write(0x19, 4)                  // 200 Hz
+        && mpu_write(0x1A, 3)                  // DLPF 44 Hz (motor vibration)
+        && mpu_write(0x1B, GYRO_CFG)
+        && mpu_write(0x1C, 0))) return false;  // +-2 g
+  uint8_t dlpf, accel;
+  return mpu_config_ok() && mpu_read_reg(0x1A, dlpf) && (dlpf & 0x07) == 3 && mpu_read_reg(0x1C, accel) && (accel & 0x18) == 0;
 }
 // MPU6050 burst read: gyro rad/s and accel in g, body frame x forward, y left, z up (board flat, z up: verified
 // on the Pi 2026-12-17, left turn = +z). If the board is ever mounted upside down set MOUNT_FLIP: it negates y and z
@@ -410,7 +431,9 @@ void update_mode(uint32_t now) {
 uint32_t last_status = 0;
 void last_status_now(uint32_t now) {
   last_status = now;
-  int flags = (calibrated ? 1 : 0) | (i2c_error ? 2 : 0) | (saturated ? 4 : 0) | (watchdog_reset ? 8 : 0);
+  int flags = (calibrated ? 1 : 0) | (i2c_error ? 2 : 0) | (saturated ? 4 : 0) | (watchdog_reset ? 8 : 0)
+            | (mpu_fixed ? 16 : 0) | (rebias ? 32 : 0);
+  mpu_fixed = false;                             // reported once
   char b[110];
   snprintf(b, sizeof b, "M,%lu,%c,%d,%d,%d,%d,%d,%d,%ld,%d", (unsigned long)now, mode, rx_ok ? 1 : 0,
            pi_failsafe ? 1 : 0, out_right, out_left, out_tilt, out_lift, lroundf(yaw * 1000), flags);
@@ -452,13 +475,36 @@ void loop() {
   uint32_t now = millis();
 
   float g[3], a[3];
+  if (now - last_mpu_check >= 1000) {            // configuration still right? (a reset MPU reads 2x on the gyro)
+    last_mpu_check = now;
+    if (!mpu_config_ok()) {
+      mpu_init();
+      mpu_fixed = true;
+      rebias = true;                             // the old bias was measured at the wrong scale
+      rebias_n = 0;
+    }
+  }
   if (imu_read(g, a)) {
     i2c_error = false;
     float imu_dt = last_imu_us ? constrain((now_us - last_imu_us) * 1e-6f, 0.001f, 0.02f) : dt;   // real interval
     last_imu_us = now_us;
-    for (int k = 0; k < 3; k++) g[k] -= bias[k];
     bool moving = out_right != NEUTRAL || out_left != NEUTRAL;
     if (moving) moving_ms = now;
+    if (rebias) {                                // re-measure the bias: 1 s standing still (outputs neutral)
+      float an0 = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+      if (!moving && now - moving_ms > 500 && fabsf(an0 - 1.0f) < 0.1f) {
+        for (int k = 0; k < 3; k++) rebias_sum[k] = (rebias_n ? rebias_sum[k] : 0.0f) + g[k];
+        if (++rebias_n >= 200) {
+          for (int k = 0; k < 3; k++) bias[k] = rebias_sum[k] / rebias_n;
+          rebias = false;
+          calibrated = true;
+        }
+      } else {
+        rebias_n = 0;
+      }
+    }
+    for (int k = 0; k < 3; k++) g[k] -= bias[k];
+    if (rebias && !moving) g[0] = g[1] = g[2] = 0.0f;   // old bias is wrong: hold the heading until re-measured
     float gmax = fmaxf(fabsf(g[0]), fmaxf(fabsf(g[1]), fabsf(g[2])));
     float an = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
     bool parked = !moving && now - moving_ms > 500 && gmax < 1.5f * 3.14159265f / 180.0f && fabsf(an - 1.0f) < 0.1f;
