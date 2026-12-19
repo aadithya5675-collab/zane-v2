@@ -45,7 +45,7 @@ class ForwardAvoid(Node):
                     'yaw_timeout_s': 0.5, 'mps_per_us': 0.35 / 178.0,
                     'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5,
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
-                    'rear_clear': 0.25}
+                    'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -72,6 +72,7 @@ class ForwardAvoid(Node):
         self.create_subscription(String, 'stm/mode', lambda m: setattr(self, 'stm_mode', m.data), 10)
         self.turn_started = 0.0       # continuous mode: when the current pivot direction was chosen
         self.reverse_until = 0.0      # wedged: backing off until then (operator 2026-12-19)
+        self.reverse_w = 0.0          # yaw rate of the planned reverse arc
         # the rover's real forward speed from the pulses the STM32 actually outputs (after the collision monitor and
         # its own failsafe), not the planner's request: a held rover must not 'move' the memory (research item 3)
         self.real_speed, self.real_speed_t = 0.0, 0.0
@@ -180,13 +181,17 @@ class ForwardAvoid(Node):
             remembered = self.memory.update(now, pts, dyaw, dx)
             self.mem_t, self.mem_yaw = now, yaw
             all_pts = np.vstack((pts, remembered))
-        v, w, new_turn = decide(all_pts, c, self.turning)
+        plan_cfg = c
+        if now < self.reverse_until + c['reverse_block_s']:
+            plan_cfg = dict(c, reverse_enabled=False)    # just reversed: turn into the new room first
+        v, w, new_turn = decide(all_pts, plan_cfg, self.turning)
         if now < self.reverse_until or (v < 0.0 and self.turn_pending_since is None):
             if now >= self.reverse_until:
-                self.reverse_until = now + c['reverse_s']
-                self.get_logger().info(f"wedged: backing off {c['reverse_s']:.1f} s")
+                self.reverse_until, self.reverse_w = now + c['reverse_s'], w
+                side = 'straight' if w == 0 else ('curving left' if w > 0 else 'curving right')
+                self.get_logger().info(f"wedged: reversing {c['reverse_s']:.1f} s {side}")
             cmd = Twist()
-            cmd.linear.x = -c['reverse_speed']           # straight back; the STM32 holds the heading
+            cmd.linear.x, cmd.angular.z = -c['reverse_speed'], self.reverse_w   # the STM32 holds this yaw rate
             self.pub.publish(cmd)
             self.last_v = 0.0
             return

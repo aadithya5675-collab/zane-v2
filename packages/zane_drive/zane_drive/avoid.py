@@ -71,11 +71,33 @@ def arc_hits(pts, cfg, v, w, horizon_s=1.0, dt=0.1):
     return bool(np.any((px > cfg['back_x'] - m) & (px < cfg['front_x'] + m) & (np.abs(py) < cfg['half_width'] + m)))
 
 
-def rear_clear(pts, cfg):
-    """Nothing in the strip behind the body for rear_clear m (+ body_margin): safe to back off a little."""
-    half = cfg['half_width'] + cfg['side_margin']
-    x0 = cfg['back_x'] - cfg['body_margin'] - cfg.get('rear_clear', 0.25)
-    return not np.any((pts[:, 0] < cfg['back_x'] + 0.02) & (pts[:, 0] > x0) & (np.abs(pts[:, 1]) < half))
+def plan_reverse(pts, cfg):
+    """Wedged: pick a short reverse arc (straight, curving left, curving right) that the body can make without
+    touching anything and that opens the best way out: from where it would end up, the nearest turn gap, else the
+    widest turn window. Returns the yaw rate (rad/s, + left) or None if no reverse is safe (operator 2026-12-19:
+    plan the reverse instead of backing off blind)."""
+    v = -cfg['reverse_speed'] * cfg.get('real_speed_scale', 1.0)
+    t_rev = cfg.get('reverse_s', 0.4)
+    rate = cfg.get('reverse_turn_rate', 0.5)
+    safe = dict(cfg, body_margin=cfg.get('pivot_margin', cfg['body_margin']))   # same clearance as a turn
+    best = None
+    for w in (0.0, rate, -rate):
+        if arc_hits(pts, safe, v, w, t_rev + 0.2, 0.05):             # a little past the planned time as margin
+            continue
+        if abs(w) < 1e-6:
+            x, y, th = v * t_rev, 0.0, 0.0
+        else:
+            x, y, th = v / w * np.sin(w * t_rev), v / w * (1 - np.cos(w * t_rev)), w * t_rev
+        c, s = np.cos(th), np.sin(th)
+        dx, dy = pts[:, 0] - x, pts[:, 1] - y
+        after = np.column_stack((c * dx + s * dy, -s * dx + c * dy))   # the scan as seen from the new pose
+        gaps = find_gap(after, cfg)
+        found = [g for g, _ in gaps.values() if g is not None]
+        window = sum(r for _, r in gaps.values())
+        score = (0, min(found)) if found else (1, -window)              # a gap beats any window; smaller is better
+        if best is None or score < best[0]:
+            best = (score, w)
+    return None if best is None else best[1]
 
 
 def _turn_to_gap(pts, cfg, turning):
@@ -84,10 +106,12 @@ def _turn_to_gap(pts, cfg, turning):
     options = [(g, d) for d, (g, _) in gaps.items() if g is not None]
     reach = {d: r for d, (_, r) in gaps.items()}
     if cfg.get('reverse_enabled', False) and not options \
-            and sum(reach.values()) < np.radians(cfg.get('wedge_deg', 50.0)) and rear_clear(pts, cfg):
+            and sum(reach.values()) < np.radians(cfg.get('wedge_deg', 50.0)):
         # wedged (operator 2026-12-19): no gap either way and the whole left+right swing window is under wedge_deg
-        # (run 00:01: it ping-ponged inside a 30-40 deg window, obstacles at both corners) -> back off, plan again
-        return -cfg['reverse_speed'], 0.0, 0
+        # (run 00:01: it ping-ponged inside a 30-40 deg window) -> a planned reverse arc, then plan again
+        w = plan_reverse(pts, cfg)
+        if w is not None:
+            return -cfg['reverse_speed'], w, 0
     if turning and gaps[turning][1] > 0.0:
         # keep turning the way we were as long as the body can sweep that way, even if the other side has a nearer
         # gap: going back is what made it ping-pong between two gaps ~25 deg apart (runs 00:00 / 00:01, 16 flips)

@@ -1,6 +1,6 @@
 import numpy as np
 
-from zane_drive.avoid import arc_hits, decide, find_gap, rear_clear, turn_angle
+from zane_drive.avoid import arc_hits, decide, find_gap, plan_reverse, turn_angle
 
 CFG = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05, 'front_x': 0.31,
        'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60, 'steer_rate': 0.3,
@@ -117,15 +117,25 @@ def test_after_a_turn_it_does_not_go_back_to_the_other_gap():
     assert decide(pts, CFG, -1)[2] == -1
 
 
-def test_wedged_backs_off_only_if_the_rear_is_clear():
+def test_wedged_plans_a_reverse_arc_and_never_into_something_behind():
     # obstacles at both front corners, close: no gap and both sweeps tiny
     wedge = np.vstack([wall(0.36, 0.05, 0.36, 0.30), wall(0.36, -0.30, 0.36, -0.05),
                        wall(0.0, 0.29, 0.36, 0.29), wall(0.0, -0.29, 0.36, -0.29)])
-    cfg = dict(CFG, reverse_enabled=True, wedge_deg=50.0, reverse_speed=0.12, rear_clear=0.25)
+    cfg = dict(CFG, reverse_enabled=True, wedge_deg=50.0, reverse_speed=0.12, reverse_s=0.4, reverse_turn_rate=0.5,
+               pivot_margin=0.03)
     g = find_gap(wedge, cfg)
     assert g[1][0] is None and g[-1][0] is None and g[1][1] + g[-1][1] < np.radians(50)
-    assert rear_clear(wedge, cfg)
-    assert decide(wedge, cfg, 0) == (-0.12, 0.0, 0)                        # backs off
-    blocked_rear = np.vstack([wedge, [[-0.65, 0.0]]])                       # something right behind
-    assert decide(blocked_rear, cfg, 0)[0] >= 0.0                           # never backs into it
+    v, w, t = decide(wedge, cfg, 0)
+    assert v == -0.12 and t == 0 and w in (0.0, 0.5, -0.5)              # backs off along a planned arc
+    walled_in = np.vstack([wedge, wall(-0.56, -0.4, -0.56, 0.4)])           # a wall right behind the bucket
+    assert plan_reverse(walled_in, cfg) is None
+    assert decide(walled_in, cfg, 0)[0] >= 0.0                              # never backs into it
     assert decide(wedge, dict(cfg, reverse_enabled=False), 0)[0] >= 0.0     # off by default
+
+
+def test_reverse_arc_prefers_the_side_that_opens_a_gap():
+    # wedged, but open to the left-front beyond the corner post: the chosen arc must open a gap
+    pts = np.vstack([wall(0.36, -0.30, 0.36, 0.30), wall(0.0, -0.29, 0.36, -0.29), [[0.30, 0.31], [0.20, 0.30]]])
+    cfg = dict(CFG, reverse_speed=0.12, reverse_s=0.4, reverse_turn_rate=0.5, pivot_margin=0.03)
+    w = plan_reverse(pts, cfg)
+    assert w is not None

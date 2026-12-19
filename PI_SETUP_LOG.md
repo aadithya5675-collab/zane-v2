@@ -617,3 +617,15 @@ Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_sid
   (`stm_bridge.allow_reverse` true only for this; the collision monitor also checks backward motion).
 - Replay of the four turn-by-angle runs: triggers only in the two trouble spots (23:50 at 29–30 s, 00:01 around 20 s
   and the 67 s ping-pong), never in normal running (23:59, 00:00).
+
+### 41. Margins removed; planned reverse instead of a blind back-off, 2026-12-19
+- Runs 00:14 / 00:15 / 00:16. 00:14: backed off 13 times in a row and never turned (still "wedged" after each 0.4 s
+  back-off). 00:16: ±12° ping-pong; turns accurate (obstacles within 1 cm of the prediction, pivot centre = base_link),
+  but a wall ~5 cm off the right side fell inside the strip (body + 5 cm each side) and counted as "blocked ahead".
+- Operator: remove the curve check (arc_check false), the obstacle memory (already off), the strip side band
+  (`side_margin` 0) and the body margin (`body_margin` 0); turning on the spot keeps `pivot_margin` 3 cm.
+- Wedge reverse is now planned (`avoid.plan_reverse`): straight / curving left / curving right reverse arcs are
+  simulated with the outline (+3 cm); of those that touch nothing, the one whose end pose opens the nearest turn gap
+  (else the widest turn window) is taken, at 0.5 rad/s via the STM32's `B` mode with a yaw-rate target. After a
+  reverse, no second reverse for 1.5 s: it turns into the new room first. The fixed rear-clear zone is gone (the arc
+  check is exact).

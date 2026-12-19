@@ -6,7 +6,7 @@ forward_avoid:
     forward_speed: 0.15     # m/s command = max_wheel_speed_mps -> full max_offset_us (1322 us since 2026-12-17)
     turn_rate: 0.6          # sign only: esc_driver turns on the spot at pivot_offset_us
     half_width: 0.23        # rover half width (STL 0.45 m)
-    side_margin: 0.05       # strip ahead = body width + 5 cm each side
+    side_margin: 0.0        # 0 (operator 2026-12-19): the 5 cm band each side made a wall 5 cm off the side 'block ahead' (run 00:16)
     front_x: 0.31           # front bumper ahead of base_link (STL)
     stop_distance: 0.60     # stop zone past the bumper -> turn on the spot (was 0.45; faster now)
     clear_margin: 0.15      # a turn ends only when the strip is clear this much further out
@@ -14,7 +14,7 @@ forward_avoid:
     steer_rate: 0.3         # rad/s for that curve
     steer_speed_factor: 0.7 # drive at 70 % speed while curving away
     back_x: -0.52           # back of the body/bucket behind base_link (STL; the wall test touched at -0.44)
-    body_margin: 0.05       # clearance kept from the outline on curves (arc check, item E)
+    body_margin: 0.0        # 0 (operator 2026-12-19); turning on the spot keeps pivot_margin
     pivot_margin: 0.03      # clearance for turning on the spot (5 cm made it rock left/right beside an obstacle, run 23:44)
     step_deg: 5.0           # gap search: rotate the outline in 5 deg steps
     max_turn_deg: 120.0     # look for a gap up to this far each way
@@ -58,11 +58,12 @@ forward_avoid:
     gap_aim_max_deg: 20.0     # at most this far past the first clear angle
     turn_wait_s: 6.0          # no done report this long -> plan again
     commit_s: 1.5             # continuous mode only
-    # short reverse when wedged (operator 2026-12-19): no gap either way and the left+right swing window is under
-    # wedge_deg (run 00:01 ping-ponged inside 30-40 deg) -> straight back for reverse_s, only if nothing is within
-    # rear_clear behind the body; then plan again
+    # planned reverse when wedged (operator 2026-12-19): no gap either way and the left+right swing window is under
+    # wedge_deg -> reverse for reverse_s along the arc (straight / curving left / right) that the body can make without
+    # touching anything and that opens the nearest gap (else the widest window); then plan again
     reverse_enabled: true
     wedge_deg: 50.0
     reverse_speed: 0.12       # planner m/s -> ~142 us (about 0.28 m/s real): ~0.11 m in 0.4 s
     reverse_s: 0.4
-    rear_clear: 0.25          # m behind the body (+ body_margin) that must be empty
+    reverse_turn_rate: 0.5    # rad/s for the curved reverse candidates (left / right); straight is also tried
+    reverse_block_s: 1.5      # after a reverse, turn first: no second reverse for this long (run 00:14 backed off 13x)

@@ -59,3 +59,5 @@ def test_turn_frame_and_done_report():
 def test_reverse_only_when_allowed():
     assert twist_to_cmd(-0.12, 0.0, 236, 300, 60, 0.3, False) == ('S', 0, 0)
     assert twist_to_cmd(-0.12, 0.0, 236, 300, 60, 0.3, True) == ('B', round(0.12 * US_PER_MPS), 0.0)
+    m, e, a = twist_to_cmd(-0.12, 0.5, 236, 300, 60, 0.3, True)
+    assert m == 'B' and abs(a - 500) < 1e-6                                 # curved reverse: yaw rate kept
