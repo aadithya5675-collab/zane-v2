@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 
-from zane_drive.avoid import _body_hit, _rotate, _strip
+from zane_drive.avoid import _body_hit, _rotate, _strip, arc_hits
 
 
 def wrap(a):
@@ -50,13 +50,17 @@ def heading_clear(pts, cfg, ang, length):
     return not _body_hit(rp, cfg) and not _strip(rp, cfg, cfg['front_x'] + length).any()
 
 
-def goal_step(pose, b, pts, cfg):
+def goal_step(pose, b, pts, cfg, v_real=0.0):
     """One decision while the way ahead is clear and the rover is not at the goal (check at_goal first). Returns:
       ('turn', ang)   the goal is more than goal_turn_deg off, it is further than goal_near_m and that way is clear:
                       turn on the spot by ang
       ('steer', w)    keep driving with yaw rate w (0 = straight: the goal way is still blocked, keep passing)
     Within goal_near_m it only steers: there a small sideways offset is a large bearing (run 01:56: 0.2 m off at
-    0.45 m made a needless +15 deg turn)."""
+    0.45 m made a needless +15 deg turn).
+    A steer curve is used only if the outline (+ pivot_margin) clears everything over arc_horizon_s at v_real (m/s),
+    checked at steer_rate (the STM32 does not track small rates: asked 0.15, it turned 0.29 rad/s in run 03:02 and
+    -0.04 in run 02:12); else straight (run 03:02: the curve toward home swung the front corner into an object 13 cm
+    beside the strip)."""
     x, y, th = pose
     gx, gy = b
     dist = math.hypot(gx - x, gy - y)
@@ -64,4 +68,10 @@ def goal_step(pose, b, pts, cfg):
     if abs(e) > math.radians(cfg['goal_turn_deg']) and dist > cfg['goal_near_m']:
         look = min(dist, cfg['stop_distance'] + cfg['steer_distance'])
         return ('turn', e) if heading_clear(pts, cfg, e, look) else ('steer', 0.0)
-    return 'steer', float(np.clip(cfg['goal_gain'] * e, -cfg['goal_max_w'], cfg['goal_max_w']))
+    w = float(np.clip(cfg['goal_gain'] * e, -cfg['goal_max_w'], cfg['goal_max_w']))
+    if w != 0.0 and len(pts) and arc_hits(np.asarray(pts, float).reshape(-1, 2),
+                                          dict(cfg, body_margin=cfg.get('pivot_margin', cfg['body_margin'])),
+                                          v_real, math.copysign(max(abs(w), cfg.get('steer_rate', 0.3)), w),
+                                          cfg.get('arc_horizon_s', 1.5), cfg.get('arc_dt', 0.05)):
+        return 'steer', 0.0
+    return 'steer', w

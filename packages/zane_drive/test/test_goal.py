@@ -7,7 +7,7 @@ from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, le
 CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54, 'body_margin': 0.0,
        'pivot_margin': 0.03, 'stop_distance': 0.60, 'steer_distance': 0.60, 'step_deg': 5.0,
        'goal_m': 5.8, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0, 'goal_gain': 1.0,
-       'goal_max_w': 0.15, 'goal_near_m': 1.0}
+       'goal_max_w': 0.15, 'goal_near_m': 1.0, 'arc_horizon_s': 1.5, 'arc_dt': 0.05, 'steer_rate': 0.3}
 NONE = np.zeros((0, 2))
 START = (0.0, 0.0, 0.0)
 A, B = (0.0, 0.0), (5.8, 0.0)          # the goal:=5.8 leg
@@ -68,3 +68,11 @@ def test_route_legs_turn_right_then_return():
 
 def test_goal_distance():
     assert math.isclose(goal_distance((4.8, 0.0), B), 1.0)
+
+
+def test_goal_curve_into_a_side_object_goes_straight():
+    # run 03:02: home to the left, an object 13 cm outside the strip ahead-left; the left curve hit it
+    side = np.column_stack((np.linspace(0.40, 0.70, 10), np.full(10, 0.37)))
+    pose, b = (0.0, 0.0, 0.0), (5.0, 1.0)                        # goal ~11 deg left -> wants w > 0
+    assert goal_step(pose, b, NONE, CFG, 0.45)[1] > 0            # free: curves
+    assert goal_step(pose, b, side, CFG, 0.45) == ('steer', 0.0)  # would touch: straight

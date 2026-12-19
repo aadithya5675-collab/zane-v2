@@ -451,7 +451,7 @@ class ForwardAvoid(Node):
             self.turn_started = now
         if self.goal_start is not None and self.odom_pose is not None and v > 0.0 and w == 0.0 and new_turn == 0 \
                 and c['turn_mode'] == 'angle' and self.stm_mode == 'A':
-            kind, val = goal_step(self.odom_pose, self._leg()[1], all_pts, c)
+            kind, val = goal_step(self.odom_pose, self._leg()[1], all_pts, c, v * c['real_speed_scale'])
             if kind == 'steer':
                 w = val
             else:                                        # 'turn' toward the goal
