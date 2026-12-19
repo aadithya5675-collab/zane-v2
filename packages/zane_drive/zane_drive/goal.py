@@ -50,11 +50,14 @@ def heading_clear(pts, cfg, ang, length):
     return not _body_hit(rp, cfg) and not _strip(rp, cfg, cfg['front_x'] + length).any()
 
 
-def goal_step(pose, b, pts, cfg, v_real=0.0):
+def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False):
     """One decision while the way ahead is clear and the rover is not at the goal (check at_goal first). Returns:
       ('turn', ang)   the goal is more than goal_turn_deg off, it is further than goal_near_m and that way is clear:
                       turn on the spot by ang
-      ('steer', w)    keep driving with yaw rate w (0 = straight: the goal way is still blocked, keep passing)
+      ('steer', w)    keep driving with yaw rate w: 0 = straight (the STM32 holds the heading), else a heading
+                      correction at +-goal_corr_w (2026-12-20, research item 3: the STM32 does not track small rates,
+                      so no gentle steering): on above goal_corr_on_deg, off below goal_corr_off_deg (`correcting` =
+                      the last call returned a correction); never within goal_near_m of the goal
     Within goal_near_m it only steers: there a small sideways offset is a large bearing (run 01:56: 0.2 m off at
     0.45 m made a needless +15 deg turn).
     A steer curve is used only if the outline (+ pivot_margin) clears everything over arc_horizon_s at v_real (m/s),
@@ -68,8 +71,11 @@ def goal_step(pose, b, pts, cfg, v_real=0.0):
     if abs(e) > math.radians(cfg['goal_turn_deg']) and dist > cfg['goal_near_m']:
         look = min(dist, cfg['stop_distance'] + cfg['steer_distance'])
         return ('turn', e) if heading_clear(pts, cfg, e, look) else ('steer', 0.0)
-    w = float(np.clip(cfg['goal_gain'] * e, -cfg['goal_max_w'], cfg['goal_max_w']))
-    if w != 0.0 and len(pts) and arc_hits(np.asarray(pts, float).reshape(-1, 2),
+    on = math.radians(cfg['goal_corr_off_deg'] if correcting else cfg['goal_corr_on_deg'])
+    if dist <= cfg['goal_near_m'] or abs(e) <= on:
+        return 'steer', 0.0
+    w = math.copysign(cfg['goal_corr_w'], e)
+    if len(pts) and arc_hits(np.asarray(pts, float).reshape(-1, 2),
                                           dict(cfg, body_margin=cfg.get('pivot_margin', cfg['body_margin'])),
                                           v_real, math.copysign(max(abs(w), cfg.get('steer_rate', 0.3)), w),
                                           cfg.get('arc_horizon_s', 1.5), cfg.get('arc_dt', 0.05)):
@@ -111,3 +117,26 @@ def simplify_path(pts, tol=0.10):
     if d[k] <= tol:
         return [pts[0], pts[-1]]
     return simplify_path(pts[:k + 2], tol)[:-1] + simplify_path(pts[k + 1:], tol)
+
+
+def corner_kind(a, b, nxt, cfg):
+    """How to take the waypoint b between legs a->b and b->nxt (research item 5): ('pass', d) for a corner of at most
+    corner_pass_deg (no stop), ('blend', d) for up to corner_blend_deg (curve round it), else ('stop', d): stop and turn
+    on the spot. d = signed corner angle (rad, + left)."""
+    d = wrap(leg_heading(b, nxt) - leg_heading(a, b))
+    if abs(d) <= math.radians(cfg['corner_pass_deg']):
+        return 'pass', d
+    if abs(d) <= math.radians(cfg['corner_blend_deg']):
+        return 'blend', d
+    return 'stop', d
+
+
+def blend_start(d, cfg):
+    """Distance before the waypoint to start a curve of radius blend_v / blend_w that turns by d."""
+    return cfg['blend_v'] / cfg['blend_w'] * math.tan(abs(d) / 2)
+
+
+def brake_speed(d_rem, v_now, cfg, v_floor):
+    """Speed cap (m/s, real) to stop at a waypoint d_rem ahead (research item 5): v = sqrt(2 a (d - v tau)), at least
+    v_floor (the slowest speed that still moves the rover)."""
+    return max(v_floor, math.sqrt(2 * cfg['brake_decel'] * max(0.0, d_rem - v_now * cfg['brake_latency'])))

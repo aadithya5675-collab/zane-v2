@@ -84,11 +84,32 @@ forward_avoid:
     back_tol: 0.10            # m: corners kept so the simplified path stays within this of the driven one
     goal_tol: 0.05            # m: this close to the goal point, or past the goal line = reached; checked every scan
     goal_turn_deg: 15.0       # goal further off than this: turn on the spot toward it (only if that way is clear)
-    goal_near_m: 1.0          # ... but not within this of the goal: there it only steers (run 01:56: needless turn)
-    goal_slow_m: 1.0          # last metre to the goal at min_us (run 02:08 overshot 0.29 m at 0.63 m/s)
+    goal_near_m: 1.0          # within this of a waypoint: no goal turns and no corrections, heading hold only
     goal_align_deg: 5.0       # at the goal: turn back to the start heading if off by more than this
-    goal_gain: 1.0            # steer yaw rate per rad of goal bearing error while driving ...
-    goal_max_w: 0.15          # ... at most this (rad/s)
+    # heading-correction steering (2026-12-20, research item 3: the STM32 does not track small yaw rates): straight =
+    # heading hold; correct at goal_corr_w when the goal is more than goal_corr_on_deg off, until under goal_corr_off_deg
+    goal_corr_w: 0.35
+    goal_corr_on_deg: 4.0
+    goal_corr_off_deg: 1.0
+    turn_still_s: 0.3         # goal / waypoint turns wait until the wheels stood still this long (run 03:22: 34 cm coast)
+    # corners (research item 5): up to corner_pass_deg pass without stopping; up to corner_blend_deg curve round at
+    # blend_v (real m/s) / blend_w (rad/s) if the curve is clear; bigger: stop and turn on the spot
+    corner_pass_deg: 20.0
+    corner_blend_deg: 75.0
+    blend_v: 0.28
+    blend_w: 0.45
+    blend_done_deg: 8.0
+    brake_decel: 0.45         # braking curve to a stop waypoint: v = sqrt(2 a (d - v latency)), at least min_us
+    brake_latency: 0.12
+    # snap to the start scan on the final leg (research item 4): run.launch.py snap:=true. Arena walls may not be used
+    # for localization: only where nothing but interior obstacles is within snap_range of the start
+    snap: false
+    snap_range: 3.0
+    snap_dist: 1.0            # try within this of the final waypoint
+    snap_min_points: 15
+    snap_max_rms: 0.05
+    snap_max_shift: 0.6
+    snap_max_deg: 10.0
     # remembered obstacles (operator 2026-12-20, zane_drive/world_memory.py; run 02:12 hit a low object the lidar lost
     # for the last 1.5 m): static things kept in place by yalio's pose and added to the avoidance points. People moving
     # about are not kept: only cells seen still for wm_confirm_s; forgotten when seen clearly past from as far as before

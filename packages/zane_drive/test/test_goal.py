@@ -6,8 +6,10 @@ from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, le
 
 CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54, 'body_margin': 0.0,
        'pivot_margin': 0.03, 'stop_distance': 0.60, 'steer_distance': 0.60, 'step_deg': 5.0,
-       'goal_m': 5.8, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0, 'goal_gain': 1.0,
-       'goal_max_w': 0.15, 'goal_near_m': 1.0, 'arc_horizon_s': 1.5, 'arc_dt': 0.05, 'steer_rate': 0.3}
+       'goal_m': 5.8, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0, 'goal_corr_w': 0.35,
+       'goal_corr_on_deg': 4.0, 'goal_corr_off_deg': 1.0, 'goal_near_m': 1.0, 'arc_horizon_s': 1.5, 'arc_dt': 0.05,
+       'steer_rate': 0.3, 'corner_pass_deg': 20.0, 'corner_blend_deg': 75.0, 'blend_v': 0.28, 'blend_w': 0.45,
+       'brake_decel': 0.45, 'brake_latency': 0.12}
 NONE = np.zeros((0, 2))
 START = (0.0, 0.0, 0.0)
 A, B = (0.0, 0.0), (5.8, 0.0)          # the goal:=5.8 leg
@@ -17,9 +19,15 @@ def test_on_the_line_drives_straight():
     assert goal_step((1.0, 0.0, 0.0), B, NONE, CFG) == ('steer', 0.0)
 
 
-def test_small_offset_steers_gently_back():
-    kind, w = goal_step((1.0, 0.3, 0.0), B, NONE, CFG)    # 0.3 m left of the line, 4.8 m to go
-    assert kind == 'steer' and -0.15 <= w < 0
+def test_small_offset_holds_heading_larger_corrects():
+    assert goal_step((1.0, 0.3, 0.0), B, NONE, CFG) == ('steer', 0.0)        # 3.6 deg off: heading hold
+    assert goal_step((1.0, 0.5, 0.0), B, NONE, CFG) == ('steer', -0.35)      # 6 deg off: correct right at 0.35
+
+
+def test_correction_hysteresis():
+    pose = (1.0, 0.2, 0.0)                                                    # 2.4 deg off
+    assert goal_step(pose, B, NONE, CFG, correcting=False) == ('steer', 0.0)  # not started below 4 deg
+    assert goal_step(pose, B, NONE, CFG, correcting=True) == ('steer', -0.35) # but kept until under 1 deg
 
 
 def test_large_offset_turns_toward_goal_when_clear():
@@ -45,8 +53,8 @@ def test_arrival_within_tolerance_or_past_the_line():
 
 
 def test_no_turn_near_the_goal():
-    kind, w = goal_step((5.35, -0.20, math.radians(5)), B, NONE, CFG)   # run 01:56 at 11 s: turned +15 deg
-    assert kind == 'steer' and 0 < w <= 0.15
+    # run 01:56 at 11 s: turned +15 deg 0.45 m from the goal; within goal_near_m only heading hold
+    assert goal_step((5.35, -0.20, math.radians(5)), B, NONE, CFG) == ('steer', 0.0)
 
 
 def test_start_heading_is_used():
@@ -108,3 +116,21 @@ def test_from_odom_inverts_to_odom():
     p = to_odom(start, (5.8, -4.0))
     q = from_odom(start, p)
     assert math.isclose(q[0], 5.8) and math.isclose(q[1], -4.0)
+
+
+def test_corner_kinds():
+    from zane_drive.goal import corner_kind
+    a, b = (0.0, 0.0), (5.8, 0.0)
+    assert corner_kind(a, b, (9.8, 1.0), CFG)[0] == 'pass'                    # 14 deg
+    assert corner_kind(a, b, (8.8, -2.5), CFG)[0] == 'blend'                  # -40 deg
+    k, d = corner_kind(a, b, (5.8, -4.0), CFG)
+    assert k == 'stop' and math.isclose(math.degrees(d), -90)                 # the arena 90 deg right
+
+
+def test_blend_start_and_braking():
+    from zane_drive.goal import blend_start, brake_speed
+    assert math.isclose(blend_start(math.radians(60), CFG), 0.28 / 0.45 * math.tan(math.radians(30)))
+    assert math.isclose(brake_speed(0.0, 0.2, CFG, 0.22), 0.22)               # at the waypoint: the slowest speed
+    assert brake_speed(0.5, 0.45, CFG, 0.22) > 0.45                           # 0.5 m out at cruise: no braking yet
+    assert math.isclose(brake_speed(0.15, 0.45, CFG, 0.22), 0.294, abs_tol=0.005)   # 15 cm out: ~0.29 m/s
+    assert brake_speed(0.06, 0.45, CFG, 0.22) == 0.22                         # 6 cm out: down to the floor
