@@ -31,6 +31,7 @@ from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, wr
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
+from zane_drive.world_memory import WorldMemory
 
 
 class ForwardAvoid(Node):
@@ -53,7 +54,9 @@ class ForwardAvoid(Node):
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
                     'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0,
                     'goal_m': 0.0, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
-                    'goal_gain': 1.0, 'goal_max_w': 0.15, 'goal_near_m': 1.0, 'goal_slow_m': 1.0}
+                    'goal_gain': 1.0, 'goal_max_w': 0.15, 'goal_near_m': 1.0, 'goal_slow_m': 1.0,
+                    'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
+                    'wm_confirm_hits': 6, 'wm_see_through': 0.3}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -99,7 +102,12 @@ class ForwardAvoid(Node):
         self.pose_t = None
         self.move = None              # escape drive / reverse running: (start xy, distance, give-up time, v, w)
         self.odom_pose, self.goal_start, self.goal_done, self.goal_aligned = None, None, False, False
-        if self.cfg['goal_m'] > 0.0:
+        # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
+        self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
+                              confirm_hits=self.cfg['wm_confirm_hits'], keep_s=self.cfg['wm_keep_s'],
+                              see_through=self.cfg['wm_see_through']) if self.cfg['world_memory'] else None
+        self.wm_ahead = 0
+        if self.cfg['goal_m'] > 0.0 or self.wm is not None:
             # yalio's own pose: the EKF gets no gyro with stm:=true (no /imu/data), so its heading never changes
             self.create_subscription(Odometry, 'odom_yalio', self._on_odom, 10)
         self.tf = Buffer()
@@ -319,6 +327,16 @@ class ForwardAvoid(Node):
             remembered = self.memory.update(now, pts, dyaw, dx)
             self.mem_t, self.mem_yaw = now, yaw
             all_pts = np.vstack((pts, remembered))
+        if self.wm is not None and self.odom_pose is not None:
+            kept = self.wm.update(now, self.odom_pose, pts, (c['back_x'], c['front_x'], c['half_width'], 0.05))
+            if len(kept):
+                all_pts = np.vstack((all_pts, kept))
+            ahead = int(np.sum((kept[:, 0] > c['front_x']) & (kept[:, 0] < c['front_x'] + c['stop_distance']
+                                                              + c['steer_distance']) & (np.abs(kept[:, 1]) < c['half_width'])))
+            if (ahead > 0) != (self.wm_ahead > 0):
+                self.get_logger().info(f'memory: {ahead} remembered points in the strip ahead' if ahead
+                                       else 'memory: nothing remembered ahead')
+            self.wm_ahead = ahead
         plan_cfg = c
         if self.esc is not None and yaw is not None:
             plan_cfg = dict(c, reverse_enabled=False)    # tight spots go to the escape planner instead

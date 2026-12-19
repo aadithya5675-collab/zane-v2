@@ -1,0 +1,77 @@
+"""Remembered obstacles in the odometry frame (operator 2026-12-20). Pure numpy, no ROS; used by forward_avoid when
+world_memory is on.
+
+Why: run 02:12 hit a ~25 cm-high object that the lidar saw steadily from 1.7 m while parked, then lost for the last
+1.5 m (the scan plane passed over it as the rover came closer). Remembering it in place (by yalio's pose) keeps it in
+the avoidance points after it drops out of the scan.
+
+Robust to people moving about (operator: "robust to little human movements"):
+- only static things are remembered: a 5 cm cell must be hit for confirm_hits scans over at least confirm_s, with no
+  gap over gap_s (a walking person's legs keep moving to new cells, so they never confirm)
+- a remembered cell is forgotten when the lidar now sees clearly past it (see_through m beyond) from at least as far
+  as the nearest range it was ever seen at: someone walked away. A low object being approached is seen past only from
+  closer than before, so it stays (the case above)
+- everything is forgotten keep_s after it was last seen, and nothing is ever put inside the rover's own outline."""
+import math
+
+import numpy as np
+
+
+class WorldMemory:
+    def __init__(self, cell=0.05, max_range=2.5, confirm_s=0.5, confirm_hits=6, gap_s=0.3, keep_s=10.0,
+                 see_through=0.3, beam_deg=1.5):
+        self.cell, self.max_range, self.confirm_s, self.confirm_hits = cell, max_range, confirm_s, confirm_hits
+        self.gap_s, self.keep_s, self.see_through, self.beam = gap_s, keep_s, see_through, math.radians(beam_deg)
+        self.cells = {}               # (i, j) -> [first_seen, last_seen, hits, nearest range seen]
+
+    def confirmed(self, e):
+        return e[2] >= self.confirm_hits and e[1] - e[0] >= self.confirm_s
+
+    def update(self, t, pose, pts, body):
+        """t s, pose (x, y, yaw) in the odometry frame, pts (N, 2) this scan in the rover frame, body (back_x, front_x,
+        half_width, margin). Returns remembered static obstacles that this scan does not show, rover frame (M, 2)."""
+        pts = np.asarray(pts, float).reshape(-1, 2)
+        x, y, th = pose
+        c, s = math.cos(th), math.sin(th)
+        rng = np.hypot(pts[:, 0], pts[:, 1])
+        near = rng <= self.max_range
+        wx = x + c * pts[near, 0] - s * pts[near, 1]
+        wy = y + s * pts[near, 0] + c * pts[near, 1]
+        seen = set()
+        for k, r in zip(zip(np.floor(wx / self.cell).astype(int).tolist(), np.floor(wy / self.cell).astype(int).tolist()),
+                        rng[near].tolist()):
+            if k in seen:
+                continue
+            seen.add(k)
+            e = self.cells.get(k)
+            if e is None or (t - e[1] > self.gap_s and not self.confirmed(e)):
+                self.cells[k] = [t, t, 1, r]          # new, or back after a gap before it was static: start again
+            else:
+                e[1], e[2], e[3] = t, e[2] + 1, min(e[3], r)
+        ang = np.arctan2(pts[:, 1], pts[:, 0])
+        back_x, front_x, half_w, m = body
+        out = []
+        for k, e in list(self.cells.items()):
+            if not self.confirmed(e):
+                if t - e[1] > self.gap_s:
+                    del self.cells[k]
+                continue
+            if t - e[1] > self.keep_s:
+                del self.cells[k]
+                continue
+            if k in seen:
+                continue                              # in this scan already
+            cx, cy = (k[0] + 0.5) * self.cell - x, (k[1] + 0.5) * self.cell - y
+            rx, ry = c * cx + s * cy, -s * cx + c * cy
+            r = math.hypot(rx, ry)
+            if r > self.max_range + 1.0:
+                continue
+            if back_x - m < rx < front_x + m and abs(ry) < half_w + m:
+                continue                              # under the rover: cannot be real
+            if r >= e[3] - 1e-6:                      # as far as (or further than) it was ever seen from
+                beam = np.abs((ang - math.atan2(ry, rx) + math.pi) % (2 * math.pi) - math.pi) < self.beam
+                if beam.any() and rng[beam].min() >= r + self.see_through:
+                    del self.cells[k]                 # seen clearly past it: it moved away
+                    continue
+            out.append((rx, ry))
+        return np.array(out, float).reshape(-1, 2)

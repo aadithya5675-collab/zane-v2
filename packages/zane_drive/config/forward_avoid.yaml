@@ -85,3 +85,12 @@ forward_avoid:
     goal_align_deg: 5.0       # at the goal: turn back to the start heading if off by more than this
     goal_gain: 1.0            # steer yaw rate per rad of goal bearing error while driving ...
     goal_max_w: 0.15          # ... at most this (rad/s)
+    # remembered obstacles (operator 2026-12-20, zane_drive/world_memory.py; run 02:12 hit a low object the lidar lost
+    # for the last 1.5 m): static things kept in place by yalio's pose and added to the avoidance points. People moving
+    # about are not kept: only cells seen still for wm_confirm_s; forgotten when seen clearly past from as far as before
+    world_memory: false       # off by default; run.launch.py memory:=true turns it on
+    wm_range: 2.5             # m: only points this close are remembered
+    wm_keep_s: 10.0           # forgotten this long after last seen
+    wm_confirm_s: 0.5         # a 5 cm cell must be seen this long ...
+    wm_confirm_hits: 6        # ... in at least this many scans (no gap over 0.3 s) to count as static
+    wm_see_through: 0.3       # m: the lidar seeing this far past a remembered cell = it moved away

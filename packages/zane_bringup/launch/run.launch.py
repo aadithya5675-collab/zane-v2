@@ -48,6 +48,7 @@ def generate_launch_description():
         DeclareLaunchArgument('frames', default_value='false'),
         DeclareLaunchArgument('stm', default_value='false'),
         DeclareLaunchArgument('view', default_value='false'),
+        DeclareLaunchArgument('memory', default_value='false'),   # simple run: remembered obstacles (world_memory)
         DeclareLaunchArgument('goal', default_value='0.0'),   # simple run: m to the goal along the start heading; 0 = no goal
         DeclareLaunchArgument('cm', default_value='true'),   # simple run: nav2 collision monitor between planner and drive   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
@@ -63,7 +64,8 @@ def generate_launch_description():
         TimerAction(period=8.0, actions=[Node(
             package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
             parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml']),
-                        {'goal_m': ParameterValue(LaunchConfiguration('goal'), value_type=float)}],
+                        {'goal_m': ParameterValue(LaunchConfiguration('goal'), value_type=float),
+                         'world_memory': ParameterValue(LaunchConfiguration('memory'), value_type=bool)}],
             remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))],
             prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
         # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; lifecycle-managed (autostart)
