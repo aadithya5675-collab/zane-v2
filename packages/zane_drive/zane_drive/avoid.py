@@ -136,6 +136,8 @@ def decide(pts, cfg, turning):
         v = cfg['forward_speed'] * cfg['steer_speed_factor']
         v_real = v * cfg.get('real_speed_scale', 1.0)
         # arc check: curve away only if the body clears; else curve less, else go straight, else turn on the spot
+        if not cfg.get('arc_check', True):
+            return v, away * cfg['steer_rate'], 0          # curve check off (operator 2026-12-19)
         for w in (away * cfg['steer_rate'], away * cfg['steer_rate'] / 2, 0.0):
             if not arc_hits(pts, cfg, v_real, w, cfg.get('arc_horizon_s', 1.0), cfg.get('arc_dt', 0.1)):
                 return v, w, 0

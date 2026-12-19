@@ -41,6 +41,7 @@ forward_avoid:
     scan_change_m: 0.02       # median range change above this = moved
     # 2026-12-19 enhancements (docs/PLAN_avoid_enhance_2026-12-19.md, research docs/research/agy_*_2026-12-19.md)
     real_speed_scale: 2.33    # real m/s per planner m/s: bag run 23:05 drove 0.35 m/s at 178 us (nominal 0.15)
+    arc_check: false          # OFF (operator 2026-12-19): curves are taken as before, without the 1.5 s simulation
     arc_horizon_s: 1.5        # steer-zone curve simulated this far ahead with the real outline (item E)
     arc_dt: 0.05
     age_correct: false        # OFF 2026-12-19: STM32 yaw read 2x the real rotation (bag 23:18), see PI_SETUP_LOG 36
