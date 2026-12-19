@@ -52,6 +52,7 @@ kill -TERM "${pids[@]}" 2>/dev/null; sleep 2; kill "${pids[@]}" 2>/dev/null
 fi
 cpu() { awk '{printf "%.1f", ($14+$15+$16+$17)/100}' /proc/$1/stat 2>/dev/null; }
 
+if [ -n "${SKIP_MOLA:-}" ]; then cat "$OUT/cpu.txt"; echo "done (no MOLA): $OUT"; exit 0; fi
 echo "MOLA (second replay; its bag reader fails on our LaserScan, so it runs live through its ROS 2 bridge) ..."
 rm -rf "$OUT/replay_mola" sed -i '/^mola/d' "$OUT/cpu.txt" 2>/dev/null
 python3 "$HERE/yaw_to_imu.py" --ros-args $ST > "$LOG/yaw_to_imu2.log" 2>&1 & IMU2=$!
@@ -67,7 +68,7 @@ sleep 3
 ros2 bag play "$BAG" --clock 100 --topics /scan /tf_static /stm/yaw /esc/pulse_us > "$LOG/play_mola.log" 2>&1
 sleep 3
 MPID=$(pgrep -f mola-cli | head -1)
-echo "mola $(cpu $MPID) s" >> "$OUT/cpu.txt"
+echo "mola $(cpu $MPID) s" >> "$OUT/cpu${MOLA_ONLY:+_mola}.txt"   # own file when run in parallel with the main pass
 kill -TERM $REC2; wait $REC2
 kill -TERM $MOLA $IMU2 2>/dev/null; sleep 3; pkill -f mola-cli 2>/dev/null
 cat "$OUT/cpu.txt"

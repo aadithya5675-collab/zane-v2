@@ -114,7 +114,9 @@ def main(rover_bag, replay_dir):
               f'{creep_path * 100 * per_min:17.1f} {creep_net * 100 * per_min:16.1f} {int((step > 0.30).sum()):10d} '
               f'{np.median(np.abs(d)):10.1f} / {np.max(np.abs(d)):5.1f}')
     if cpu.exists():
-        print('\nCPU seconds over the replay (laptop, not the Pi):\n' + cpu.read_text())
+        extra = Path(replay_dir) / 'cpu_mola.txt'
+        print('\nCPU seconds over the replay (laptop, not the Pi):\n' + cpu.read_text()
+              + (extra.read_text() if extra.exists() else ''))
     try:
         import matplotlib
         matplotlib.use('Agg')
