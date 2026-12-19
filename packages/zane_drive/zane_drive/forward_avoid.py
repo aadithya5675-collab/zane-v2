@@ -382,14 +382,14 @@ class ForwardAvoid(Node):
                 self.get_logger().info('route: back the way it came via ' +
                                        ' -> '.join(f'({x:.2f}, {y:+.2f})' for x, y in ways))
             last = self.leg == len(self.route) - 1
-            la, lb = self._leg()
+            a, b = self._leg()
             hold = self.route[self.leg][2]
             if last:
                 target, what = self.goal_start[2], 'the start heading'
             else:
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
-                target, what = leg_heading(lb, nxt), 'the next leg'
-                if hold == 0.0 and corner_kind(la, lb, nxt, c)[0] == 'pass':
+                target, what = leg_heading(b, nxt), 'the next leg'
+                if hold == 0.0 and corner_kind(a, b, nxt, c)[0] == 'pass':
                     self.get_logger().info(f'route: passing waypoint {self.leg + 1} '
                                            f'({math.degrees(wrap(target - rp[2])):+.0f} deg, no stop)')
                     self._next_leg()
@@ -487,15 +487,15 @@ class ForwardAvoid(Node):
                     return
             elif self.leg < len(self.route) - 1 and self.route[self.leg + 1] != ('back',) \
                     and self.route[self.leg][2] == 0.0 and self.turn_pending_since is None:
-                la, lb = self._leg()
+                a, b = self._leg()
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
-                kind, d = corner_kind(la, lb, nxt, c)
-                if kind == 'blend' and goal_distance(rp, lb) <= blend_start(d, c) and decide(all_pts, c, 0)[0] > 0.0 \
+                kind, d = corner_kind(a, b, nxt, c)
+                if kind == 'blend' and goal_distance(rp, b) <= blend_start(d, c) and decide(all_pts, c, 0)[0] > 0.0 \
                         and not arc_hits(all_pts, dict(c, body_margin=c.get('pivot_margin', c['body_margin'])),
                                          c['blend_v'], math.copysign(c['blend_w'], d), abs(d) / c['blend_w'] + 0.3, 0.05):
                     self.get_logger().info(f'route: curving round waypoint {self.leg + 1} ({math.degrees(d):+.0f} deg)')
                     self._next_leg()
-                    self.blend = (leg_heading(lb, nxt), math.copysign(1.0, d), now + 2 * abs(d) / c['blend_w'] + 1.0)
+                    self.blend = (leg_heading(b, nxt), math.copysign(1.0, d), now + 2 * abs(d) / c['blend_w'] + 1.0)
                     self._blend_cmd(self.blend[1])
                     return
         plan_cfg = c
@@ -587,12 +587,12 @@ class ForwardAvoid(Node):
         if self.goal_start is not None and self.odom_pose is not None and v > 0.0:
             # braking curve to the waypoint (research item 5; was: the whole last metre at min_us); to blend / pass
             # corners only down to blend_v
-            la, lb = self._leg()
+            a, b = self._leg()
             floor = c['min_us'] * c['mps_per_us']
             if self.leg < len(self.route) - 1 and self.route[self.leg + 1] != ('back',) and self.route[self.leg][2] == 0.0 \
-                    and corner_kind(la, lb, to_odom(self.goal_start, self.route[self.leg + 1][:2]), c)[0] != 'stop':
+                    and corner_kind(a, b, to_odom(self.goal_start, self.route[self.leg + 1][:2]), c)[0] != 'stop':
                 floor = max(floor, c['blend_v'])
-            cap = brake_speed(goal_distance(self._rpose(), lb), max(self.real_speed, 0.0), c, floor)
+            cap = brake_speed(goal_distance(self._rpose(), b), max(self.real_speed, 0.0), c, floor)
             v = min(v, cap / c['mps_per_us'] / US_PER_MPS)
         self.last_v = v
         if self.esc is not None and yaw is not None:
