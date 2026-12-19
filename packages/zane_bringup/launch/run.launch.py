@@ -3,6 +3,7 @@
   ros2 launch zane_bringup run.launch.py motors:=true    # drives (only with permission + clear area)
   ros2 launch zane_bringup run.launch.py motors:=true nav:=false explore:=false simple:=true stm:=true
       # the simple lidar run through the STM32: moves only while the transmitter CH6 is at AUTO
+  ... simple:=true stm:=true goal:=5.8   # simple run that stops at the point 5.8 m ahead of where AUTO started
 Start order is staggered so each layer finds the TF/topics it needs."""
 import os
 import sys
@@ -13,6 +14,7 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchD
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -46,6 +48,7 @@ def generate_launch_description():
         DeclareLaunchArgument('frames', default_value='false'),
         DeclareLaunchArgument('stm', default_value='false'),
         DeclareLaunchArgument('view', default_value='false'),
+        DeclareLaunchArgument('goal', default_value='0.0'),   # simple run: m to the goal along the start heading; 0 = no goal
         DeclareLaunchArgument('cm', default_value='true'),   # simple run: nav2 collision monitor between planner and drive   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
         DeclareLaunchArgument('lidar_y', default_value='0.040'),
@@ -59,7 +62,8 @@ def generate_launch_description():
              condition=IfCondition(LaunchConfiguration('view'))),
         TimerAction(period=8.0, actions=[Node(
             package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
-            parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml'])],
+            parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml']),
+                        {'goal_m': ParameterValue(LaunchConfiguration('goal'), value_type=float)}],
             remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))],
             prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
         # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; lifecycle-managed (autostart)

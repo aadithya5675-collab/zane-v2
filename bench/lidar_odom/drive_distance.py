@@ -3,7 +3,7 @@
 Not part of the rover's navigation. Needs stm_bridge with motors enabled and the STM32 in AUTO; zane-run stopped.
   python3 drive_distance.py [distance_m=1.0] [odom_topic=/odom_yalio] [speed=0.10]
 speed is in planner units (cmd_vel), like forward_avoid (~2.3x real). The STM32 holds the heading (w = 0).
-Negative speed reverses. Stops early if anything is within stop_ahead of the bumper in the driving direction in the rover's width, or after timeout_s.
+Negative speed reverses. Stops early if anything is within stop_ahead of the bumper in the driving direction in the rover's width, or after max(15 s, distance / 0.10 m/s).
 After stopping it waits settle_s and prints the final distance from every odometry source it saw."""
 import math
 import sys
@@ -97,6 +97,7 @@ def main():
     n.counting = True
     spin_for(n, 0.3, 0.0)                     # take the start poses
     print(f'driving {dist:.2f} m by {topic} at cmd {speed:.2f} ...')
+    limit = max(15.0, dist / 0.10)          # real speed ~0.18 m/s at cmd 0.10, so this leaves ~2x margin
     t0, why = time.monotonic(), 'distance reached'
     while True:
         d = n.travelled(topic)
@@ -104,8 +105,8 @@ def main():
             break
         if n.blocked:
             why = 'STOPPED: obstacle within 45 cm'; break
-        if time.monotonic() - t0 > 15.0:
-            why = 'STOPPED: timeout 15 s'; break
+        if time.monotonic() - t0 > limit:
+            why = f'STOPPED: timeout {limit:.0f} s'; break
         spin_for(n, 0.05, speed)
     spin_for(n, 3.0, 0.0)                     # stop and let it settle (coasting counts)
     print(f'{why} after {time.monotonic() - t0 - 3.0:.1f} s')

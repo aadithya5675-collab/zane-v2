@@ -76,3 +76,10 @@ forward_avoid:
     escape_speed: 0.12        # planner m/s for escape drives / reverses (~0.28 m/s real)
     move_min_us: 80.0         # forward pulse offsets below this count as standing still (rover moved at 90 us on the
                               # floor; 46-74 us in run 00:35 did not move it)
+    # goal mode (operator 2026-12-20, zane_drive/goal.py): goal_m comes from run.launch.py goal:=<m> (0 = off). The start
+    # pose is yalio's pose (/odom_yalio) when AUTO starts; only used while the way ahead is clear
+    goal_tol: 0.05            # m: this close to the goal point = reached (~4 scans of travel at cruise)
+    goal_turn_deg: 15.0       # goal further off than this: turn on the spot toward it (only if that way is clear)
+    goal_align_deg: 5.0       # at the goal: turn back to the start heading if off by more than this
+    goal_gain: 1.0            # steer yaw rate per rad of goal bearing error while driving ...
+    goal_max_w: 0.15          # ... at most this (rad/s)

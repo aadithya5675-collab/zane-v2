@@ -7,13 +7,16 @@ run's speed, slow near obstacles, push harder when the lidar says it is stuck). 
 TF/timing (2026-12-19, research docs/research/agy_tf_side_collisions_2026-12-19.md): the laser->base_link transform
 is looked up at the scan's own stamp; the scan is corrected for its age (rotation from the STM32 yaw rate, travel from
 the commanded speed x real_speed_scale); close points are remembered for memory_age_s (memory.ObstacleMemory) so
-obstacles that drop out or pass beside the body still count for the turn and curve checks."""
+obstacles that drop out or pass beside the body still count for the turn and curve checks.
+Goal mode (operator 2026-12-20, off when goal_m is 0): reach the point goal_m ahead of where AUTO started, along the
+start heading (yalio pose, /odom_yalio). zane_drive.goal decides only while decide() says the way ahead is clear."""
 import math
 from collections import deque
 
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -24,6 +27,7 @@ from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide, find_gap, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
+from zane_drive.goal import goal_step
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
@@ -47,7 +51,9 @@ class ForwardAvoid(Node):
                     'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5,
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
-                    'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0}
+                    'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0,
+                    'goal_m': 0.0, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
+                    'goal_gain': 1.0, 'goal_max_w': 0.15}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -92,6 +98,10 @@ class ForwardAvoid(Node):
         self.pose = [0.0, 0.0]        # local-frame position (m), integrated from the real speed along the yaw
         self.pose_t = None
         self.move = None              # escape drive / reverse running: (start xy, distance, give-up time, v, w)
+        self.odom_pose, self.goal_start, self.goal_done = None, None, False
+        if self.cfg['goal_m'] > 0.0:
+            # yalio's own pose: the EKF gets no gyro with stm:=true (no /imu/data), so its heading never changes
+            self.create_subscription(Odometry, 'odom_yalio', self._on_odom, 10)
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
@@ -127,6 +137,11 @@ class ForwardAvoid(Node):
         if v <= 0.0:
             return v
         return us / US_PER_MPS * (v / c['forward_speed'])   # keeps decide's steer-zone factor
+
+    def _on_odom(self, m):
+        q = m.pose.pose.orientation
+        self.odom_pose = (m.pose.pose.position.x, m.pose.pose.position.y,
+                          math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
 
     def _now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -226,6 +241,15 @@ class ForwardAvoid(Node):
         return True
 
     def _scan(self, m):
+        if self.cfg['goal_m'] > 0.0:
+            if self.goal_done:
+                self.pub.publish(Twist())                # goal reached: stay stopped
+                self.last_v = 0.0
+                return
+            if self.goal_start is None and self.stm_mode == 'A' and self.odom_pose is not None:
+                self.goal_start = self.odom_pose         # where AUTO started: the goal is goal_m along this heading
+                self.get_logger().info(f"goal: {self.cfg['goal_m']:.2f} m ahead of ({self.goal_start[0]:.2f}, "
+                                       f"{self.goal_start[1]:.2f}) heading {math.degrees(self.goal_start[2]):+.0f} deg")
         try:   # at the scan's own time (static TF, but the right habit: research item 1)
             t = self.tf.lookup_transform('base_link', m.header.frame_id, Time.from_msg(m.header.stamp)).transform
         except Exception:
@@ -324,6 +348,24 @@ class ForwardAvoid(Node):
             new_turn, w = self.turning, self.turning * c['turn_rate']   # keep the chosen direction for commit_s
         if new_turn != 0 and new_turn != self.turning:
             self.turn_started = now
+        if self.goal_start is not None and self.odom_pose is not None and v > 0.0 and w == 0.0 and new_turn == 0 \
+                and c['turn_mode'] == 'angle' and self.stm_mode == 'A':
+            kind, val = goal_step(self.odom_pose, self.goal_start, all_pts, c)
+            if kind == 'steer':
+                w = val
+            else:
+                if kind == 'done':
+                    self.goal_done = True
+                    x, y, th = self.odom_pose
+                    self.get_logger().info(f'goal reached: at ({x:.2f}, {y:.2f}) heading {math.degrees(th):+.0f} deg')
+                else:                                    # 'turn' toward the goal / 'align' to the start heading
+                    self.turn_pub.publish(Float32(data=float(val)))
+                    self.turn_pending_since = now
+                    self._reset_stuck()
+                    self.get_logger().info(f'goal: {kind} {math.degrees(val):+.0f} deg')
+                self.pub.publish(Twist())
+                self.last_v = 0.0
+                return
         if self.planner is not None:
             v = self._plan_speed(m, r, a, all_pts, v)
         self.last_v = v
