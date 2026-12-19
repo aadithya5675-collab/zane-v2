@@ -53,6 +53,7 @@ forward_avoid:
     # turns with its gyro, stops by itself and reports done; then plan again. 'continuous' = the old pivot-until-clear,
     # with commit_s so it cannot flip left/right every scan.
     turn_mode: angle
-    turn_extra_deg: 5.0
+    turn_extra_deg: 0.0       # 0 since 2026-12-19: turns now aim into the middle of the gap (gap_aim_max_deg)
+    gap_aim_max_deg: 20.0     # at most this far past the first clear angle
     turn_wait_s: 6.0          # no done report this long -> plan again
     commit_s: 1.5             # continuous mode only

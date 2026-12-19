@@ -588,3 +588,14 @@ Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_sid
   1.5 s commit to the chosen direction. Replay of the rocking moment: one right turn of 30° instead of 30 flips.
 - Firmware `firmware/stm32_esc` (56 KB) built with turn by angle + the MPU check of step 36; flash over the UART with
   `stm32flash` from the Pi (BOOT0 + reset first).
+
+### 38. Turn by angle on the rover; back-to-back turns in tight spots, 2026-12-19
+- Run `run_20261217_235010` (operator: really nice). Turn accuracy: asked vs turned within 1–4° on every turn
+  (−35→−37, +125→+127, −115→−115): the gyro scale is right now.
+- End: back-to-back turns alternating direction without driving (−80, +105, −115, +105, +10, −20, −100°) = a U-turn.
+  The scan before each turn, rotated by the angle turned, was still blocked (front corners, y ±0.27 m): no gap within
+  120° either way, so it turned its furthest sweep, then re-planned from scratch and picked the other side. Small 10/20°
+  turns aimed at the edge of a narrow gap; edge + 5° + coast let the other side back in.
+- Fixes: the turn direction is remembered after a turn (cleared when it drives on); with no gap either way it keeps
+  turning the same way; turns aim halfway into the clear range (≤ 20° past the first clear angle), no extra 5°.
+  Turns are only asked for in AUTO (in MANUAL the planner kept asking and the bridge cancelled each).

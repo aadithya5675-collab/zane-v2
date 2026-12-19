@@ -19,7 +19,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray
+from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray, String
 from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide, turn_angle
@@ -66,6 +66,8 @@ class ForwardAvoid(Node):
         self.turn_pub = self.create_publisher(Float32, 'turn_cmd', 10)
         self.create_subscription(Float32MultiArray, 'turn_done', self._on_turn_done, 10)
         self.turn_pending_since = None
+        self.stm_mode = None          # turns are only asked for while the STM32 is in AUTO
+        self.create_subscription(String, 'stm/mode', lambda m: setattr(self, 'stm_mode', m.data), 10)
         self.turn_started = 0.0       # continuous mode: when the current pivot direction was chosen
         # the rover's real forward speed from the pulses the STM32 actually outputs (after the collision monitor and
         # its own failsafe), not the planner's request: a held rover must not 'move' the memory (research item 3)
@@ -183,13 +185,13 @@ class ForwardAvoid(Node):
                     self.last_v = 0.0
                     return
                 self.turn_pending_since = None       # no report: plan again
-            if v == 0.0 and w != 0.0:
+            if v == 0.0 and w != 0.0 and self.stm_mode == 'A':
                 ang = turn_angle(all_pts, c, new_turn)
                 ang += math.copysign(math.radians(c['turn_extra_deg']), ang)
                 self.turn_pub.publish(Float32(data=float(ang)))
                 self.turn_pending_since = now
                 self.get_logger().info(f'blocked: turn {ang * 57.3:+.0f} deg')
-                self.turning = 0                     # each turn is planned afresh when it is done
+                self.turning = new_turn              # remembered for the next plan; cleared once it drives on
                 self.pub.publish(Twist())
                 self.last_v = 0.0
                 return

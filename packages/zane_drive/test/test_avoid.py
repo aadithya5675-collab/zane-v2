@@ -79,7 +79,7 @@ def test_turn_angle_is_the_gap_angle_with_sign():
     pts = wall(0.8, -1.5, 0.8, 0.35)                   # wall ahead, open on the left
     a = turn_angle(pts, CFG, 1)
     gap = find_gap(pts, CFG)[1][0]
-    assert a > 0 and abs(a - gap) < 1e-9
+    assert a > 0 and gap <= a <= gap + np.radians(20) + 1e-9   # into the gap, not its edge
     assert turn_angle(pts, CFG, -1) <= 0               # right: negative (gap or reach)
 
 
@@ -90,3 +90,18 @@ def test_pivot_margin_separate_from_curve_margin():
     cfg3 = dict(CFG, body_margin=0.05, pivot_margin=0.03)
     assert find_gap(post, cfg5)[1][1] == 0.0           # can't even start turning left
     assert find_gap(post, cfg3)[1][1] > 0.0
+
+
+def test_no_gap_keeps_turning_the_same_way():
+    # boxed in front and at both front corners, but the body can still sweep both ways: no gap within 120 deg
+    pts = np.vstack([wall(0.45, -0.6, 0.45, 0.6), wall(-0.2, 0.75, 0.45, 0.75), wall(-0.2, -0.75, 0.45, -0.75)])
+    g = find_gap(pts, CFG)
+    assert g[1][0] is None and g[-1][0] is None and g[1][1] > 0 and g[-1][1] > 0
+    assert decide(pts, CFG, 1)[2] == 1 and decide(pts, CFG, -1)[2] == -1   # remembered direction kept
+
+
+def test_turn_aims_into_the_middle_of_a_wide_gap():
+    pts = wall(0.8, -1.5, 0.8, 0.30)                   # wall ahead and right, wide open on the left
+    gap = find_gap(pts, CFG)[1][0]
+    a = turn_angle(pts, CFG, 1)
+    assert abs(a - (gap + np.radians(20))) < 1e-9       # capped at 20 deg past the first clear angle

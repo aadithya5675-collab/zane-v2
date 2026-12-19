@@ -81,7 +81,9 @@ def _turn_to_gap(pts, cfg, turning):
         d = min(options, key=lambda o: (o[0], o[1] != turning))[1]   # nearest gap
     else:
         reach = {d: r for d, (_, r) in gaps.items()}
-        d = max(reach, key=reach.get)
+        # no gap either way: keep turning the way we were (looking round on the spot) instead of swinging back and
+        # forth, which added up to U-turns in run 23:50; otherwise the side that can turn furthest
+        d = turning if turning and reach[turning] > 0.0 else max(reach, key=reach.get)
         if reach[d] <= 0.0:
             return 0.0, 0.0, 0                         # cannot turn either way without touching: wait
     return 0.0, d * cfg['turn_rate'], d
@@ -90,8 +92,21 @@ def _turn_to_gap(pts, cfg, turning):
 def turn_angle(pts, cfg, d):
     """How far to turn on the spot in direction d (+1 left / -1 right): the smallest angle after which the strip
     ahead is clear, else the furthest the body can sweep. Signed, rad (+ left). For turn-by-angle on the STM32."""
-    gap, reach = find_gap(np.asarray(pts, float).reshape(-1, 2), cfg)[d]
-    return d * (gap if gap is not None else reach)
+    pts = np.asarray(pts, float).reshape(-1, 2)
+    gap, reach = find_gap(pts, cfg)[d]
+    if gap is None:
+        return d * reach
+    # aim into the middle of the clear range, not its edge (run 23:50: edge + coast let the other side back in)
+    clear_x = cfg['front_x'] + cfg['stop_distance'] + cfg['clear_margin']
+    step, end = np.radians(cfg['step_deg']), gap
+    k = int(round(gap / step)) + 1
+    while k * step <= np.radians(cfg['max_turn_deg']):
+        rp = _rotate(pts, d * k * step)
+        if _body_hit(rp, cfg) or _strip(rp, cfg, clear_x).any():
+            break
+        end = k * step
+        k += 1
+    return d * min((gap + end) / 2, gap + np.radians(cfg.get('gap_aim_max_deg', 20.0)))
 
 
 def decide(pts, cfg, turning):
