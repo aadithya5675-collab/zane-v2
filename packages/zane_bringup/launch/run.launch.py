@@ -46,10 +46,10 @@ def generate_launch_description():
         DeclareLaunchArgument('frames', default_value='false'),
         DeclareLaunchArgument('stm', default_value='false'),
         DeclareLaunchArgument('view', default_value='false'),   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
-        DeclareLaunchArgument('lidar_x', default_value='-0.01'),   # 4-face test 2026-12-18 (lidar remounted)
-        DeclareLaunchArgument('lidar_y', default_value='0.038'),
+        DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
+        DeclareLaunchArgument('lidar_y', default_value='0.040'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
-        DeclareLaunchArgument('lidar_yaw', default_value='1.155'),  # +66.2 deg, 4-face test 2026-12-18 (lidar remounted)
+        DeclareLaunchArgument('lidar_yaw', default_value='-2.047'),  # -117.3 deg, 4-face test 2026-12-19 (lidar remounted)
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py', {'imu': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'pi'"])}),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors'),

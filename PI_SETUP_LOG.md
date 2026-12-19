@@ -528,3 +528,14 @@ The team saw the rover reverse fast and hit the wall. The lidar was knocked off,
   old pose: its bags were recorded with the old mount.
 - Also today: the simple run drives through the STM32 (`stm:=true`, moves only in AUTO), dashboard removed, live map
   view off unless `view:=true`. Variable speed off (yesterday's fixed 178 µs run).
+
+### 34. Lidar remounted again; 4-face wall calibration, 2026-12-19
+| Face | Wall normal | Yaw it implies | Distance from lidar | Fit |
+|---|---|---|---|---|
+| front | 118.1° | −118.1° | 0.303 m | 1.9 mm, 199 pts |
+| left | −152.5° | −117.5° | 0.194 m | 0.6 mm, 210 pts |
+| right | 27.7° | −117.7° | 0.273 m | 0.5 mm, 210 pts |
+| back | −64.1° | −115.9° | 0.532 m | 4.0 mm, 210 pts |
+- **Yaw −117.3° (−2.047 rad)**, 4-face mean, spread ±1.2°. **y +0.040** ((0.273 − 0.194)/2; left + right 0.467 m).
+  **x 0.0** (front bumper 0.302 − 0.303). Back reads 0.532 m (front + back 0.835 vs 0.744): the back fit probably caught
+  the bucket, not the frame; x taken from the front only.
