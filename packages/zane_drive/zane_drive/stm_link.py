@@ -84,10 +84,12 @@ def parse(line):
     return None
 
 
-def twist_to_cmd(v, w, pivot_us, max_drive_us, min_drive_us, pivot_min_w=1e-3):
+def twist_to_cmd(v, w, pivot_us, max_drive_us, min_drive_us, pivot_min_w=1e-3, allow_reverse=False):
     """Planner Twist -> (mode, effort_us, arg_milli). v m/s (via US_PER_MPS), w rad/s (+ left). Never backward.
     The STM32 pivots at a fixed effort, so a pivot scaled down below pivot_min_w (by the collision monitor's approach
-    action) means 'brake': stop instead of a full-strength turn."""
+    action) means 'brake': stop instead of a full-strength turn. allow_reverse: v < 0 = back off straight (B)."""
+    if v < 0.0 and allow_reverse:                 # back off (wedged), heading held by the STM32
+        return 'B', int(round(min(max(-v * US_PER_MPS, min_drive_us), max_drive_us))), 0.0
     if v <= 0.0:
         if abs(w) < pivot_min_w:
             return 'S', 0, 0

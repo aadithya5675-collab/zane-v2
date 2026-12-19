@@ -609,3 +609,11 @@ Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_sid
 - Fix (turn choice only, `_turn_to_gap`): once turning, keep turning that way as long as the body can sweep that way;
   reverse only when it physically cannot. Replay of the 00:01 ping-pong scans: mostly right turns in one direction.
   The same scans show the rover was wedged there: both sweeps limited to ~5–35° by obstacles at both corners.
+
+### 40. Short reverse when wedged (operator 2026-12-19)
+- Wedged = no gap either way and the whole left+right turn window under 50° (run 00:01 ping-ponged inside 30–40°,
+  obstacles at both corners). Then: straight back for 0.4 s at ~142 µs (~0.11 m, the STM32 holds the heading via
+  `B`), only if nothing is within 0.25 m behind the body; then plan again. Otherwise still never reverses
+  (`stm_bridge.allow_reverse` true only for this; the collision monitor also checks backward motion).
+- Replay of the four turn-by-angle runs: triggers only in the two trouble spots (23:50 at 29–30 s, 00:01 around 20 s
+  and the 67 s ping-pong), never in normal running (23:59, 00:00).

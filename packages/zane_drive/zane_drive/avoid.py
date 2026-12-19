@@ -71,10 +71,23 @@ def arc_hits(pts, cfg, v, w, horizon_s=1.0, dt=0.1):
     return bool(np.any((px > cfg['back_x'] - m) & (px < cfg['front_x'] + m) & (np.abs(py) < cfg['half_width'] + m)))
 
 
+def rear_clear(pts, cfg):
+    """Nothing in the strip behind the body for rear_clear m (+ body_margin): safe to back off a little."""
+    half = cfg['half_width'] + cfg['side_margin']
+    x0 = cfg['back_x'] - cfg['body_margin'] - cfg.get('rear_clear', 0.25)
+    return not np.any((pts[:, 0] < cfg['back_x'] + 0.02) & (pts[:, 0] > x0) & (np.abs(pts[:, 1]) < half))
+
+
 def _turn_to_gap(pts, cfg, turning):
     """Stop-zone behaviour: turn on the spot toward the nearest gap the body fits through (unchanged logic)."""
     gaps = find_gap(pts, cfg)
     options = [(g, d) for d, (g, _) in gaps.items() if g is not None]
+    reach = {d: r for d, (_, r) in gaps.items()}
+    if cfg.get('reverse_enabled', False) and not options \
+            and sum(reach.values()) < np.radians(cfg.get('wedge_deg', 50.0)) and rear_clear(pts, cfg):
+        # wedged (operator 2026-12-19): no gap either way and the whole left+right swing window is under wedge_deg
+        # (run 00:01: it ping-ponged inside a 30-40 deg window, obstacles at both corners) -> back off, plan again
+        return -cfg['reverse_speed'], 0.0, 0
     if turning and gaps[turning][1] > 0.0:
         # keep turning the way we were as long as the body can sweep that way, even if the other side has a nearer
         # gap: going back is what made it ping-pong between two gaps ~25 deg apart (runs 00:00 / 00:01, 16 flips)
@@ -82,7 +95,6 @@ def _turn_to_gap(pts, cfg, turning):
     elif options:
         d = min(options, key=lambda o: (o[0], o[1] != turning))[1]   # nearest gap
     else:
-        reach = {d: r for d, (_, r) in gaps.items()}
         # no gap either way: keep turning the way we were (looking round on the spot) instead of swinging back and
         # forth, which added up to U-turns in run 23:50; otherwise the side that can turn furthest
         d = turning if turning and reach[turning] > 0.0 else max(reach, key=reach.get)

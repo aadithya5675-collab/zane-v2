@@ -57,3 +57,11 @@ forward_avoid:
     gap_aim_max_deg: 20.0     # at most this far past the first clear angle
     turn_wait_s: 6.0          # no done report this long -> plan again
     commit_s: 1.5             # continuous mode only
+    # short reverse when wedged (operator 2026-12-19): no gap either way and the left+right swing window is under
+    # wedge_deg (run 00:01 ping-ponged inside 30-40 deg) -> straight back for reverse_s, only if nothing is within
+    # rear_clear behind the body; then plan again
+    reverse_enabled: true
+    wedge_deg: 50.0
+    reverse_speed: 0.12       # planner m/s -> ~142 us (about 0.28 m/s real): ~0.11 m in 0.4 s
+    reverse_s: 0.4
+    rear_clear: 0.25          # m behind the body (+ body_margin) that must be empty

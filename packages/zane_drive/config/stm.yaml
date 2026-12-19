@@ -8,6 +8,7 @@ stm_bridge:
     cmd_timeout_s: 0.5        # no /cmd_vel for this long -> stop
     pivot_us: 236             # turn on the spot (operator 2026-12-17)
     pivot_min_w: 0.3          # pivot commands scaled below this (collision monitor braking) = stop (planner sends 0.6)
+    allow_reverse: true       # planner may back off straight when wedged (operator 2026-12-19); otherwise never backward
     max_drive_us: 300         # forward offset limit (planner stuck push max 290)
     min_drive_us: 60          # smallest forward offset sent while moving
     # PID gains sent to the STM32 at start (research table; tune wheels-up first, then on the floor)

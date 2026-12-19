@@ -43,7 +43,9 @@ class ForwardAvoid(Node):
                     'real_speed_scale': 1.0, 'arc_horizon_s': 1.0, 'arc_dt': 0.1,
                     'age_correct': True, 'memory': True, 'memory_age_s': 1.5, 'memory_range': 1.2,
                     'yaw_timeout_s': 0.5, 'mps_per_us': 0.35 / 178.0,
-                    'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5}
+                    'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5,
+                    'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
+                    'rear_clear': 0.25}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -69,6 +71,7 @@ class ForwardAvoid(Node):
         self.stm_mode = None          # turns are only asked for while the STM32 is in AUTO
         self.create_subscription(String, 'stm/mode', lambda m: setattr(self, 'stm_mode', m.data), 10)
         self.turn_started = 0.0       # continuous mode: when the current pivot direction was chosen
+        self.reverse_until = 0.0      # wedged: backing off until then (operator 2026-12-19)
         # the rover's real forward speed from the pulses the STM32 actually outputs (after the collision monitor and
         # its own failsafe), not the planner's request: a held rover must not 'move' the memory (research item 3)
         self.real_speed, self.real_speed_t = 0.0, 0.0
@@ -178,6 +181,17 @@ class ForwardAvoid(Node):
             self.mem_t, self.mem_yaw = now, yaw
             all_pts = np.vstack((pts, remembered))
         v, w, new_turn = decide(all_pts, c, self.turning)
+        if now < self.reverse_until or (v < 0.0 and self.turn_pending_since is None):
+            if now >= self.reverse_until:
+                self.reverse_until = now + c['reverse_s']
+                self.get_logger().info(f"wedged: backing off {c['reverse_s']:.1f} s")
+            cmd = Twist()
+            cmd.linear.x = -c['reverse_speed']           # straight back; the STM32 holds the heading
+            self.pub.publish(cmd)
+            self.last_v = 0.0
+            return
+        if v < 0.0:
+            v, w = 0.0, 0.0                              # a turn is still running: no reverse now
         if c['turn_mode'] == 'angle':
             if self.turn_pending_since is not None:
                 if now - self.turn_pending_since < c['turn_wait_s']:

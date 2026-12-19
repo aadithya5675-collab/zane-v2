@@ -54,3 +54,8 @@ def test_turn_frame_and_done_report():
     assert turn(6, 4, 236, -1.0).startswith(b'$T,6,4,236,-1000*')
     assert parse(_line('D,3,OK,531')) == ('D', {'id': 3, 'result': 'OK', 'turned': 0.531})
     assert parse(_line('D,4,TIMEOUT,-120'))[1]['result'] == 'TIMEOUT'
+
+
+def test_reverse_only_when_allowed():
+    assert twist_to_cmd(-0.12, 0.0, 236, 300, 60, 0.3, False) == ('S', 0, 0)
+    assert twist_to_cmd(-0.12, 0.0, 236, 300, 60, 0.3, True) == ('B', round(0.12 * US_PER_MPS), 0.0)

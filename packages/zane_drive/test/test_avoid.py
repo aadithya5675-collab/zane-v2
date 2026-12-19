@@ -1,6 +1,6 @@
 import numpy as np
 
-from zane_drive.avoid import arc_hits, decide, find_gap, turn_angle
+from zane_drive.avoid import arc_hits, decide, find_gap, rear_clear, turn_angle
 
 CFG = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05, 'front_x': 0.31,
        'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60, 'steer_rate': 0.3,
@@ -115,3 +115,17 @@ def test_after_a_turn_it_does_not_go_back_to_the_other_gap():
     assert g[1][1] > 0 and g[-1][1] > 0
     assert decide(pts, CFG, 1)[2] == 1
     assert decide(pts, CFG, -1)[2] == -1
+
+
+def test_wedged_backs_off_only_if_the_rear_is_clear():
+    # obstacles at both front corners, close: no gap and both sweeps tiny
+    wedge = np.vstack([wall(0.36, 0.05, 0.36, 0.30), wall(0.36, -0.30, 0.36, -0.05),
+                       wall(0.0, 0.29, 0.36, 0.29), wall(0.0, -0.29, 0.36, -0.29)])
+    cfg = dict(CFG, reverse_enabled=True, wedge_deg=50.0, reverse_speed=0.12, rear_clear=0.25)
+    g = find_gap(wedge, cfg)
+    assert g[1][0] is None and g[-1][0] is None and g[1][1] + g[-1][1] < np.radians(50)
+    assert rear_clear(wedge, cfg)
+    assert decide(wedge, cfg, 0) == (-0.12, 0.0, 0)                        # backs off
+    blocked_rear = np.vstack([wedge, [[-0.65, 0.0]]])                       # something right behind
+    assert decide(blocked_rear, cfg, 0)[0] >= 0.0                           # never backs into it
+    assert decide(wedge, dict(cfg, reverse_enabled=False), 0)[0] >= 0.0     # off by default
