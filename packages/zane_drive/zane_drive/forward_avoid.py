@@ -107,7 +107,7 @@ class ForwardAvoid(Node):
         self.move = None              # escape drive / reverse running: (start xy, distance, give-up time, v, w)
         self.odom_pose, self.goal_start, self.goal_done, self.goal_aligned = None, None, False, False
         self.route = self._parse_route(self.cfg['route']) or ([(self.cfg['goal_m'], 0.0, 0.0)] if self.cfg['goal_m'] > 0 else [])
-        self.leg, self.hold_until = 0, None
+        self.leg, self.hold_until, self.arrived = 0, None, False
         self.crumbs = [] if self.route and self.route[-1] == ('back',) else None   # driven path for 'back'
         # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
         self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
@@ -328,7 +328,11 @@ class ForwardAvoid(Node):
             age = min(max(now - (Time.from_msg(m.header.stamp).nanoseconds * 1e-9 + scan_t / 2), 0.0), 0.5)
             pts = age_correct(pts, yaw_rate, speed, age)
         all_pts = pts
-        if self.goal_start is not None and self.odom_pose is not None and at_goal(self.odom_pose, *self._leg(), c):
+        if self.goal_start is not None and self.odom_pose is not None and (self.arrived or at_goal(self.odom_pose,
+                                                                                                    *self._leg(), c)):
+            # latched until the next leg (run 03:18: the turn at waypoint 1 moved yalio's position 35 cm, arrival went
+            # false and it drove back to the waypoint)
+            self.arrived = True
             # arrival first, before avoidance and escape (zane_drive/goal.py, run 01:56): stop there,
             # hold if asked, then turn to face the next leg (after the last waypoint: the start heading) if the pivot
             # touches nothing, then go on;
@@ -378,7 +382,7 @@ class ForwardAvoid(Node):
                 return
             self.get_logger().info(f'route: waypoint {self.leg + 1} done {where}; next ({self.route[self.leg + 1][0]:g}, '
                                    f'{self.route[self.leg + 1][1]:g})')
-            self.leg, self.goal_aligned, self.hold_until = self.leg + 1, False, None
+            self.leg, self.goal_aligned, self.hold_until, self.arrived = self.leg + 1, False, None, False
             self._reset_stuck()
             return
         if self.esc is not None and yaw is not None:
