@@ -1,6 +1,6 @@
-"""Goal mode for the simple run (operator 2026-12-20): drive to the point goal_m ahead of the start pose, along the
-start heading, avoiding obstacles with the normal logic (avoid.decide, turns, escape: all unchanged). Pure numpy,
-unit-tested. Poses are (x, y, yaw) from yalio (/odom_yalio); its heading follows the STM32 gyro within ~1 % (bags
+"""Goal / route mode for the simple run (operator 2026-12-20): drive leg by leg from waypoint a to waypoint b,
+avoiding obstacles with the normal logic (avoid.decide, turns, escape: all unchanged). Pure numpy, unit-tested.
+goal:=X is the one-leg route start -> X m ahead; route:= lists waypoints in the start frame (forward_avoid). Poses are (x, y, yaw) from yalio (/odom_yalio); its heading follows the STM32 gyro within ~1 % (bags
 2026-12-19).
 forward_avoid checks at_goal() on every scan before any avoidance (run 2026-12-20 01:56: it passed 4 cm from the goal
 while the avoider curved away from a wall 1.25 m beyond it, and the arrival check then only ran on straight scans, so
@@ -17,21 +17,25 @@ def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
 
-def _goal(start, cfg):
+def to_odom(start, p):
+    """Waypoint p = (x ahead, y left) of the start pose -> odometry frame."""
     sx, sy, sth = start
-    return sx + cfg['goal_m'] * math.cos(sth), sy + cfg['goal_m'] * math.sin(sth)
+    return sx + p[0] * math.cos(sth) - p[1] * math.sin(sth), sy + p[0] * math.sin(sth) + p[1] * math.cos(sth)
 
 
-def goal_distance(pose, start, cfg):
-    gx, gy = _goal(start, cfg)
-    return math.hypot(gx - pose[0], gy - pose[1])
+def leg_heading(a, b):
+    return math.atan2(b[1] - a[1], b[0] - a[0])
 
 
-def at_goal(pose, start, cfg):
-    """Within goal_tol of the goal point, or past the goal line (the line through it, square to the start heading)."""
-    gx, gy = _goal(start, cfg)
-    dx, dy = gx - pose[0], gy - pose[1]
-    return math.hypot(dx, dy) <= cfg['goal_tol'] or dx * math.cos(start[2]) + dy * math.sin(start[2]) <= 0.0
+def goal_distance(pose, b):
+    return math.hypot(b[0] - pose[0], b[1] - pose[1])
+
+
+def at_goal(pose, a, b, cfg):
+    """Within goal_tol of waypoint b, or past the line through b square to the leg a -> b."""
+    dx, dy = b[0] - pose[0], b[1] - pose[1]
+    h = leg_heading(a, b)
+    return math.hypot(dx, dy) <= cfg['goal_tol'] or dx * math.cos(h) + dy * math.sin(h) <= 0.0
 
 
 def heading_clear(pts, cfg, ang, length):
@@ -46,7 +50,7 @@ def heading_clear(pts, cfg, ang, length):
     return not _body_hit(rp, cfg) and not _strip(rp, cfg, cfg['front_x'] + length).any()
 
 
-def goal_step(pose, start, pts, cfg):
+def goal_step(pose, b, pts, cfg):
     """One decision while the way ahead is clear and the rover is not at the goal (check at_goal first). Returns:
       ('turn', ang)   the goal is more than goal_turn_deg off, it is further than goal_near_m and that way is clear:
                       turn on the spot by ang
@@ -54,7 +58,7 @@ def goal_step(pose, start, pts, cfg):
     Within goal_near_m it only steers: there a small sideways offset is a large bearing (run 01:56: 0.2 m off at
     0.45 m made a needless +15 deg turn)."""
     x, y, th = pose
-    gx, gy = _goal(start, cfg)
+    gx, gy = b
     dist = math.hypot(gx - x, gy - y)
     e = wrap(math.atan2(gy - y, gx - x) - th)
     if abs(e) > math.radians(cfg['goal_turn_deg']) and dist > cfg['goal_near_m']:

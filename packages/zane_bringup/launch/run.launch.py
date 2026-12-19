@@ -4,6 +4,7 @@
   ros2 launch zane_bringup run.launch.py motors:=true nav:=false explore:=false simple:=true stm:=true
       # the simple lidar run through the STM32: moves only while the transmitter CH6 is at AUTO
   ... simple:=true stm:=true goal:=5.8   # simple run that stops at the point 5.8 m ahead of where AUTO started
+  ... simple:=true stm:=true route:='5.8,0;5.8,-4,5;0,0'   # waypoints (x ahead, y left of the start, hold s)
 Start order is staggered so each layer finds the TF/topics it needs."""
 import os
 import sys
@@ -49,7 +50,8 @@ def generate_launch_description():
         DeclareLaunchArgument('stm', default_value='false'),
         DeclareLaunchArgument('view', default_value='false'),
         DeclareLaunchArgument('memory', default_value='false'),   # simple run: remembered obstacles (world_memory)
-        DeclareLaunchArgument('goal', default_value='0.0'),   # simple run: m to the goal along the start heading; 0 = no goal
+        DeclareLaunchArgument('goal', default_value='0.0'),
+        DeclareLaunchArgument('route', default_value=''),   # simple run: 'x,y[,hold_s];...' waypoints from the start pose   # simple run: m to the goal along the start heading; 0 = no goal
         DeclareLaunchArgument('cm', default_value='true'),   # simple run: nav2 collision monitor between planner and drive   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
         DeclareLaunchArgument('lidar_y', default_value='0.040'),
@@ -65,6 +67,7 @@ def generate_launch_description():
             package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
             parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml']),
                         {'goal_m': ParameterValue(LaunchConfiguration('goal'), value_type=float),
+                         'route': ParameterValue(LaunchConfiguration('route'), value_type=str),
                          'world_memory': ParameterValue(LaunchConfiguration('memory'), value_type=bool)}],
             remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))],
             prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
