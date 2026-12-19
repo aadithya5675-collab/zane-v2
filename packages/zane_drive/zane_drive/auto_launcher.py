@@ -6,8 +6,13 @@ through the STM32, motors enabled, bag recorded). The run's stm_bridge then owns
 Running: watches /stm/mode from the bridge. Out of AUTO for stop_after_s (or the run dies) -> stop the whole run,
 back to idle. The STM32 already refuses Pi commands outside AUTO, so stopping is for CPU and one bag per AUTO run.
 Run from systemd (zane-run.service).
+Extra launch arguments (operator 2026-12-20, e.g. the route) come from RUN_ARGS_FILE, one per line or space-separated,
+read at each AUTO start; no file = the plain simple run as before. Example file content:
+    memory:=true
+    route:=5.5,0;5.5,4.5,5;back
 """
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -22,6 +27,17 @@ AUTO_CONFIRM_S = 0.5      # CH6 must stay at AUTO this long (the 3-position swit
 STOP_AFTER_S = 3.0        # out of AUTO this long -> stop the run
 STARTUP_GRACE_S = 20.0    # after starting, wait this long for the bridge's first /stm/mode before judging
 LOG = os.path.expanduser('~/zane_run.log')
+RUN_ARGS_FILE = os.path.expanduser('~/.zane/run_args')
+
+
+def run_cmd():
+    """RUN + the extra arguments in RUN_ARGS_FILE (read each time, so editing it changes the next run)."""
+    try:
+        with open(RUN_ARGS_FILE) as f:
+            extra = shlex.split(f.read(), comments=True)
+    except FileNotFoundError:
+        extra = []
+    return RUN + extra
 
 
 def log(msg):
@@ -99,11 +115,12 @@ def main():
     log('auto_launcher: idle, waiting for AUTO from the STM32 (transmitter CH6 high)')
     while True:
         wait_for_auto()
-        log('AUTO reported: starting the run')
+        cmd = run_cmd()
+        log('AUTO reported: starting the run: ' + ' '.join(cmd[4:]))
         with open(LOG, 'a') as f:
-            f.write(f'\n===== run started {time.strftime("%Y-%m-%d %H:%M:%S")} =====\n')
+            f.write(f'\n===== run started {time.strftime("%Y-%m-%d %H:%M:%S")}: {" ".join(cmd[4:])} =====\n')
             f.flush()
-            proc = subprocess.Popen(RUN, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+            proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             watch_run(proc)
         finally:
