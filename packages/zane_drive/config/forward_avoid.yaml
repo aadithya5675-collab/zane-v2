@@ -14,13 +14,13 @@ forward_avoid:
     steer_rate: 0.3         # rad/s for that curve
     steer_speed_factor: 0.7 # drive at 70 % speed while curving away
     back_x: -0.52           # back of the body/bucket behind base_link (STL; the wall test touched at -0.44)
-    body_margin: 0.03       # keep this much clear of the outline while turning
+    body_margin: 0.05       # clearance kept from the outline while turning/curving (0.03 until 2026-12-19, item D)
     step_deg: 5.0           # gap search: rotate the outline in 5 deg steps
     max_turn_deg: 120.0     # look for a gap up to this far each way
     max_range: 3.0
     # Variable speed (operator 2026-12-17, zane_drive/speed_plan.py). Offsets in us, 178 = today's cruise.
     # With drive:=gpio (esc_driver) anything above 178 us is clipped there (its max_offset_us); drive:=stm uses it all.
-    variable_speed: false     # off: the fixed 178 us run that worked on 2026-12-17 (operator: don't change the core)
+    variable_speed: true      # on again 2026-12-19 (operator: planned); off = the fixed 178 us run of 2026-12-17
     speed_file: ~/.zane/last_speed.json   # free-running speed saved here; the next run starts from it
     start_us: 178.0           # first run, when no file yet
     min_us: 110.0             # slowest, right at the stop zone (Fable proposal: below ~93 us the inner wheel stalls)
@@ -38,3 +38,12 @@ forward_avoid:
     sector_deg: 45.0          # forward sector for the valid-share and motion checks
     motion_window_s: 1.0      # compare the scan with the one ~1 s ago
     scan_change_m: 0.02       # median range change above this = moved
+    # 2026-12-19 enhancements (docs/PLAN_avoid_enhance_2026-12-19.md, research docs/research/agy_*_2026-12-19.md)
+    real_speed_scale: 2.33    # real m/s per planner m/s: bag run 23:05 drove 0.35 m/s at 178 us (nominal 0.15)
+    arc_horizon_s: 1.0        # steer-zone curve simulated this far ahead with the real outline (item E)
+    arc_dt: 0.1
+    age_correct: true         # move each scan by the rotation/travel since it was taken (STM32 yaw rate)
+    memory: true              # remember close points for the turn/curve checks (item F)
+    memory_age_s: 1.5
+    memory_range: 1.2         # m: only points this close are remembered
+    yaw_timeout_s: 0.5        # STM32 yaw older than this = no age correction / memory

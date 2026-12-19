@@ -75,10 +75,12 @@ def parse(line):
     return None
 
 
-def twist_to_cmd(v, w, pivot_us, max_drive_us, min_drive_us):
-    """Planner Twist -> (mode, effort_us, arg_milli). v m/s (via US_PER_MPS), w rad/s (+ left). Never backward."""
+def twist_to_cmd(v, w, pivot_us, max_drive_us, min_drive_us, pivot_min_w=1e-3):
+    """Planner Twist -> (mode, effort_us, arg_milli). v m/s (via US_PER_MPS), w rad/s (+ left). Never backward.
+    The STM32 pivots at a fixed effort, so a pivot scaled down below pivot_min_w (by the collision monitor's approach
+    action) means 'brake': stop instead of a full-strength turn."""
     if v <= 0.0:
-        if abs(w) < 1e-3:
+        if abs(w) < pivot_min_w:
             return 'S', 0, 0
         return 'P', int(pivot_us), (1000 if w > 0 else -1000)
     effort = int(round(min(max(v * US_PER_MPS, min_drive_us), max_drive_us)))

@@ -3,7 +3,11 @@ turn on the spot toward the open side until the strip is clear; never reverse. E
 decision per filtered scan (/scan, ~13 Hz), published as /cmd_vel for esc_driver.
 Logic is in avoid.decide (unit-tested); this file only converts the scan to rover-frame points.
 variable_speed (operator 2026-12-17): forward speed from speed_plan.SpeedPlanner (ramp up when free from the last
-run's speed, slow near obstacles, push harder when the lidar says it is stuck). Off = the fixed forward_speed."""
+run's speed, slow near obstacles, push harder when the lidar says it is stuck). Off = the fixed forward_speed.
+TF/timing (2026-12-19, research docs/research/agy_tf_side_collisions_2026-12-19.md): the laser->base_link transform
+is looked up at the scan's own stamp; the scan is corrected for its age (rotation from the STM32 yaw rate, travel from
+the commanded speed x real_speed_scale); close points are remembered for memory_age_s (memory.ObstacleMemory) so
+obstacles that drop out or pass beside the body still count for the turn and curve checks."""
 import math
 from collections import deque
 
@@ -15,9 +19,11 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Float32
 from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide
+from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
 
@@ -33,7 +39,10 @@ class ForwardAvoid(Node):
                     'min_us': 110.0, 'cap_us': 230.0, 'ramp_up_us_per_s': 10.0, 'free_distance': 2.0,
                     'slow_distance': 1.6, 'min_valid_ratio': 0.3, 'push_lockout': 0.6, 'stuck_window_s': 1.5,
                     'stuck_steps': 3, 'stuck_step_us': 30.0, 'stuck_max_us': 290.0, 'give_up_s': 2.0,
-                    'sector_deg': 45.0, 'motion_window_s': 1.0, 'scan_change_m': 0.02}
+                    'sector_deg': 45.0, 'motion_window_s': 1.0, 'scan_change_m': 0.02,
+                    'real_speed_scale': 1.0, 'arc_horizon_s': 1.0, 'arc_dt': 0.1,
+                    'age_correct': True, 'memory': True, 'memory_age_s': 1.5, 'memory_range': 1.2,
+                    'yaw_timeout_s': 0.5}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -46,6 +55,12 @@ class ForwardAvoid(Node):
         self.saved_us = self.planner.speed_us if self.planner else None
         self.last_save = 0.0
         self.last_state = None
+        self.memory = ObstacleMemory(self.cfg, self.cfg['memory_age_s'], self.cfg['memory_range']) \
+            if self.cfg['memory'] else None
+        self.yaw = []                 # recent (t, yaw) from the STM32, unwrapped
+        self.last_v = 0.0             # last commanded forward speed (m/s, planner units)
+        self.mem_t, self.mem_yaw = None, None
+        self.create_subscription(Float32, 'stm/yaw', self._on_yaw, 10)
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
@@ -80,11 +95,30 @@ class ForwardAvoid(Node):
             return v
         return us / US_PER_MPS * (v / c['forward_speed'])   # keeps decide's steer-zone factor
 
+    def _now(self):
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _on_yaw(self, m):
+        t, y = self._now(), float(m.data)
+        if self.yaw:
+            y = self.yaw[-1][1] + (y - self.yaw[-1][1] + math.pi) % (2 * math.pi) - math.pi   # unwrap
+        self.yaw = (self.yaw + [(t, y)])[-5:]
+
+    def _yaw_now(self, now):
+        """(yaw, yaw_rate) from the STM32, or (None, 0) if it is stale or missing (drive:=gpio)."""
+        if len(self.yaw) < 2 or now - self.yaw[-1][0] > self.cfg['yaw_timeout_s']:
+            return None, 0.0
+        (t0, y0), (t1, y1) = self.yaw[-2], self.yaw[-1]
+        return y1, (y1 - y0) / max(t1 - t0, 1e-3)
+
     def _scan(self, m):
-        try:
-            t = self.tf.lookup_transform('base_link', m.header.frame_id, Time()).transform
+        try:   # at the scan's own time (static TF, but the right habit: research item 1)
+            t = self.tf.lookup_transform('base_link', m.header.frame_id, Time.from_msg(m.header.stamp)).transform
         except Exception:
-            return
+            try:
+                t = self.tf.lookup_transform('base_link', m.header.frame_id, Time()).transform
+            except Exception:
+                return
         q = t.rotation
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         lx, ly = t.translation.x, t.translation.y
@@ -92,9 +126,25 @@ class ForwardAvoid(Node):
         a = m.angle_min + np.arange(len(r)) * m.angle_increment + yaw
         ok = np.isfinite(r) & (r > m.range_min) & (r < self.cfg['max_range'])
         pts = np.column_stack((lx + r[ok] * np.cos(a[ok]), ly + r[ok] * np.sin(a[ok])))
-        v, w, new_turn = decide(pts, self.cfg, self.turning)
+        c = self.cfg
+        now = self._now()
+        yaw, yaw_rate = self._yaw_now(now)
+        speed = max(self.last_v, 0.0) * c['real_speed_scale']
+        if c['age_correct']:
+            scan_t = m.scan_time if 0.05 < m.scan_time < 0.15 else 1 / 13.4   # sllidar's first scans report garbage
+            age = min(max(now - (Time.from_msg(m.header.stamp).nanoseconds * 1e-9 + scan_t / 2), 0.0), 0.5)
+            pts = age_correct(pts, yaw_rate, speed, age)
+        all_pts = pts
+        if self.memory is not None and yaw is not None:
+            dyaw = 0.0 if self.mem_yaw is None else yaw - self.mem_yaw
+            dx = 0.0 if self.mem_t is None else speed * (now - self.mem_t)
+            remembered = self.memory.update(now, pts, dyaw, dx)
+            self.mem_t, self.mem_yaw = now, yaw
+            all_pts = np.vstack((pts, remembered))
+        v, w, new_turn = decide(all_pts, c, self.turning)
         if self.planner is not None:
-            v = self._plan_speed(m, r, a, pts, v)
+            v = self._plan_speed(m, r, a, all_pts, v)
+        self.last_v = v
         if new_turn != self.turning:
             self.get_logger().info('clear: forward' if new_turn == 0 else f'blocked: turning {"left" if new_turn > 0 else "right"}')
         self.turning = new_turn

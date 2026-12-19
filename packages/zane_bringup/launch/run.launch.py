@@ -16,9 +16,9 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import NAV_CPUS, RT_PREFIX  # noqa: E402
+from common import NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
-BAG_TOPICS = ['/stm/yaw', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+BAG_TOPICS = ['/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_rf2o', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
@@ -45,7 +45,8 @@ def generate_launch_description():
         DeclareLaunchArgument('simple', default_value='false'),   # true = forward + lidar avoid (no Nav2, no costmaps)
         DeclareLaunchArgument('frames', default_value='false'),
         DeclareLaunchArgument('stm', default_value='false'),
-        DeclareLaunchArgument('view', default_value='false'),   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
+        DeclareLaunchArgument('view', default_value='false'),
+        DeclareLaunchArgument('cm', default_value='true'),   # simple run: nav2 collision monitor between planner and drive   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
         DeclareLaunchArgument('lidar_y', default_value='0.040'),
         DeclareLaunchArgument('lidar_z', default_value='0.27'),
@@ -59,7 +60,18 @@ def generate_launch_description():
         TimerAction(period=8.0, actions=[Node(
             package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
             parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml'])],
+            remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))],
             prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
+        # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; lifecycle-managed (autostart)
+        TimerAction(period=6.0, actions=[
+            Node(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor',
+                 output='screen', parameters=[cfg('collision_monitor_simple.yaml')], prefix=f'taskset -c {NAV_CPUS}',
+                 condition=IfCondition(PythonExpression(["'", LaunchConfiguration('simple'), "' == 'true' and '",
+                                                        LaunchConfiguration('cm'), "' == 'true'"]))),
+            Node(package='nav2_lifecycle_manager', executable='lifecycle_manager', name='lifecycle_manager_cm',
+                 output='screen', parameters=[cfg('collision_monitor_simple.yaml')],
+                 condition=IfCondition(PythonExpression(["'", LaunchConfiguration('simple'), "' == 'true' and '",
+                                                        LaunchConfiguration('cm'), "' == 'true'"])))]),
         # --max-cache-size 0: write every message straight to disk (the crash bag of 2026-12-15 was 0 bytes).
         ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'bag', 'record', '--max-cache-size', '0', '-o',
                             os.path.expanduser(f'~/bags/{session}')] + BAG_TOPICS,

@@ -42,3 +42,8 @@ def test_twist_mapping():
     assert m == 'D' and e == round(0.105 * US_PER_MPS) and abs(a + 300) < 1e-6
     assert twist_to_cmd(5.0, 0.0, 236, 300, 60)[1] == 300
     assert twist_to_cmd(0.001, 0.0, 236, 300, 60)[1] == 60
+
+
+def test_scaled_down_pivot_means_brake():
+    assert twist_to_cmd(0.0, 0.6, 236, 300, 60, 0.3) == ('P', 236, 1000)
+    assert twist_to_cmd(0.0, 0.1, 236, 300, 60, 0.3) == ('S', 0, 0)   # collision monitor slowed the turn: stop

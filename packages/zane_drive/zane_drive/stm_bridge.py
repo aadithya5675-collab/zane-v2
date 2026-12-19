@@ -27,7 +27,7 @@ class StmBridge(Node):
     def __init__(self):
         super().__init__('stm_bridge')
         p = {'enabled': False, 'port': '/dev/ttyAMA0', 'baud': 115200, 'send_hz': 20.0, 'cmd_timeout_s': 0.5,
-             'pivot_us': 236, 'max_drive_us': 300, 'min_drive_us': 60,
+             'pivot_us': 236, 'max_drive_us': 300, 'min_drive_us': 60, 'pivot_min_w': 0.3,
              'kp_head': 2.0, 'kff_rate': 75.0, 'kp_rate': 45.0, 'ki_rate': 25.0, 'i_max': 120.0, 'w_max': 1.2}
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -91,7 +91,8 @@ class StmBridge(Node):
         auto_armed = st is not None and st['mode'] == 'A' and not st['failsafe'] and ack != 'FAILSAFE'
         if not c['enabled'] or stale or not auto_armed:
             v, w = 0.0, 0.0           # stop; in AUTO this also re-arms the STM32 after a failsafe
-        mode, effort, arg = stm_link.twist_to_cmd(v, w, c['pivot_us'], c['max_drive_us'], c['min_drive_us'])
+        mode, effort, arg = stm_link.twist_to_cmd(v, w, c['pivot_us'], c['max_drive_us'], c['min_drive_us'],
+                                                  c['pivot_min_w'])
         self._write(stm_link.cmd(self._next(), mode, effort, arg))
         now = time.monotonic()
         if c['enabled'] and st is not None and st['mode'] == 'A' and \

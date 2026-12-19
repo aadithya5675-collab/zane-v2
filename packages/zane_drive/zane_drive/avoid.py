@@ -8,6 +8,8 @@ Zones in the strip ahead (body width + side_margin):
 Gap prediction: for each turn direction the rover's real outline is rotated in step_deg steps; a turn angle
 counts only if the body sweeps there without touching any point, and the chosen angle is the smallest one
 after which the strip ahead is clear (the body fits through). Never reverses.
+Steer zone (2026-12-19): the curve is simulated for arc_horizon_s with the real outline first (arc_hits); if the body
+would touch something it curves less, goes straight, or falls back to the stop-zone turn.
 """
 import numpy as np
 
@@ -48,26 +50,58 @@ def find_gap(pts, cfg):
     return out
 
 
+def arc_hits(pts, cfg, v, w, horizon_s=1.0, dt=0.1):
+    """True if driving at real speed v (m/s) and yaw rate w (rad/s, + left) for horizon_s would bring the outline
+    (+ body_margin) onto any point. Points stay put; the rover moves along the arc (2026-12-19, item E: on a 1.2 m
+    curve the outer rear corner swings ~9 cm wider than the side, which the strip check does not see)."""
+    if len(pts) == 0:
+        return False
+    t = np.arange(dt, horizon_s + 1e-9, dt)[:, None]               # (K, 1)
+    if abs(w) < 1e-6:
+        x, y, th = v * t, np.zeros_like(t), np.zeros_like(t)
+    else:
+        x, y, th = v / w * np.sin(w * t), v / w * (1 - np.cos(w * t)), w * t
+    near = pts[np.hypot(pts[:, 0], pts[:, 1]) < abs(v) * horizon_s + 1.0]   # only points the body could reach
+    if len(near) == 0:
+        return False
+    dx, dy = near[None, :, 0] - x, near[None, :, 1] - y               # (K, N)
+    c, s = np.cos(th), np.sin(th)
+    px, py = c * dx + s * dy, -s * dx + c * dy                        # points in the predicted body frame
+    m = cfg['body_margin']
+    return bool(np.any((px > cfg['back_x'] - m) & (px < cfg['front_x'] + m) & (np.abs(py) < cfg['half_width'] + m)))
+
+
+def _turn_to_gap(pts, cfg, turning):
+    """Stop-zone behaviour: turn on the spot toward the nearest gap the body fits through (unchanged logic)."""
+    gaps = find_gap(pts, cfg)
+    options = [(g, d) for d, (g, _) in gaps.items() if g is not None]
+    if turning and gaps[turning][0] is not None:
+        d = turning                                    # keep going the way we were turning
+    elif options:
+        d = min(options, key=lambda o: (o[0], o[1] != turning))[1]   # nearest gap
+    else:
+        reach = {d: r for d, (_, r) in gaps.items()}
+        d = max(reach, key=reach.get)
+        if reach[d] <= 0.0:
+            return 0.0, 0.0, 0                         # cannot turn either way without touching: wait
+    return 0.0, d * cfg['turn_rate'], d
+
+
 def decide(pts, cfg, turning):
     """Return (v, w, turning) for one scan. `turning` is +1 (left), -1 (right) or 0."""
     pts = np.asarray(pts, float).reshape(-1, 2)
     stop_x = cfg['front_x'] + cfg['stop_distance'] + (cfg['clear_margin'] if turning else 0.0)
     if _strip(pts, cfg, stop_x).any():
-        gaps = find_gap(pts, cfg)
-        options = [(g, d) for d, (g, _) in gaps.items() if g is not None]
-        if turning and gaps[turning][0] is not None:
-            d = turning                                    # keep going the way we were turning
-        elif options:
-            d = min(options, key=lambda o: (o[0], o[1] != turning))[1]   # nearest gap
-        else:
-            reach = {d: r for d, (_, r) in gaps.items()}
-            d = max(reach, key=reach.get)
-            if reach[d] <= 0.0:
-                return 0.0, 0.0, 0                         # cannot turn either way without touching: wait
-        return 0.0, d * cfg['turn_rate'], d
+        return _turn_to_gap(pts, cfg, turning)
     x0 = cfg['front_x'] + cfg['stop_distance']
     ahead = _strip(pts, cfg, x0 + cfg['steer_distance']) & (pts[:, 0] >= x0)
     if ahead.any():
         away = -1.0 if pts[ahead, 1].mean() > 0 else 1.0   # obstacle on the left half -> curve right
-        return cfg['forward_speed'] * cfg['steer_speed_factor'], away * cfg['steer_rate'], 0
+        v = cfg['forward_speed'] * cfg['steer_speed_factor']
+        v_real = v * cfg.get('real_speed_scale', 1.0)
+        # arc check: curve away only if the body clears; else curve less, else go straight, else turn on the spot
+        for w in (away * cfg['steer_rate'], away * cfg['steer_rate'] / 2, 0.0):
+            if not arc_hits(pts, cfg, v_real, w, cfg.get('arc_horizon_s', 1.0), cfg.get('arc_dt', 0.1)):
+                return v, w, 0
+        return _turn_to_gap(pts, cfg, turning)
     return cfg['forward_speed'], 0.0, 0

@@ -1,6 +1,6 @@
 import numpy as np
 
-from zane_drive.avoid import decide, find_gap
+from zane_drive.avoid import arc_hits, decide, find_gap
 
 CFG = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05, 'front_x': 0.31,
        'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60, 'steer_rate': 0.3,
@@ -54,3 +54,22 @@ def test_never_negative_speed():
     for _ in range(300):
         pts = np.column_stack((rng.uniform(-2, 3, 40), rng.uniform(-2, 2, 40)))
         assert decide(pts, CFG, int(rng.choice([-1, 0, 1])))[0] >= 0.0
+
+
+def test_arc_hits_rear_corner_swing():
+    # curving right swings the rear-left corner outward: a post 7 cm off the left side (behind centre) is hit
+    post = np.array([[-0.30, 0.30]])
+    assert arc_hits(post, CFG, 0.25, -0.3)
+    assert not arc_hits(post, CFG, 0.25, 0.0)          # straight: the body slides past it
+    assert not arc_hits(np.array([[-0.30, 0.60]]), CFG, 0.25, -0.3)   # far enough out: clear
+    assert not arc_hits(np.zeros((0, 2)), CFG, 0.25, -0.3)
+
+
+def test_steer_zone_curves_less_when_the_curve_would_hit_the_side():
+    ahead_left = np.array([[1.2, 0.1]])                # steer-zone obstacle on the left -> curve right
+    v, w, t = decide(ahead_left, CFG, 0)
+    assert v > 0 and w == -CFG['steer_rate']
+    pts = np.vstack([ahead_left, [[-0.30, 0.30]]])     # plus a post 7 cm off the left side, behind centre
+    v2, w2, t2 = decide(pts, CFG, 0)
+    assert v2 > 0 and w2 > -CFG['steer_rate'] and t2 == 0   # curves less (or goes straight) instead
+    assert not arc_hits(pts, CFG, v2, w2)

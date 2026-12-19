@@ -7,6 +7,7 @@ stm_bridge:
     send_hz: 20.0             # command frames per second (the STM32 goes neutral 300 ms after the last one)
     cmd_timeout_s: 0.5        # no /cmd_vel for this long -> stop
     pivot_us: 236             # turn on the spot (operator 2026-12-17)
+    pivot_min_w: 0.3          # pivot commands scaled below this (collision monitor braking) = stop (planner sends 0.6)
     max_drive_us: 300         # forward offset limit (planner stuck push max 290)
     min_drive_us: 60          # smallest forward offset sent while moving
     # PID gains sent to the STM32 at start (research table; tune wheels-up first, then on the floor)

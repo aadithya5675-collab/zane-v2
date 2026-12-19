@@ -1,0 +1,29 @@
+# Independent last-resort brake for the simple run (2026-12-19, plan item G): forward_avoid -> /cmd_vel_raw ->
+# collision_monitor -> /cmd_vel -> stm_bridge. Same plugin and style as nav2.yaml's collision_monitor (Nav2 mode).
+# 'approach': the commanded motion (incl. pivots) is simulated with the real footprint; it is slowed so a collision is
+# never closer than time_before_collision, and stopped if it is imminent. Motions that move away pass, so a rover that
+# never reverses can still pivot away from something beside it (a 'stop' polygon would freeze every motion: deadlock).
+# No odom TF needed: base_shift_correction false (odometry is unreliable outdoors).
+collision_monitor:
+  ros__parameters:
+    base_frame_id: base_link
+    odom_frame_id: odom
+    cmd_vel_in_topic: cmd_vel_raw
+    cmd_vel_out_topic: cmd_vel
+    state_topic: collision_monitor_state
+    transform_tolerance: 0.2
+    source_timeout: 0.5           # no fresh scan for 0.5 s -> stop
+    base_shift_correction: false
+    stop_pub_timeout: 1.0
+    polygons: [FootprintApproach]
+    # outline x -0.52..0.31, y +-0.23, padded 2 cm (the planner keeps 5 cm; this only acts if the planner is late)
+    FootprintApproach: {type: polygon, action_type: approach,
+      points: "[[0.33, 0.25], [0.33, -0.25], [-0.54, -0.25], [-0.54, 0.25]]",
+      time_before_collision: 0.8, simulation_time_step: 0.05, min_points: 3, visualize: false, enabled: true}
+    observation_sources: [scan]
+    scan: {type: scan, topic: scan, enabled: true}
+lifecycle_manager_cm:
+  ros__parameters:
+    autostart: true
+    node_names: [collision_monitor]
+    bond_timeout: 4.0
