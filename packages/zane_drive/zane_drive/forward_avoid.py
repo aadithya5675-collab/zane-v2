@@ -32,9 +32,9 @@ from zane_drive.stm_link import US_PER_MPS
 class ForwardAvoid(Node):
     def __init__(self):
         super().__init__('forward_avoid')
-        defaults = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05,
+        defaults = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.24, 'side_margin': 0.05,
                     'front_x': 0.31, 'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60,
-                    'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'back_x': -0.52, 'body_margin': 0.03,
+                    'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'back_x': -0.54, 'body_margin': 0.03,
                     'step_deg': 5.0, 'max_turn_deg': 120.0, 'max_range': 3.0,
                     'variable_speed': False, 'speed_file': '~/.zane/last_speed.json', 'start_us': 178.0,
                     'min_us': 110.0, 'cap_us': 230.0, 'ramp_up_us_per_s': 10.0, 'free_distance': 2.0,

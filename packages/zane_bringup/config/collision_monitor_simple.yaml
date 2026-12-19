@@ -18,9 +18,10 @@ collision_monitor:
     base_shift_correction: false
     stop_pub_timeout: 1.0
     polygons: [FootprintApproach]
-    # the exact outline x -0.52..0.31, y +-0.23, no pad (operator 2026-12-19; the planner also runs with 0 margin)
+    # the measured outline x -0.54..0.31, y +-0.24 (4-face wall test 2026-12-19: -0.532..0.303, +-0.234), no pad
+    # (operator 2026-12-19; the planner also runs with 0 margin)
     FootprintApproach: {type: polygon, action_type: approach,
-      points: "[[0.31, 0.23], [0.31, -0.23], [-0.52, -0.23], [-0.52, 0.23]]",
+      points: "[[0.31, 0.24], [0.31, -0.24], [-0.54, -0.24], [-0.54, 0.24]]",
       time_before_collision: 0.8, simulation_time_step: 0.05, min_points: 3, visualize: false, enabled: true}
     observation_sources: [scan]
     scan: {type: scan, topic: scan, enabled: true}

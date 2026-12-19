@@ -90,10 +90,10 @@ class Sim:
         return self.true[2] - self.gyro0         # gyro: exact rotation from start (its 1-4 deg error is in turns)
 
     def monitor(self, v, w):
-        """nav2 collision monitor stand-in, approach mode: scale the command so contact with the outline (+2 cm, its
-        polygon) is at least 0.8 s away along the commanded motion."""
+        """nav2 collision monitor stand-in, approach mode: scale the command so contact with the outline (its polygon,
+        no pad since 2026-12-19) is at least 0.8 s away along the commanded motion."""
         x, y, th = self.true
-        pad = np.column_stack((self.obs[:, :2], self.obs[:, 2] + 0.02))
+        pad = np.column_stack((self.obs[:, :2], self.obs[:, 2]))   # monitor: exact outline since 2026-12-19
         for k in range(1, 17):
             tt = k * 0.05
             if abs(w) > 1e-6:

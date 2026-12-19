@@ -17,7 +17,7 @@ import math
 import numpy as np
 
 # rover outline in base_link (m): bucket at the back
-BACK_X, FRONT_X, HALF_W = -0.52, 0.31, 0.23
+BACK_X, FRONT_X, HALF_W = -0.54, 0.31, 0.24     # measured outline (4-face wall test 2026-12-19)
 
 
 def wrap(a):
@@ -356,7 +356,7 @@ class EscapeController:
     def next_action(self, now, grid, pose):
         """Called when idle in escape mode (on entry and after each finished move)."""
         self.tabu.update(now, pose[:2])
-        # same strip as the normal planner's (half width 0.23 m), and longer than its 0.75 m stop zone
+        # same strip as the normal planner's (half width 0.24 m), and longer than its 0.75 m stop zone
         if corridor_clear(grid.occupied(), grid.ox, grid.oy, grid.res, pose[0], pose[1], pose[2], self.exit_len, HALF_W) \
                 and not self.tabu.blocked(now, pose[2]) and now > self.entered:
             self.active, self.attempts, self.moves = False, 0, []

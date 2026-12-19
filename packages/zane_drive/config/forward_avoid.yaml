@@ -5,15 +5,15 @@ forward_avoid:
   ros__parameters:
     forward_speed: 0.15     # m/s command = max_wheel_speed_mps -> full max_offset_us (1322 us since 2026-12-17)
     turn_rate: 0.6          # sign only: esc_driver turns on the spot at pivot_offset_us
-    half_width: 0.23        # rover half width (STL 0.45 m)
+    half_width: 0.24        # rover half width (4-face wall test 2026-12-19: 0.234; was 0.23 from the STL)
     side_margin: 0.0        # 0 (operator 2026-12-19): the 5 cm band each side made a wall 5 cm off the side 'block ahead' (run 00:16)
-    front_x: 0.31           # front bumper ahead of base_link (STL)
+    front_x: 0.31           # front bumper ahead of base_link (wall test 2026-12-19: 0.303)
     stop_distance: 0.60     # stop zone past the bumper -> turn on the spot (was 0.45; faster now)
     clear_margin: 0.15      # a turn ends only when the strip is clear this much further out
     steer_distance: 0.60    # steer zone beyond the stop zone -> curve away while driving
     steer_rate: 0.3         # rad/s for that curve
     steer_speed_factor: 0.7 # drive at 70 % speed while curving away
-    back_x: -0.52           # back of the body/bucket behind base_link (STL; the wall test touched at -0.44)
+    back_x: -0.54           # back of the bucket behind base_link (wall test 2026-12-19: -0.532; was -0.52 from the STL)
     body_margin: 0.0        # 0 (operator 2026-12-19); turning on the spot keeps pivot_margin
     pivot_margin: 0.03      # clearance for turning on the spot (5 cm made it rock left/right beside an obstacle, run 23:44)
     step_deg: 5.0           # gap search: rotate the outline in 5 deg steps

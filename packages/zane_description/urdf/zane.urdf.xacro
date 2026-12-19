@@ -10,8 +10,8 @@
 
   <link name="base_link">
     <visual>
-      <origin xyz="-0.105 0 0.155"/>
-      <geometry><box size="0.83 0.45 0.31"/></geometry>
+      <origin xyz="-0.115 0 0.155"/>
+      <geometry><box size="0.85 0.48 0.31"/></geometry>  <!-- x -0.54..0.31, y +-0.24: measured 2026-12-19 -->
     </visual>
   </link>
 
