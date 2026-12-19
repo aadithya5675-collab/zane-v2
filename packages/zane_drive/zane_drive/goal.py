@@ -75,3 +75,39 @@ def goal_step(pose, b, pts, cfg, v_real=0.0):
                                           cfg.get('arc_horizon_s', 1.5), cfg.get('arc_dt', 0.05)):
         return 'steer', 0.0
     return 'steer', w
+
+
+def from_odom(start, p):
+    """Odometry-frame point -> (x ahead, y left) of the start pose (inverse of to_odom)."""
+    sx, sy, sth = start
+    dx, dy = p[0] - sx, p[1] - sy
+    return dx * math.cos(sth) + dy * math.sin(sth), -dx * math.sin(sth) + dy * math.cos(sth)
+
+
+def add_crumb(crumbs, p, step=0.3):
+    """Breadcrumbs of the driven path for route 'back' (operator 2026-12-20: return the way it came, which it already
+    drove with avoidance). A point is added every `step` m; coming back within `step` of an older crumb (escape
+    reverse, a loop) cuts the path back to that crumb, so only the clean way out is kept. Changes crumbs in place."""
+    if crumbs and math.hypot(p[0] - crumbs[-1][0], p[1] - crumbs[-1][1]) < step:
+        return
+    for i in range(len(crumbs) - 2, -1, -1):          # not the last one: that is where it just was
+        if math.hypot(p[0] - crumbs[i][0], p[1] - crumbs[i][1]) < step:
+            del crumbs[i + 1:]
+            return
+    crumbs.append((float(p[0]), float(p[1])))
+
+
+def simplify_path(pts, tol=0.10):
+    """Douglas-Peucker: keep only the corners of a polyline (no point of the original further than tol from it)."""
+    pts = [tuple(p) for p in pts]
+    if len(pts) < 3:
+        return pts
+    a, b = np.array(pts[0]), np.array(pts[-1])
+    ab = b - a
+    n = np.hypot(*ab)
+    mid = np.array(pts[1:-1])
+    d = np.abs(ab[0] * (mid[:, 1] - a[1]) - ab[1] * (mid[:, 0] - a[0])) / n if n > 1e-9 else np.hypot(*(mid - a).T)
+    k = int(np.argmax(d))
+    if d[k] <= tol:
+        return [pts[0], pts[-1]]
+    return simplify_path(pts[:k + 2], tol)[:-1] + simplify_path(pts[k + 1:], tol)

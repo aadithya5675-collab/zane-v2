@@ -76,3 +76,35 @@ def test_goal_curve_into_a_side_object_goes_straight():
     pose, b = (0.0, 0.0, 0.0), (5.0, 1.0)                        # goal ~11 deg left -> wants w > 0
     assert goal_step(pose, b, NONE, CFG, 0.45)[1] > 0            # free: curves
     assert goal_step(pose, b, side, CFG, 0.45) == ('steer', 0.0)  # would touch: straight
+
+
+def test_crumbs_every_step_and_loops_cut():
+    from zane_drive.goal import add_crumb
+    c = []
+    for x in np.arange(0.0, 2.01, 0.05):
+        add_crumb(c, (x, 0.0))
+    assert len(c) == 7 and c[-1][0] > 1.7               # one every 0.3 m (float steps: 0, 0.3, 0.6, 0.95, ...)
+    for x in np.arange(1.75, 0.9, -0.05):              # escape reversed 0.9 m along the same line
+        add_crumb(c, (x, 0.0))
+    assert max(p[0] for p in c) < 1.3                  # cut back to where it reversed to
+    for x in np.arange(1.0, 3.01, 0.05):               # then drove on
+        add_crumb(c, (x, 0.0))
+    xs = [p[0] for p in c]
+    assert xs == sorted(xs) and xs[-1] > 2.7           # one clean way out, no back-and-forth
+
+
+def test_simplify_keeps_corners():
+    from zane_drive.goal import simplify_path
+    path = [(x, 0.0) for x in np.arange(0, 5.81, 0.3)] + [(5.8, -y) for y in np.arange(0.3, 4.01, 0.3)]
+    out = simplify_path(path, 0.10)
+    assert len(out) == 3 and math.isclose(out[1][0], 5.8, abs_tol=0.31) and math.isclose(out[1][1], 0.0, abs_tol=0.31)
+    bump = [(0, 0), (1, 0), (1.5, 0.4), (2, 0), (3, 0)]  # a detour round a box is kept
+    assert (1.5, 0.4) in simplify_path(bump, 0.10)
+
+
+def test_from_odom_inverts_to_odom():
+    from zane_drive.goal import from_odom
+    start = (1.0, 2.0, 0.7)
+    p = to_odom(start, (5.8, -4.0))
+    q = from_odom(start, p)
+    assert math.isclose(q[0], 5.8) and math.isclose(q[1], -4.0)

@@ -80,6 +80,8 @@ forward_avoid:
     # pose is yalio's pose (/odom_yalio) when AUTO starts; only used while the way ahead is clear
     # route (operator 2026-12-20): run.launch.py route:='x,y[,hold_s];...' waypoints in the start frame (x ahead, y left);
     # at each it turns to face the next leg (the last: the start heading). goal:=X is the same as route:='X,0'
+    # a last route step 'back' retraces the driven path (crumbs every 0.3 m, loops cut) simplified to corners:
+    back_tol: 0.10            # m: corners kept so the simplified path stays within this of the driven one
     goal_tol: 0.05            # m: this close to the goal point, or past the goal line = reached; checked every scan
     goal_turn_deg: 15.0       # goal further off than this: turn on the spot toward it (only if that way is clear)
     goal_near_m: 1.0          # ... but not within this of the goal: there it only steers (run 01:56: needless turn)

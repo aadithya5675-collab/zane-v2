@@ -11,6 +11,7 @@ obstacles that drop out or pass beside the body still count for the turn and cur
 Goal / route mode (operator 2026-12-20, off when goal_m is 0 and route is empty): drive through waypoints given in the
 frame of where AUTO started (x ahead, y left; route 'x,y[,hold_s];...', goal_m X = route 'X,0'), using yalio's pose
 (/odom_yalio). At each waypoint: hold if asked, turn to face the next leg (the last one: the start heading), go on.
+A last step 'back' retraces the path it actually drove (breadcrumbs, loops cut, simplified to corners) to the start.
 zane_drive.goal steers only while decide() says the way ahead is clear."""
 import math
 from collections import deque
@@ -29,7 +30,8 @@ from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide, find_gap, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
-from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, leg_heading, to_odom, wrap
+from zane_drive.goal import (add_crumb, at_goal, from_odom, goal_distance, goal_step, heading_clear, leg_heading,
+                             simplify_path, to_odom, wrap)
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
@@ -55,7 +57,7 @@ class ForwardAvoid(Node):
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
                     'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0,
-                    'goal_m': 0.0, 'route': '', 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
+                    'goal_m': 0.0, 'route': '', 'back_tol': 0.10, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
                     'goal_gain': 1.0, 'goal_max_w': 0.15, 'goal_near_m': 1.0, 'goal_slow_m': 1.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
                     'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0}
@@ -106,6 +108,7 @@ class ForwardAvoid(Node):
         self.odom_pose, self.goal_start, self.goal_done, self.goal_aligned = None, None, False, False
         self.route = self._parse_route(self.cfg['route']) or ([(self.cfg['goal_m'], 0.0, 0.0)] if self.cfg['goal_m'] > 0 else [])
         self.leg, self.hold_until = 0, None
+        self.crumbs = [] if self.route and self.route[-1] == ('back',) else None   # driven path for 'back'
         # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
         self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
                               confirm_hits=self.cfg['wm_confirm_hits'], keep_s=self.cfg['wm_keep_s'],
@@ -153,9 +156,16 @@ class ForwardAvoid(Node):
 
     @staticmethod
     def _parse_route(text):
-        """'5.8,0;5.8,-4,5;0,0' -> [(5.8, 0, 0), (5.8, -4, 5), (0, 0, 0)]: x ahead, y left of the start, hold s."""
+        """'5.8,0;5.8,-4,5;0,0' -> [(5.8, 0, 0), (5.8, -4, 5), (0, 0, 0)]: x ahead, y left of the start, hold s.
+        A last 'back' -> ('back',): retrace the driven path to the start."""
         out = []
-        for part in text.replace(' ', '').split(';'):
+        parts = [q for q in text.replace(' ', '').split(';') if q]
+        for i, part in enumerate(parts):
+            if part.lower() == 'back':
+                if i != len(parts) - 1 or i == 0:
+                    raise ValueError("route: 'back' must be the last step, after at least one waypoint")
+                out.append(('back',))
+                continue
             if part:
                 v = [float(f) for f in part.split(',')]
                 if len(v) not in (2, 3):
@@ -174,6 +184,8 @@ class ForwardAvoid(Node):
         q = m.pose.pose.orientation
         self.odom_pose = (m.pose.pose.position.x, m.pose.pose.position.y,
                           math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+        if self.crumbs is not None and self.goal_start is not None and self.route[-1] == ('back',):
+            add_crumb(self.crumbs, self.odom_pose[:2])   # the way out, until 'back' is expanded
 
     def _now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -288,8 +300,11 @@ class ForwardAvoid(Node):
                 self.goal_start = self.odom_pose         # where AUTO started: waypoints are given in this frame
                 self.get_logger().info(f"route from ({self.goal_start[0]:.2f}, {self.goal_start[1]:.2f}) heading "
                                        f"{math.degrees(self.goal_start[2]):+.0f} deg: " +
-                                       ' -> '.join(f'({x:g}, {y:g})' + (f' hold {h:g} s' if h else '')
-                                                   for x, y, h in self.route))
+                                       ' -> '.join('back the way it came' if w == ('back',) else
+                                                   f'({w[0]:g}, {w[1]:g})' + (f' hold {w[2]:g} s' if w[2] else '')
+                                                   for w in self.route))
+                if self.crumbs is not None:
+                    self.crumbs.append(tuple(self.goal_start[:2]))
         try:   # at the scan's own time (static TF, but the right habit: research item 1)
             t = self.tf.lookup_transform('base_link', m.header.frame_id, Time.from_msg(m.header.stamp)).transform
         except Exception:
@@ -322,6 +337,14 @@ class ForwardAvoid(Node):
             self.last_v = 0.0
             if self.turn_pending_since is not None and now - self.turn_pending_since < c['turn_wait_s']:
                 return                                   # a turn (the align, or one already running) is not done yet
+            if self.leg + 1 < len(self.route) and self.route[self.leg + 1] == ('back',):
+                # expand 'back': the driven path, reversed, simplified to its corners, in the start frame
+                path = simplify_path(list(reversed(self.crumbs + [tuple(self.odom_pose[:2])])), c['back_tol'])
+                ways = [from_odom(self.goal_start, q) for q in path[1:-1]] + [(0.0, 0.0)]
+                self.route[self.leg + 1:] = [(x, y, 0.0) for x, y in ways]
+                self.crumbs = None
+                self.get_logger().info('route: back the way it came via ' +
+                                       ' -> '.join(f'({x:.2f}, {y:+.2f})' for x, y in ways))
             last = self.leg == len(self.route) - 1
             a, b = self._leg()
             if last:
