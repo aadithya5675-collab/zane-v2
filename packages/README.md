@@ -13,7 +13,7 @@ Our packages only wire them together.
 ## Data flow
 
 ```
-sllidar_ros2 ──/scan_raw──► laser_filters (drop rover body) ──/scan──┬─► rf2o_laser_odometry ──/odom_rf2o──┐
+sllidar_ros2 ──/scan_raw──► laser_filters (drop rover body) ──/scan──┬─► yalio (PL-ICP) ──/odom_yalio─────┐
                                                                       ├─► slam_toolbox ──/map, TF map→odom   │
                                                                       └─► Nav2 costmaps + collision_monitor  │
 ros2_mpu6050 ──/imu/mpu6050──► imu_complementary_filter ──/imu/data──────────────────────────────────────┤
@@ -23,7 +23,7 @@ explore_lite ──goal (nearest frontier on /map)──► Nav2: Smac Hybrid-A*
         → /cmd_vel_nav → velocity_smoother → collision_monitor → /cmd_vel → zane_drive esc_driver → GPIO
 ```
 
-- **Distance travelled:** rf2o measures how the obstacles in the scan shift between frames (vx, vy).
+- **Distance travelled:** yalio (PL-ICP scan matching, chosen 2026-12-20 in bench/lidar_odom) measures how the obstacles in the scan shift between frames (vx, vy).
   The IMU gives yaw rate. The EKF combines them. slam_toolbox then corrects drift by matching against its map.
 - **No name clashes:** every node has its own name and config file, and topics are remapped explicitly
   (`scan` → `scan_raw`, `scan_filtered` → `scan`, `imu/data_raw` → `imu/mpu6050`).

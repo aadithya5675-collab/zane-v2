@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Bench test (operator 2026-12-19): drive straight until a lidar odometry topic says `distance` m, stop, report.
 Not part of the rover's navigation. Needs stm_bridge with motors enabled and the STM32 in AUTO; zane-run stopped.
-  python3 drive_distance.py [distance_m=1.0] [odom_topic=/odom_csm] [speed=0.10]
+  python3 drive_distance.py [distance_m=1.0] [odom_topic=/odom_yalio] [speed=0.10]
 speed is in planner units (cmd_vel), like forward_avoid (~2.3x real). The STM32 holds the heading (w = 0).
-Stops early if anything is within stop_ahead of the front bumper in the rover's width, or after timeout_s.
+Negative speed reverses. Stops early if anything is within stop_ahead of the bumper in the driving direction in the rover's width, or after timeout_s.
 After stopping it waits settle_s and prints the final distance from every odometry source it saw."""
 import math
 import sys
@@ -18,7 +18,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Int32MultiArray
 
-FRONT_X, HALF_W, STOP_AHEAD = 0.31, 0.24, 0.45
+FRONT_X, BACK_X, HALF_W, STOP_AHEAD = 0.31, -0.54, 0.24, 0.45
 LASER = (0.0, 0.040, -2.047)          # calibration 2026-12-19
 MPS_PER_US, MIN_US = 0.00197, 80.0
 
@@ -29,7 +29,7 @@ class Drive(Node):
         self.dist, self.topic, self.speed = dist, topic, speed
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
         self.start, self.last = {}, {}
-        for t in (topic, '/odom_rf2o'):
+        for t in (topic, '/odometry/filtered'):
             self.create_subscription(Odometry, t, lambda m, t=t: self.on_odom(t, m), 20)
         self.create_subscription(LaserScan, 'scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(Int32MultiArray, 'esc/pulse_us', self.on_pulse, 20)
@@ -51,7 +51,11 @@ class Drive(Node):
         a = m.angle_min + np.arange(len(r)) * m.angle_increment + LASER[2]
         ok = np.isfinite(r) & (r > m.range_min)
         x, y = LASER[0] + r[ok] * np.cos(a[ok]), LASER[1] + r[ok] * np.sin(a[ok])
-        self.blocked = bool(np.any((x > FRONT_X) & (x < FRONT_X + STOP_AHEAD) & (np.abs(y) < HALF_W)))
+        if self.speed < 0:                    # reversing: watch behind the bucket instead
+            zone = (x < BACK_X) & (x > BACK_X - STOP_AHEAD)
+        else:
+            zone = (x > FRONT_X) & (x < FRONT_X + STOP_AHEAD)
+        self.blocked = bool(np.any(zone & (np.abs(y) < HALF_W)))
 
     def on_pulse(self, m):
         now = time.monotonic()
@@ -78,7 +82,7 @@ def spin_for(node, secs, v=None):
 
 def main():
     dist = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
-    topic = sys.argv[2] if len(sys.argv) > 2 else '/odom_csm'
+    topic = sys.argv[2] if len(sys.argv) > 2 else '/odom_yalio'
     speed = float(sys.argv[3]) if len(sys.argv) > 3 else 0.10
     rclpy.init()
     n = Drive(dist, topic, speed)
@@ -89,7 +93,7 @@ def main():
     if topic not in n.last:
         print(f'no {topic} yet: is the scan matcher running? not driving'); return
     if n.blocked:
-        print('something within 45 cm ahead: not driving'); return
+        print('something within 45 cm in the driving direction: not driving'); return
     n.counting = True
     spin_for(n, 0.3, 0.0)                     # take the start poses
     print(f'driving {dist:.2f} m by {topic} at cmd {speed:.2f} ...')
@@ -105,7 +109,7 @@ def main():
         spin_for(n, 0.05, speed)
     spin_for(n, 3.0, 0.0)                     # stop and let it settle (coasting counts)
     print(f'{why} after {time.monotonic() - t0 - 3.0:.1f} s')
-    for t in (topic, '/odom_rf2o'):
+    for t in (topic, '/odometry/filtered'):
         d = n.travelled(t)
         print(f'  {t:12s} final distance: ' + ('no data' if d is None else f'{d:.3f} m'))
     print(f'  pulses       estimate:       {n.pulse_m:.3f} m (no slip)')

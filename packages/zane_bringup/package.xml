@@ -12,7 +12,8 @@
   <exec_depend>laser_filters</exec_depend>
   <exec_depend>ros2_mpu6050</exec_depend>
   <exec_depend>imu_complementary_filter</exec_depend>
-  <exec_depend>rf2o_laser_odometry</exec_depend>
+  <exec_depend>yalio_component</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
   <exec_depend>robot_localization</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>

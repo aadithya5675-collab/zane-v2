@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
 BAG_TOPICS = ['/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
-              '/odom_rf2o', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
+              '/odom_yalio', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
 def inc(pkg, name, args=None, cond=None):
