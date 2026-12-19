@@ -90,3 +90,19 @@ def test_flicker_after_confirmed_does_not_reset():
     wm.update(t, (0.05, 0.0, 0.0), blob(1.7, 0.0), BODY)   # ... seen once more ...
     out = wm.update(t + 1.0, (0.6, 0.0, 0.0), wall(4.0), BODY)   # ... then lost for good
     assert len(out) and np.allclose(np.median(out[:, 0]), 1.1, atol=0.05)
+
+
+def test_seen_at_the_bumper_is_kept_at_once():
+    # run 02:35: the low object appeared only at the bumper for 3 scans after a clash
+    wm = WorldMemory()
+    for i in range(3):
+        wm.update(i * DT, (0.0, 0.0, 0.0), blob(0.38, 0.0), BODY)     # 7 cm past the front
+    out = wm.update(1.0, (-0.4, 0.0, 0.0), wall(4.0), BODY)            # backed off 0.4 m; gone from the scan
+    assert len(out) and np.allclose(np.median(out[:, 0]), 0.78, atol=0.05)
+
+
+def test_far_flicker_is_still_not_kept():
+    wm = WorldMemory()
+    for i in range(3):
+        wm.update(i * DT, (0.0, 0.0, 0.0), blob(1.5, 0.0), BODY)
+    assert len(wm.update(1.0, (0.0, 0.0, 0.0), np.zeros((0, 2)), BODY)) == 0

@@ -11,7 +11,10 @@ Robust to people moving about (operator: "robust to little human movements"):
 - a remembered cell is forgotten when the lidar now sees clearly past it (see_through m beyond) from at least as far
   as the nearest range it was ever seen at: someone walked away. A low object being approached is seen past only from
   closer than before, so it stays (the case above)
-- everything is forgotten keep_s after it was last seen, and nothing is ever put inside the rover's own outline."""
+- everything is forgotten keep_s after it was last seen, and nothing is ever put inside the rover's own outline.
+- anything seen within close_m of the body counts at once (run 02:35: the low object showed up only at the bumper,
+  for 3 scans, so it was never kept and the goal turn aimed straight back at it). Such a touched cell is not
+  cleared by seeing past it (backing off sees past a low object), only by keep_s."""
 import math
 
 import numpy as np
@@ -19,10 +22,11 @@ import numpy as np
 
 class WorldMemory:
     def __init__(self, cell=0.05, max_range=2.5, confirm_s=0.5, confirm_hits=6, gap_s=0.3, keep_s=10.0,
-                 see_through=0.3, beam_deg=1.5):
+                 see_through=0.3, beam_deg=1.5, close_m=0.15):
         self.cell, self.max_range, self.confirm_s, self.confirm_hits = cell, max_range, confirm_s, confirm_hits
         self.gap_s, self.keep_s, self.see_through, self.beam = gap_s, keep_s, see_through, math.radians(beam_deg)
-        self.cells = {}               # (i, j) -> [first_seen, last_seen, hits, nearest range seen]
+        self.close_m = close_m
+        self.cells = {}               # (i, j) -> [first_seen, last_seen, hits, nearest range seen, touched]
 
     def confirmed(self, e):
         return e[2] >= self.confirm_hits and e[1] - e[0] >= self.confirm_s
@@ -37,19 +41,24 @@ class WorldMemory:
         near = rng <= self.max_range
         wx = x + c * pts[near, 0] - s * pts[near, 1]
         wy = y + s * pts[near, 0] + c * pts[near, 1]
+        back_x, front_x, half_w, m = body
+        bx, by = pts[near, 0], pts[near, 1]
+        close = np.hypot(np.maximum(np.maximum(back_x - bx, bx - front_x), 0.0),
+                         np.maximum(np.abs(by) - half_w, 0.0)) < self.close_m
         seen = set()
-        for k, r in zip(zip(np.floor(wx / self.cell).astype(int).tolist(), np.floor(wy / self.cell).astype(int).tolist()),
-                        rng[near].tolist()):
+        for k, r, cl in zip(zip(np.floor(wx / self.cell).astype(int).tolist(), np.floor(wy / self.cell).astype(int).tolist()),
+                            rng[near].tolist(), close.tolist()):
             if k in seen:
                 continue
             seen.add(k)
             e = self.cells.get(k)
-            if e is None or (t - e[1] > self.gap_s and not self.confirmed(e)):
-                self.cells[k] = [t, t, 1, r]          # new, or back after a gap before it was static: start again
+            if cl and (e is None or not self.confirmed(e)):
+                self.cells[k] = [t - self.confirm_s, t, self.confirm_hits, r, True]   # touching distance: real, keep
+            elif e is None or (t - e[1] > self.gap_s and not self.confirmed(e)):
+                self.cells[k] = [t, t, 1, r, False]   # new, or back after a gap before it was static: start again
             else:
                 e[1], e[2], e[3] = t, e[2] + 1, min(e[3], r)
         ang = np.arctan2(pts[:, 1], pts[:, 0])
-        back_x, front_x, half_w, m = body
         out = []
         for k, e in list(self.cells.items()):
             if not self.confirmed(e):
@@ -68,7 +77,8 @@ class WorldMemory:
                 continue
             if back_x - m < rx < front_x + m and abs(ry) < half_w + m:
                 continue                              # under the rover: cannot be real
-            if r >= e[3] - 1e-6:                      # as far as (or further than) it was ever seen from
+            if not e[4] and r >= e[3] - 1e-6:         # as far as (or further than) it was ever seen from; a touched
+                                                      # cell is never cleared this way (backing off a low object)
                 beam = np.abs((ang - math.atan2(ry, rx) + math.pi) % (2 * math.pi) - math.pi) < self.beam
                 if beam.any() and rng[beam].min() >= r + self.see_through:
                     del self.cells[k]                 # seen clearly past it: it moved away

@@ -94,3 +94,4 @@ forward_avoid:
     wm_confirm_s: 0.5         # a 5 cm cell must be seen this long ...
     wm_confirm_hits: 6        # ... in at least this many scans (no gap over 0.3 s) to count as static
     wm_see_through: 0.3       # m: the lidar seeing this far past a remembered cell = it moved away
+    wm_warmup_s: 1.0          # with memory on: stand still this long after the first yalio pose (learn what is in view)

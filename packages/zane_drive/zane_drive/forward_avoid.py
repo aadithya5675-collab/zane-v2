@@ -56,7 +56,7 @@ class ForwardAvoid(Node):
                     'goal_m': 0.0, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
                     'goal_gain': 1.0, 'goal_max_w': 0.15, 'goal_near_m': 1.0, 'goal_slow_m': 1.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
-                    'wm_confirm_hits': 6, 'wm_see_through': 0.3}
+                    'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -107,6 +107,7 @@ class ForwardAvoid(Node):
                               confirm_hits=self.cfg['wm_confirm_hits'], keep_s=self.cfg['wm_keep_s'],
                               see_through=self.cfg['wm_see_through']) if self.cfg['world_memory'] else None
         self.wm_ahead = 0
+        self.odom_first_t = None
         if self.cfg['goal_m'] > 0.0 or self.wm is not None:
             # yalio's own pose: the EKF gets no gyro with stm:=true (no /imu/data), so its heading never changes
             self.create_subscription(Odometry, 'odom_yalio', self._on_odom, 10)
@@ -147,6 +148,8 @@ class ForwardAvoid(Node):
         return us / US_PER_MPS * (v / c['forward_speed'])   # keeps decide's steer-zone factor
 
     def _on_odom(self, m):
+        if self.odom_pose is None:
+            self.odom_first_t = self._now()
         q = m.pose.pose.orientation
         self.odom_pose = (m.pose.pose.position.x, m.pose.pose.position.y,
                           math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
@@ -337,6 +340,12 @@ class ForwardAvoid(Node):
                 self.get_logger().info(f'memory: {ahead} remembered points in the strip ahead' if ahead
                                        else 'memory: nothing remembered ahead')
             self.wm_ahead = ahead
+        if self.wm is not None and (self.odom_first_t is None or now - self.odom_first_t < c['wm_warmup_s']):
+            # stand still while the memory learns what is in view (run 02:35: it drove off the moment the first pose
+            # arrived, and the low object dropped out of the scan before it could be confirmed)
+            self.pub.publish(Twist())
+            self.last_v = 0.0
+            return
         plan_cfg = c
         if self.esc is not None and yaw is not None:
             plan_cfg = dict(c, reverse_enabled=False)    # tight spots go to the escape planner instead
