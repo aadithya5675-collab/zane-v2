@@ -27,7 +27,7 @@ from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import decide, find_gap, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
-from zane_drive.goal import at_goal, goal_step, heading_clear, wrap
+from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, wrap
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
@@ -53,7 +53,7 @@ class ForwardAvoid(Node):
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
                     'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0,
                     'goal_m': 0.0, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
-                    'goal_gain': 1.0, 'goal_max_w': 0.15, 'goal_near_m': 1.0}
+                    'goal_gain': 1.0, 'goal_max_w': 0.15, 'goal_near_m': 1.0, 'goal_slow_m': 1.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -246,7 +246,13 @@ class ForwardAvoid(Node):
                 self.pub.publish(Twist())                # goal reached: stay stopped
                 self.last_v = 0.0
                 return
-            if self.goal_start is None and self.stm_mode == 'A' and self.odom_pose is not None:
+            if self.goal_start is None:
+                if self.stm_mode != 'A' or self.odom_pose is None:
+                    # hold still until the start pose is known (run 02:08: it drove 0.51 m before the first yalio pose
+                    # reached this node, so the goal was set from there)
+                    self.pub.publish(Twist())
+                    self.last_v = 0.0
+                    return
                 self.goal_start = self.odom_pose         # where AUTO started: the goal is goal_m along this heading
                 self.get_logger().info(f"goal: {self.cfg['goal_m']:.2f} m ahead of ({self.goal_start[0]:.2f}, "
                                        f"{self.goal_start[1]:.2f}) heading {math.degrees(self.goal_start[2]):+.0f} deg")
@@ -388,6 +394,9 @@ class ForwardAvoid(Node):
                 return
         if self.planner is not None:
             v = self._plan_speed(m, r, a, all_pts, v)
+        if self.goal_start is not None and self.odom_pose is not None and v > 0.0 \
+                and goal_distance(self.odom_pose, self.goal_start, c) < c['goal_slow_m']:
+            v = min(v, c['min_us'] / US_PER_MPS)         # last metre at the slowest speed (run 02:08: 0.63 m/s, +0.29 m)
         self.last_v = v
         if self.esc is not None and yaw is not None:
             if v > 0.0:

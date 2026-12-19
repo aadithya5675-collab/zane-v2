@@ -22,6 +22,11 @@ def _goal(start, cfg):
     return sx + cfg['goal_m'] * math.cos(sth), sy + cfg['goal_m'] * math.sin(sth)
 
 
+def goal_distance(pose, start, cfg):
+    gx, gy = _goal(start, cfg)
+    return math.hypot(gx - pose[0], gy - pose[1])
+
+
 def at_goal(pose, start, cfg):
     """Within goal_tol of the goal point, or past the goal line (the line through it, square to the start heading)."""
     gx, gy = _goal(start, cfg)

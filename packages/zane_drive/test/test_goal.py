@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from zane_drive.goal import at_goal, goal_step, heading_clear
+from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear
 
 CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54, 'body_margin': 0.0,
        'pivot_margin': 0.03, 'stop_distance': 0.60, 'steer_distance': 0.60, 'step_deg': 5.0,
@@ -52,3 +52,8 @@ def test_start_heading_is_used():
     start = (1.0, 1.0, math.pi / 2)                          # started facing +y
     assert goal_step((1.0, 3.0, math.pi / 2), start, NONE, CFG) == ('steer', 0.0)
     assert at_goal((1.0, 6.8), start, CFG) and not at_goal((1.0, 6.7), start, CFG)
+
+
+def test_goal_distance():
+    assert math.isclose(goal_distance((4.8, 0.0), START, CFG), 1.0)
+    assert math.isclose(goal_distance((1.0, 2.0), (1.0, 0.0, math.pi / 2), CFG), 3.8)
