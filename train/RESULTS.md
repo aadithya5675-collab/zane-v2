@@ -1,3 +1,22 @@
+# da3_eval: Depth Anything 3 vs the current recipe — 2026-12-20
+
+Script `da3_eval.py` (reviewed by GPT-6.3 Astra via Codex: 4 bugs fixed before running), tables `out/da3/tables.md`.
+Same sets, labels and cells as ft4 (n: median abs error m / d<1.25 / share read >10 % too far).
+Models: DA3METRIC-LARGE (teacher candidate) and DA3-SMALL (Pi candidate), both Apache-2.0 (DA3-LARGE and MoGe-2 are
+non-commercial, not used).
+
+**Verdict: nothing beats the current recipe on the held-out runs.** DA3METRIC-LARGE raw (depth x focal / 300) reads
+2-3x too far on the outdoor runs (95-100 % unsafe) but close on lab / bricks — its scale swings with the scene. The
+ground 'scale' fit (tuned for DAv2) fails for DA3 beyond 2 m (d<1.25 0.00-0.04). DA3-SMALL + ground fit is the one
+good sign: lab < 1 m 0.04 / 0.81 (current 0.12 / 0.47), 1-2 m 0.15 / 0.92 (current 0.40 / 0.39); outdoors < 2 m about
+equal. Next: DA3 scale anchored on the frame's own lidar points (fit on half, score on the other half).
+
+| held | current recipe | 51: 0.07 / 0.76 / 39% | 96: 0.39 / 0.33 / 4% | 824: 0.73 / 0.44 / 11% |
+| held | DA3METRIC-LARGE raw | 51: 1.12 / 0.00 / 100% | 96: 1.05 / 0.06 / 95% | 824: 1.61 / 0.25 / 97% |
+| held | DA3-SMALL + ground scale fit | 51: 0.07 / 0.71 / 33% | 96: 0.44 / 0.29 / 3% | 824: 1.68 / 0.04 / 0% |
+| lab | current recipe | 617: 0.12 / 0.47 / 29% | 645: 0.40 / 0.39 / 2% | 220: 0.63 / 0.35 / 10% |
+| lab | DA3-SMALL + ground scale fit (92 % scored) | 462: 0.04 / 0.81 / 16% | 645: 0.15 / 0.92 / 1% | 220: 0.66 / 0.41 / 2% |
+
 # ft4: calibration check, IMU pitch, and a lidar + pseudo-label fine-tune — 2026-12-17 afternoon
 
 Script: `ft4.py` (stages in its header). Everything else: `out/ft4/` (`DEPLOY.md`, `tables.md`, `variants.md`, `train_*.txt`,
