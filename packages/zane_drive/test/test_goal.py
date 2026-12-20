@@ -153,3 +153,15 @@ def test_no_detour_when_nothing_is_clear():
     from zane_drive.goal import best_heading
     ring = np.column_stack((0.7 * np.cos(np.linspace(0, 2 * np.pi, 120)), 0.7 * np.sin(np.linspace(0, 2 * np.pi, 120))))
     assert best_heading(ring, CFG, 1.0, 1.2) is None
+
+
+def test_drop_short_legs():
+    from zane_drive.goal import drop_short_legs
+    # run 04:03 retrace: ... (5.27,-3.02) -> (5.55,-0.56) -> (5.46,-0.27) [0.3 m] -> (3.68,-0.93) ...
+    path = [(5.48, -4.55), (5.27, -3.02), (5.55, -0.56), (5.46, -0.27), (3.68, -0.93), (2.10, -0.53), (1.26, -0.05),
+            (0.0, 0.0)]
+    out = drop_short_legs(path, 0.6)
+    legs = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(out, out[1:])]
+    assert out[0] == path[0] and out[-1] == (0.0, 0.0) and min(legs) >= 0.6
+    assert (5.46, -0.27) not in out and len(out) == len(path) - 1
+    assert drop_short_legs([(0, 0), (1, 0), (1.2, 0)], 0.6) == [(0, 0), (1.2, 0)]   # last kept, corner before it goes
