@@ -1,0 +1,31 @@
+CONTEXT (December 2026). Research only - no code, but concrete, implementable recommendations.
+Rover: 4-wheel skid steer, 0.85 x 0.48 m outline (lidar near the front, bucket at the back), no wheel encoders, loose
+sand arena (university lunar-excavation-style competition). Raspberry Pi 5, ROS 2 Jazzy. STM32 drives the ESCs with an
+MPU6050 gyro: heading hold when commanded yaw rate is 0, yaw-rate PID otherwise (tracks small rates poorly; 0.3 rad/s
+works), turn-by-angle on request. Wheels stop turning below ~80 us pulse offset (cruise 178-230 us, slowest planner
+speed 110 us ~0.22 m/s). 2D lidar RPLIDAR A2M8, 13 Hz, 27 cm high (cannot see objects lower than ~25 cm near the
+rover). Odometry: yalio PL-ICP scan matching. Rules: arena walls may NOT be used for localization, no markers; start
+pose known by placement.
+Software (the base is fixed; only targeted fixes/enhancements are allowed):
+- forward_avoid: reactive planner per scan: a body-width strip ahead; stop zone 0.6 m past the bumper -> turn on the
+  spot (STM32 turn-by-angle) to the nearest gap the outline can sweep into; steer zone 0.6-1.2 m -> curve away at a
+  fixed 0.3 rad/s; side margin 0 (operator choice: tight gaps must stay passable); escape planner for tight spots
+  (reverse arcs, pivots on a 4x4 m local grid); variable speed planner; Nav2 collision_monitor (FootprintApproach on
+  the exact outline) between planner and drive.
+- world memory: static obstacles kept in yalio's frame for 10 s (covers low objects that drop out of the scan).
+- route mode: waypoints in the start frame; per leg arrival = within 5 cm or past the line through the waypoint;
+  at a waypoint: hold if asked, turn on the spot to face the next leg; corners <=20 deg passed without stopping,
+  20-75 deg curved at 0.28 m/s / 0.45 rad/s if clear; heading corrections at 0.35 rad/s when > 4 deg off; braking
+  curve; detour to the clear heading nearest the goal; wrong-way guard; 'back' = retrace the driven path:
+  breadcrumbs every 0.3 m (loops cut), Douglas-Peucker (10 cm) to corners, driven in reverse as waypoints.
+Latest AUTO run: 5.5 m, 90 deg right, 4.5 m, hold 5 s, retrace back: ended 4 cm from the start, heading +6 deg, 102 s,
+no contact. Three hesitations:
+A) passing a box 4 cm off the side, the planner was slow (0.07) and the collision monitor scaled it down further, so
+   pulses fell under the 80 us wheel minimum; the rover crept to a stall; 'not moving' triggered escape.
+B) the retrace path had a 0.3 m leg (a jog left by a turn-on-the-spot on the way out, where the rover also coasts
+   forward ~5-30 cm); the rover started a corner curve, hit the next waypoint a few cm later, stopped and pivoted 114
+   deg, then the leftover curve ended oddly.
+C) on the way back past obstacles: the avoider curved at 0.3 rad/s at very low speed (inner wheel 27-60 us, nearly
+   pivoting) for ~5 s; a waypoint was passed without stopping because the corner between legs was <= 20 deg although
+   the rover itself was 49 deg off the next leg; the goal turn then boxed it in (obstacles 7-13 cm on the side) and
+   escape reversed twice.
