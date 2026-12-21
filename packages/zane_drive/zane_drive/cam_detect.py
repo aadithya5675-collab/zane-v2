@@ -9,8 +9,8 @@ Steps (all thresholds in CFG, tuned run by run like the lidar was):
  2. Row profile: the model's floor reads progressively short with distance (measured), so divide Z by the median
     Z/Zground of each row (over 9 sectors, smoothed). Gates reject frames where the ground itself looks wrong.
  3. Height above ground H = h - Z*down; local height = H minus the row-sector median (the ground beside it).
- 4. Rocks: local height >= rock_h, components, a steep face in >= face_cols columns; placed at the ground-contact
-    point (the component's lowest row), never farther than its depth.
+ 4. Rocks: local height >= rock_h, components, followed down to their foot (= their distance); real if the face is steep
+    (slope >= face_slope) or the depth leaps by top_jump just above the top (the camera sees past it; sand bumps don't).
  5. Craters: local height <= -crater_h, components, confirmed by a depth jump or a dark interior; placed as a no-go
     patch from the near rim -0.15 m to +0.55 m, width +-0.10 m (the bottom is often hidden).
 """
@@ -23,11 +23,12 @@ CFG = {
     'h': 0.24, 'pitch_deg': 14.0, 'cam_x': 0.23,         # camera in base_link: x, height; pitch nose DOWN (+)
     'fx': 982.0, 'cx': 768.0, 'cy': 452.0, 'full_w': 1536, 'full_h': 864,
     # row profile + frame gates
-    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'ratio_near': 0.80, 'ratio_far': 0.60, 'ratio_max': 1.6, 'min_sectors': 5, 'min_seen': 1.0,
+    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'prof_lo_x': (0.6, 1.1, 1.8), 'prof_lo': (0.92, 0.84, 0.62), 'ratio_max': 1.6, 'side_max': 0.03, 'min_sectors': 5,
     'near_x': (0.35, 0.8), 'near_ratio_ok': (0.80, 1.20), 'near_mad_h': 0.025,   # GPT-6.3 review gates
     # rocks
     'rock_h': 0.045, 'rock_x': (0.30, 1.6), 'rock_area': 35, 'rock_wh': 5, 'rock_p90': 0.06,
-    'face_dh': 0.04, 'face_dx': 0.08, 'face_rows': (4, 16), 'face_cols': 4,
+    'rock_p90_jump': 0.05, 'foot_h': 0.012, 'foot_rows': 30, 'face_dh': 0.04, 'face_slope': 0.5, 'face_cols': 4, 'face_share': 0.25,
+    'jump_rows': 5, 'top_jump': 0.15,
     # craters
     'crater_h': 0.04, 'crater_x': (0.35, 1.3), 'crater_area': 45, 'crater_w_px': 12, 'crater_deep_px': 10,
     'crater_deep_h': 0.06, 'crater_w_m': (0.15, 0.85), 'jump_m': 0.12, 'jump_cols': 6,
@@ -87,29 +88,30 @@ def row_profile(Z, g, cfg=CFG):
         prof[rows[enough]] = np.nanmedian(med[enough], axis=1)
     ok_rows = np.isfinite(prof)
     if ok_rows.sum() < 10:
-        return None, {'reason': 'no ground rows'}
+        return None, {'reason': 'no ground rows'}, None
     idx = np.arange(H)
     prof = np.interp(idx, idx[ok_rows], prof[ok_rows]).astype(np.float32)
     k = cfg['prof_smooth']
     prof = np.convolve(np.pad(prof, k // 2, mode='edge'), np.ones(k) / k, 'valid')[:H].astype(np.float32)
-    # from the bumper outwards: the ground is trusted up to the first row whose correction is out of range (furniture /
-    # a wall across the far rows must not reject a readable near floor, live test 2026-12-22); x_seen = that distance
-    # lower limit 0.80 to 1.1 m, falling to 0.60 at 1.8 m (real floors: >= 0.94 at 1.1 m, >= 0.74 at 1.8 m). Lower = something
-    # spans the whole width (a ledge, a wall), which this correction would otherwise hide
-    lo_ok = np.interp(g.Xg[:, W // 2], (1.1, 1.8), (cfg['ratio_near'], cfg['ratio_far']))
-    bad = [r for r in rows[::-1] if not lo_ok[r] <= prof[r] <= cfg['ratio_max']]
-    x_seen = float(g.Xg[bad[0], W // 2]) if bad else float(g.Xg[rows[0], W // 2])
-    used = prof[rows][g.Xg[rows, W // 2] < x_seen] if bad else prof[rows]
-    if not len(used) or x_seen < cfg['min_seen']:
-        return None, {'reason': 'ground readable to only %.1f m' % x_seen, 'x_seen': x_seen}
+    # The correction may only bend as far as real floors do (>= 0.94 at 1.1 m, >= 0.74 at 1.8 m, less a margin). Lower means
+    # something wide stands there: with the limit it comes out raised, i.e. as an obstacle, not as unreadable ground
+    # (live 2026-12-22: a cabinet over half the view at 0.5 m made every frame invalid and would have frozen the rover).
+    lo = np.interp(g.Xg[:, W // 2], cfg['prof_lo_x'], cfg['prof_lo'])
+    wide = [r for r in rows[::-1] if prof[r] < lo[r]]
+    wide_rows = prof < lo
+    prof = np.maximum(prof, lo).astype(np.float32)
+    used = prof[rows]
+    if used.max() > cfg['ratio_max']:
+        return None, {'reason': 'ground reads too far'}, None
     nlo, nhi = cfg['near_x']
     near = rows[(g.Xg[rows, W // 2] >= nlo) & (g.Xg[rows, W // 2] <= nhi)]
     near_ratio = float(np.median(ratio[near][:, e:W - e])) if len(near) else float('nan')
-    st = {'ratio_min': float(used.min()), 'ratio_max': float(used.max()), 'near_ratio': near_ratio, 'x_seen': x_seen}
+    st = {'ratio_min': float(used.min()), 'ratio_max': float(used.max()), 'near_ratio': near_ratio,
+          'wide_at': float(g.Xg[wide[0], W // 2]) if wide else None}
     if not (cfg['near_ratio_ok'][0] <= near_ratio <= cfg['near_ratio_ok'][1]):
         st['reason'] = 'near ground scale wrong'
-        return None, st
-    return prof, st
+        return None, st, None
+    return prof, st, wide_rows
 
 
 def _side_ground(Hm, valid, cfg):
@@ -124,14 +126,15 @@ def _side_ground(Hm, valid, cfg):
     for k in range(n):
         lo, hi = cfg['side_strips']
         side = [j for j in list(range(k - hi, k - lo + 1)) + list(range(k + lo, k + hi + 1)) if 0 <= j < n]
-        out[good, k * sw:(k + 1) * sw] = np.median(med[:, side], axis=1)[:, None]
+        # beside a wide object the strips are the object: ground cannot be side_max above / below the plane
+        out[good, k * sw:(k + 1) * sw] = np.clip(np.median(med[:, side], axis=1), -cfg['side_max'], cfg['side_max'])[:, None]
     out[:, n * sw:] = out[:, n * sw - 1:n * sw]
     return out
 
 
 def detect(Z, bgr, g, cfg=CFG):
     """-> (points Nx2 base_link, kinds list, status dict, debug dict). status['ok'] False = do not trust this frame."""
-    prof, st = row_profile(Z, g, cfg)
+    prof, st, wide_rows = row_profile(Z, g, cfg)
     if prof is None:
         return np.zeros((0, 2)), [], dict(st, ok=False), {}
     Zc = Z / prof[:, None]
@@ -139,7 +142,9 @@ def detect(Z, bgr, g, cfg=CFG):
     Hm = cfg['h'] - Zc * g.down
     Hm = cv2.medianBlur(Hm.astype(np.float32), 3)
     valid = np.isfinite(Zc) & (g.down > 1e-3)
-    Hl = Hm - _side_ground(Hm, valid, cfg)
+    side = _side_ground(Hm, valid, cfg)
+    side[wide_rows] = np.minimum(side[wide_rows], 0.0)       # the object spans these rows: nothing beside it is ground
+    Hl = Hm - side
     W = Z.shape[1]
     near = (g.Xg[:, W // 2] >= cfg['near_x'][0]) & (g.Xg[:, W // 2] <= cfg['near_x'][1])
     mad = float(np.median(np.abs(Hl[near]))) if near.any() else 1.0
@@ -149,7 +154,7 @@ def detect(Z, bgr, g, cfg=CFG):
     pts, kinds = [], []
     k3 = np.ones((3, 3), np.uint8)
     # ---- rocks
-    pos = (Hl >= cfg['rock_h']) & (X >= cfg['rock_x'][0]) & (X <= min(cfg['rock_x'][1], st['x_seen'])) & valid
+    pos = (Hl >= cfg['rock_h']) & (X >= cfg['rock_x'][0]) & (X <= cfg['rock_x'][1]) & valid
     pos = cv2.morphologyEx(cv2.morphologyEx(pos.astype(np.uint8), cv2.MORPH_OPEN, k3), cv2.MORPH_CLOSE,
                            np.ones((3, 5), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(pos, connectivity=8)
@@ -159,37 +164,35 @@ def detect(Z, bgr, g, cfg=CFG):
         if area < cfg['rock_area'] or w < cfg['rock_wh'] or h < cfg['rock_wh']:
             continue
         m = lab == i
-        if np.percentile(Hl[m], 90) < cfg['rock_p90']:
-            continue
-        face = 0
-        r0, r1 = cfg['face_rows']
+        peak = float(np.percentile(Hl[m], 90))
+        cols, steep, jump = [], 0, 0
         for u in range(x0, x0 + w):
             vs = np.where(m[:, u])[0]
             if len(vs) == 0:
                 continue
-            vb = vs.max()                                   # lowest pixel of the rock in this column
-            for dv in range(r0, r1 + 1):
-                vt = vb - dv
-                if vt < 0:
-                    break
-                if Hl[vt, u] - Hl[min(vb + 2, g.H - 1), u] >= cfg['face_dh'] and \
-                        abs(X[vt, u] - X[min(vb + 2, g.H - 1), u]) <= cfg['face_dx']:
-                    face += 1
-                    break
-        if face < cfg['face_cols']:
+            top, foot = int(vs.min()), int(vs.max())
+            end = min(foot + cfg['foot_rows'], g.H - 1)
+            while foot < end and Hl[foot, u] > cfg['foot_h']:   # down to where it stands on the ground: its real distance
+                foot += 1
+            cols.append((u, foot))
+            hi = top + int(np.argmax(Hl[top:foot + 1, u]))
+            steep += Hl[hi, u] - Hl[foot, u] >= cfg['face_dh'] and \
+                Hl[hi, u] - Hl[foot, u] >= cfg['face_slope'] * (X[hi, u] - X[foot, u])
+            up = max(top - cfg['jump_rows'], 0)                 # the camera sees past its top: the depth leaps
+            jump += (X[up, u] - X[top, u]) - (min(g.Xg[up, u], 9.0) - g.Xg[top, u]) >= cfg['top_jump']
+        need = max(cfg['face_cols'], cfg['face_share'] * len(cols))
+        if not ((peak >= cfg['rock_p90'] and steep >= need) or (peak >= cfg['rock_p90_jump'] and jump >= need)):
             continue
         rocks += 1
         x_depth = float(np.percentile(X[m], 15))
-        for u in range(x0, x0 + w):
-            vs = np.where(m[:, u])[0]
-            if len(vs) == 0:
-                continue
-            vb = min(vs.max() + 2, g.H - 1)                 # ground contact just below the rock
+        if wide_rows[y0:y0 + h].mean() > 0.3:               # spans the view: the row correction pushed it away, use the raw
+            x_depth = min(x_depth, float(np.percentile((Z * g.forward)[m], 15)))      # depth (reads short = safe side)
+        for u, vb in cols:
             xc = min(float(g.Xg[vb, u]), x_depth)
             pts.append((xc + cfg['cam_x'], -g.a[vb, u] * xc / max(float(g.forward[vb, u]), 1e-3)))
             kinds.append('rock')
     # ---- craters
-    neg = (Hl <= -cfg['crater_h']) & (g.Xg >= cfg['crater_x'][0]) & (g.Xg <= min(cfg['crater_x'][1], st['x_seen'])) & valid
+    neg = (Hl <= -cfg['crater_h']) & (g.Xg >= cfg['crater_x'][0]) & (g.Xg <= cfg['crater_x'][1]) & valid
     neg = cv2.morphologyEx(cv2.morphologyEx(neg.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 5), np.uint8)),
                            cv2.MORPH_OPEN, k3)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
@@ -251,7 +254,7 @@ def overlay(bgr, dbg, st):
         img[dbg['neg'].astype(bool)] = (255, 80, 0)
         img[dbg['pos'].astype(bool)] = (0, 0, 255)
     txt = (f"ok rocks {st.get('rocks', 0)} craters {st.get('craters', 0)} near {st.get('near_ratio', 0):.2f} "
-           f"mad {st.get('near_mad_h', 0) * 100:.1f}cm sees {st.get('x_seen', 0):.1f}m") if st.get('ok') else f"INVALID: {st.get('reason')}"
+           f"mad {st.get('near_mad_h', 0) * 100:.1f}cm" + (f" wide {st['wide_at']:.1f}m" if st.get('wide_at') else '')) if st.get('ok') else f"INVALID: {st.get('reason')}"
     cv2.putText(img, txt, (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 3)
     cv2.putText(img, txt, (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
     return img

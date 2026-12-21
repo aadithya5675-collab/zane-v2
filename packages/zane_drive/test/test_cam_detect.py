@@ -65,15 +65,17 @@ def test_bad_scale_frame_rejected():
     assert not st['ok']
 
 
-def test_wall_across_the_far_rows_keeps_the_near_floor():
-    # live test 2026-12-22: furniture behind 1.4 m rejected whole frames. Rock at 0.8 m must still be found.
-    scene = lambda x, y: np.where((x >= 1.4) & (np.abs(y) <= 3), 1.0,
-                                  np.where((x >= 0.8) & (x <= 0.92) & (np.abs(y) <= 0.075), 0.10, 0.0))
-    Z, g = render(scene, bias=0.0)
-    pts, kinds, st, _ = detect(Z, sand(), g)
-    assert st['ok'] and st['rocks'] >= 1 and 1.0 <= st['x_seen'] <= 1.8, st
-    Z, g = render(lambda x, y: np.where(x >= 0.7, 1.0, 0.0), bias=0.0)   # wall at 0.7 m: not enough ground
-    assert not detect(Z, sand(), g)[2]['ok']
+def test_wide_things_are_obstacles_not_ground():
+    # live 2026-12-22: furniture over most of the view made frames invalid (= the rover freezes)
+    rock_and_wall = lambda x, y: np.where(x >= 1.4, 1.0, np.where((x >= 0.8) & (x <= 0.92) & (np.abs(y) <= 0.075), 0.10, 0.0))
+    ledge = lambda x, y: np.where((x >= 0.8) & (x <= 1.1), 0.12, 0.0)               # full width, 12 cm: under the lidar
+    cabinet = lambda x, y: np.where((x >= 0.5) & (y <= 0.05), 1.0, 0.0)             # right half, close
+    for scene, at in ((rock_and_wall, 0.8), (ledge, 0.8), (cabinet, 0.5)):
+        for bias in (0.0, 0.15):
+            Z, g = render(scene, bias=bias)
+            pts, kinds, st, _ = detect(Z, sand(), g)
+            assert st['ok'] and st['rocks'] >= 1, (at, bias, st)
+            assert at - 0.2 <= pts[:, 0].min() - CFG['cam_x'] <= at + 0.05, (at, bias, pts[:, 0].min() - CFG['cam_x'])
 
 
 def test_tuning_file(tmp_path=None):
