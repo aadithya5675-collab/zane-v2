@@ -79,6 +79,7 @@ forward_avoid:
     # goal mode (operator 2026-12-20, zane_drive/goal.py): goal_m comes from run.launch.py goal:=<m> (0 = off). The start
     # pose is yalio's pose (/odom_yalio) when AUTO starts; only used while the way ahead is clear
     # route (operator 2026-12-20): run.launch.py route:='x,y[,hold_s];...' waypoints in the start frame (x ahead, y left);
+    # a third field E / D instead of hold_s: EXCAVATE / DUMP there (bucket routine on the STM32, operator 2026-12-22);
     # at each it turns to face the next leg (the last: the start heading). goal:=X is the same as route:='X,0'
     # a last route step 'back' retraces the driven path (crumbs every 0.3 m, loops cut) simplified to corners:
     back_tol: 0.10            # m: corners kept so the simplified path stays within this of the driven one

@@ -162,3 +162,12 @@ def test_goal_turn_margin_covers_overshoot():
     assert heading_clear(box, CFG, 0.0, 1.2)
     assert clear_with_margin(box, dict(CFG, goal_margin_deg=0.0), 0.0, 1.2)
     assert not clear_with_margin(box, dict(CFG, goal_margin_deg=5.0), math.radians(1.0), 1.2)
+
+
+def test_route_bucket_actions_parse():
+    from zane_drive.forward_avoid import ForwardAvoid
+    route, actions = ForwardAvoid._parse_route('5.5,0,E;5.5,-4.5,d;back')
+    assert route == [(5.5, 0.0, 0.0), (5.5, -4.5, 0.0), ('back',)]
+    assert actions == {0: 'EXCAVATE', 1: 'DUMP'}
+    route, actions = ForwardAvoid._parse_route('5.5,0;5.5,-4.5,5;back')
+    assert route[1] == (5.5, -4.5, 5.0) and actions == {}

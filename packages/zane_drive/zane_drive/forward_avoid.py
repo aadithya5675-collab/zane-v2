@@ -12,6 +12,8 @@ Goal / route mode (operator 2026-12-20, off when goal_m is 0 and route is empty)
 frame of where AUTO started (x ahead, y left; route 'x,y[,hold_s];...', goal_m X = route 'X,0'), using yalio's pose
 (/odom_yalio). At each waypoint: hold if asked, turn to face the next leg (the last one: the start heading), go on.
 A last step 'back' retraces the path it actually drove (breadcrumbs, loops cut, simplified to corners) to the start.
+A waypoint 'x,y,E' / 'x,y,D' (operator 2026-12-22) stops there and runs the bucket's EXCAVATE / DUMP routine on the
+STM32 (/bucket_cmd -> /bucket_done) instead of a hold, then turns on; a failed routine ends the route.
 zane_drive.goal steers only while decide() says the way ahead is clear."""
 import math
 from collections import deque
@@ -113,7 +115,11 @@ class ForwardAvoid(Node):
         self.pose_t = None
         self.move = None              # escape drive / reverse running: (start xy, distance, give-up time, v, w)
         self.odom_pose, self.goal_start, self.goal_done, self.goal_aligned = None, None, False, False
-        self.route = self._parse_route(self.cfg['route']) or ([(self.cfg['goal_m'], 0.0, 0.0)] if self.cfg['goal_m'] > 0 else [])
+        self.route, self.actions = self._parse_route(self.cfg['route'])
+        self.route = self.route or ([(self.cfg['goal_m'], 0.0, 0.0)] if self.cfg['goal_m'] > 0 else [])
+        self.bucket_state, self.bucket_t = None, 0.0   # None | 'running' | 'done' for the current waypoint's action
+        self.bucket_pub = self.create_publisher(String, 'bucket_cmd', 10)
+        self.create_subscription(String, 'bucket_done', self._on_bucket_done, 10)
         self.leg, self.hold_until, self.arrived = 0, None, False
         self.still_since, self.correcting, self.blend, self.waiting_still = None, False, None, False
         self.snap_ref, self.pose_fix, self.snap_tries = None, None, 0
@@ -168,8 +174,9 @@ class ForwardAvoid(Node):
     @staticmethod
     def _parse_route(text):
         """'5.8,0;5.8,-4,5;0,0' -> [(5.8, 0, 0), (5.8, -4, 5), (0, 0, 0)]: x ahead, y left of the start, hold s.
-        A last 'back' -> ('back',): retrace the driven path to the start."""
-        out = []
+        A last 'back' -> ('back',): retrace the driven path to the start. A third field E / D instead of the hold:
+        excavate / dump there. Returns (waypoints, {waypoint index: 'EXCAVATE' | 'DUMP'})."""
+        out, actions = [], {}
         parts = [q for q in text.replace(' ', '').split(';') if q]
         for i, part in enumerate(parts):
             if part.lower() == 'back':
@@ -178,11 +185,26 @@ class ForwardAvoid(Node):
                 out.append(('back',))
                 continue
             if part:
-                v = [float(f) for f in part.split(',')]
+                f = part.split(',')
+                if len(f) == 3 and f[2].upper() in ('E', 'D'):
+                    actions[len(out)] = {'E': 'EXCAVATE', 'D': 'DUMP'}[f[2].upper()]
+                    f[2] = '0'
+                v = [float(x) for x in f]
                 if len(v) not in (2, 3):
-                    raise ValueError(f'route waypoint {part!r}: want x,y or x,y,hold_s')
+                    raise ValueError(f'route waypoint {part!r}: want x,y or x,y,hold_s or x,y,E|D')
                 out.append((v[0], v[1], v[2] if len(v) == 3 else 0.0))
-        return out
+        return out, actions
+
+    def _stops_at(self, i):
+        """Waypoint i is a full stop (hold or bucket action): no passing, blending or blend-speed braking there."""
+        return self.route[i][2] > 0.0 or i in self.actions
+
+    def _on_bucket_done(self, m):
+        if self.bucket_state != 'running':
+            return
+        ok = m.data.split()[-1] == 'OK'
+        self.bucket_state = 'done' if ok else 'failed'
+        (self.get_logger().info if ok else self.get_logger().error)(f'route: bucket {m.data}')
 
     def _leg(self):
         """Current leg (a, b) in the odometry frame: a = previous waypoint (the start for the first)."""
@@ -208,6 +230,7 @@ class ForwardAvoid(Node):
     def _next_leg(self):
         self.commit_xy = None
         self.leg, self.goal_aligned, self.hold_until, self.arrived = self.leg + 1, False, None, False
+        self.bucket_state = None
         self.correcting = False
         self._reset_stuck()
 
@@ -369,7 +392,8 @@ class ForwardAvoid(Node):
                                        f"{math.degrees(self.goal_start[2]):+.0f} deg: " +
                                        ' -> '.join('back the way it came' if w == ('back',) else
                                                    f'({w[0]:g}, {w[1]:g})' + (f' hold {w[2]:g} s' if w[2] else '')
-                                                   for w in self.route))
+                                                   + (f' {self.actions[i]}' if i in self.actions else '')
+                                                   for i, w in enumerate(self.route)))
                 if self.crumbs is not None:
                     self.crumbs.append(tuple(self.goal_start[:2]))
         try:   # at the scan's own time (static TF, but the right habit: research item 1)
@@ -421,13 +445,26 @@ class ForwardAvoid(Node):
             else:
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
                 target, what = leg_heading(lb, nxt), 'the next leg'
-                if hold == 0.0 and corner_kind(la, lb, nxt, c)[0] == 'pass':
+                if not self._stops_at(self.leg) and corner_kind(la, lb, nxt, c)[0] == 'pass':
                     self.get_logger().info(f'route: passing waypoint {self.leg + 1} '
                                            f'({math.degrees(wrap(target - rp[2])):+.0f} deg, no stop)')
                     self._next_leg()
                     return
             self.pub.publish(Twist())
             self.last_v = 0.0
+            act = self.actions.get(self.leg)
+            if act is not None and self.bucket_state != 'done':
+                if self.bucket_state == 'failed' or (self.bucket_state == 'running' and now - self.bucket_t > 75.0):
+                    self.goal_done = True                # don't drive on with the bucket in an unknown state
+                    self.get_logger().error(f'route: stopped at waypoint {self.leg + 1}: {act} did not finish')
+                    return
+                if self.bucket_state is None:
+                    if self.stm_mode != 'A' or not self._still(now):
+                        return                           # stand still first: the routine drives on its own
+                    self.bucket_state, self.bucket_t = 'running', now
+                    self.bucket_pub.publish(String(data=act))
+                    self.get_logger().info(f'route: at waypoint {self.leg + 1}, {act}')
+                return                                   # running: the STM32 owns the drive until /bucket_done
             if hold > 0.0 and self.hold_until is None:
                 self.hold_until = now + hold
                 self.get_logger().info(f'route: at waypoint {self.leg + 1}, holding {hold:g} s')
@@ -518,7 +555,7 @@ class ForwardAvoid(Node):
                     self._blend_cmd(sign)
                     return
             elif self.leg < len(self.route) - 1 and self.route[self.leg + 1] != ('back',) \
-                    and self.route[self.leg][2] == 0.0 and self.turn_pending_since is None:
+                    and not self._stops_at(self.leg) and self.turn_pending_since is None:
                 la, lb = self._leg()
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
                 kind, d = corner_kind(la, lb, nxt, c)
@@ -654,7 +691,7 @@ class ForwardAvoid(Node):
             # corners only down to blend_v
             la, lb = self._leg()
             floor = c['min_us'] * c['mps_per_us']
-            if self.leg < len(self.route) - 1 and self.route[self.leg + 1] != ('back',) and self.route[self.leg][2] == 0.0 \
+            if self.leg < len(self.route) - 1 and self.route[self.leg + 1] != ('back',) and not self._stops_at(self.leg) \
                     and corner_kind(la, lb, to_odom(self.goal_start, self.route[self.leg + 1][:2]), c)[0] != 'stop':
                 floor = max(floor, c['blend_v'])
             cap = brake_speed(goal_distance(self._rpose(), lb), max(self.real_speed, 0.0), c, floor)
