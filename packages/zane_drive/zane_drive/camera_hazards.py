@@ -87,8 +87,8 @@ class CameraHazards(Node):
         so = ort.SessionOptions()
         so.intra_op_num_threads, so.inter_op_num_threads = c['threads'], 1
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        # its 2 threads stay awake between operators: sleeping there lets the 'ondemand' governor drop to 1.5 GHz
-        # (beside the running stack 823 -> 782 ms; alone 625 ms)
+        # its 2 threads stay awake between operators (beside the running stack 823 -> 782 ms). The rest of the live slow-down
+        # (631 ms alone) is every other program a little (memory shared), not the clock: 'performance' and own cores gain nothing
         so.add_session_config_entry('session.intra_op.allow_spinning', '1')
         self.sess = ort.InferenceSession(c['model'], so, providers=['CPUExecutionProvider'])
         self.inp = self.sess.get_inputs()[0].name
