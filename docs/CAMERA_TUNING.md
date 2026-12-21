@@ -11,7 +11,7 @@ One change per run. Plan from Fable 5.2 (advisor), numbers from GPT-6.3 / agy (d
 
 | Step | Do | Look at | Change |
 |---|---|---|---|
-| A | motors off, bare sand, `bash ~/zane-v2/bench/cam_check.sh` | usable >= 90 %, no rocks / craters | "near ground not flat": `near_mad_h` 0.04. "ground fit rejected": tell Claude (`min_inliers`) |
+| A | motors off, bare sand, `bash ~/zane-v2/bench/cam_check.sh` | usable >= 90 %, no rocks / craters | "near ground not flat": `near_mad_h` 0.04. "ground readable to only 0.9 m" on open sand: `ratio_near` 0.7 (right when something spans the whole view). "ground fit rejected": tell Claude (`min_inliers`) |
 | B | motors off: 10 cm rock at 0.6 / 1.0 / 1.4 m from the bumper, then a dug crater, then the rover's shadow | logged "nearest" - 0.31 = tape | `pitch_deg` until 0.6 and 1.0 agree within 5 cm (about 8 cm per degree at 1 m) |
 | C | camera off, clear lane, 3 m | does it move at about 127 us? real speed | `camera_speed` = lowest us that moves reliably x 0.00197; `min_us` = stall us + 15 |
 | D | camera on, empty lane, 3 runs | any turn = false hazard, open its `_ov.jpg` | false rocks: `rock_h` 0.06, `rock_p90` 0.075. False craters: `jump_cols` 10 |
