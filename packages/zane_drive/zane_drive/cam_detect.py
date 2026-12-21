@@ -80,14 +80,11 @@ def row_profile(Z, g, cfg=CFG):
     ratio = Z / g.Zg
     rows = np.where((g.Xg[:, W // 2] >= lo) & (g.Xg[:, W // 2] <= hi))[0]
     prof = np.full(H, np.nan, np.float32)
-    nsec = 0
-    for r in rows:
-        med = [np.median(ratio[r, edges[k]:edges[k + 1]]) for k in range(cfg['sectors'])]
-        med = np.asarray(med)
-        good = np.isfinite(med) & (med > 0)
-        nsec = max(nsec, int(good.sum()))
-        if good.sum() >= cfg['min_sectors']:
-            prof[r] = np.median(med[good])
+    med = np.stack([np.median(ratio[rows, edges[k]:edges[k + 1]], axis=1) for k in range(cfg['sectors'])], axis=1)
+    med[~(np.isfinite(med) & (med > 0))] = np.nan
+    enough = np.isfinite(med).sum(axis=1) >= cfg['min_sectors']
+    if enough.any():
+        prof[rows[enough]] = np.nanmedian(med[enough], axis=1)
     ok_rows = np.isfinite(prof)
     if ok_rows.sum() < 10:
         return None, {'reason': 'no ground rows'}
@@ -121,16 +118,13 @@ def _side_ground(Hm, valid, cfg):
     H, W = Hm.shape
     sw = cfg['strip_px']
     n = W // sw
-    blk = np.where(valid[:, :n * sw], Hm[:, :n * sw], np.nan).reshape(H, n, sw)
-    with np.errstate(all='ignore'):
-        med = np.nanmedian(blk, axis=2)                     # H x n strip medians
     out = np.zeros_like(Hm)
+    good = valid.all(axis=1)                                # rows that look at the ground everywhere; others stay 0
+    med = np.median(Hm[good, :n * sw].reshape(-1, n, sw), axis=2)     # strip medians
     for k in range(n):
         lo, hi = cfg['side_strips']
         side = [j for j in list(range(k - hi, k - lo + 1)) + list(range(k + lo, k + hi + 1)) if 0 <= j < n]
-        with np.errstate(all='ignore'):
-            ref = np.nanmedian(med[:, side], axis=1)
-        out[:, k * sw:(k + 1) * sw] = np.nan_to_num(ref, nan=0.0)[:, None]
+        out[good, k * sw:(k + 1) * sw] = np.median(med[:, side], axis=1)[:, None]
     out[:, n * sw:] = out[:, n * sw - 1:n * sw]
     return out
 
@@ -233,6 +227,20 @@ def detect(Z, bgr, g, cfg=CFG):
     st.update(ok=True, rocks=rocks, craters=craters)
     return (np.asarray(pts, np.float64).reshape(-1, 2), kinds, st,
             {'Hl': Hl, 'pos': pos, 'neg': neg, 'dark': dark})
+
+
+def remember(mem, prev, pts_odom, kinds, ahead, t, cell=0.05, tol=2, near=0.75):
+    """Add one frame's points to the hazard memory {(i, j, kind): (t, confirmed)}; returns this frame's cells (next prev).
+    A cell counts only once the frame before saw the same kind within tol cells (yard 2026-12-22: 73 % of rock, 43 % of crater
+    detections had been there one frame earlier), or at once when nearer than `near` m ahead of base_link."""
+    seen = {'rock': set(), 'crater': set()}
+    for (px, py), kind, x in zip(pts_odom, kinds, ahead):
+        i, j = int(round(px / cell)), int(round(py / cell))
+        seen[kind].add((i, j))
+        ok = x < near or mem.get((i, j, kind), (0.0, False))[1] or any(
+            (i + a, j + b) in prev[kind] for a in range(-tol, tol + 1) for b in range(-tol, tol + 1))
+        mem[(i, j, kind)] = (t, ok)
+    return seen
 
 
 def overlay(bgr, dbg, st):

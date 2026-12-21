@@ -92,3 +92,19 @@ def test_tuning_file(tmp_path=None):
         assert False, 'typo accepted'
     except ValueError:
         pass
+
+
+def test_hazard_needs_two_frames_unless_near():
+    from zane_drive.cam_detect import remember
+    none = {'rock': set(), 'crater': set()}
+    mem = {}
+    seen = remember(mem, none, [(3.0, 0.0)], ['rock'], [1.3], 1.0)
+    assert not any(v[1] for v in mem.values())                       # one sighting: remembered, not acted on
+    remember(mem, seen, [(3.08, 0.05)], ['rock'], [1.1], 1.7)
+    assert any(v[1] for v in mem.values())                           # again within 10 cm: counts
+    mem = {}
+    remember(mem, seen, [(3.6, 0.0)], ['rock'], [1.3], 1.7)
+    remember(mem, seen, [(3.0, 0.0)], ['crater'], [1.3], 1.7)
+    assert not any(v[1] for v in mem.values())                       # elsewhere, or another kind: does not
+    remember(mem, none, [(2.5, 0.0)], ['rock'], [0.6], 2.0)
+    assert any(v[1] for v in mem.values())                           # right in front: at once

@@ -21,7 +21,7 @@ from launch_ros.substitutions import FindPackageShare
 sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
-BAG_TOPICS = ['/camera/hazards', '/camera/status', '/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+BAG_TOPICS = ['/camera/hazards', '/camera/craters', '/camera/status', '/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_yalio', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
@@ -53,6 +53,7 @@ def generate_launch_description():
         DeclareLaunchArgument('camera', default_value='false'),   # simple run: camera low rocks / craters (camera_hazards)
         # field tuning (~/.zane/run_args), defaults = forward_avoid.yaml; detector thresholds are in ~/.zane/cam_tune.json
         DeclareLaunchArgument('camera_speed', default_value='0.25'),   # m/s cap while the camera is on (floor figure 0.00197 m/s per us)
+        DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/dav2_metric_outdoor_small_448x252_mm.onnx')),
         DeclareLaunchArgument('min_us', default_value='110.0'),
         DeclareLaunchArgument('escape', default_value='true'),
         DeclareLaunchArgument('snap', default_value='false'),   # route: align to the start scan on the last leg
@@ -85,7 +86,8 @@ def generate_launch_description():
         # camera hazards on the nav cores (2 ONNX threads; the lidar chain keeps cores 0-1); frames go beside the bag
         TimerAction(period=5.0, actions=[Node(
             package='zane_drive', executable='camera_hazards', name='camera_hazards', output='screen',
-            parameters=[{'session': session}], prefix=f'taskset -c {NAV_CPUS}',
+            parameters=[{'session': session, 'model': ParameterValue(LaunchConfiguration('camera_model'), value_type=str)}],
+            prefix='taskset -c 1,2,3',   # still 2 threads; core 1 is free beside the lidar chain (which has RT priority)
             condition=IfCondition(LaunchConfiguration('camera')))]),
         # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; lifecycle-managed (autostart)
         TimerAction(period=6.0, actions=[
