@@ -30,7 +30,7 @@ class StmBridge(Node):
     def __init__(self):
         super().__init__('stm_bridge')
         p = {'enabled': False, 'port': '/dev/ttyAMA0', 'baud': 115200, 'send_hz': 20.0, 'cmd_timeout_s': 0.5,
-             'pivot_us': 236, 'max_drive_us': 300, 'min_drive_us': 60, 'pivot_min_w': 0.3, 'allow_reverse': False,
+             'pivot_us': 236, 'max_drive_us': 300, 'min_drive_us': 95, 'pivot_min_w': 0.3, 'allow_reverse': False,
              'kp_head': 2.0, 'kff_rate': 75.0, 'kp_rate': 45.0, 'ki_rate': 25.0, 'i_max': 120.0, 'w_max': 1.2}
         for k, v in p.items():
             self.declare_parameter(k, v)

@@ -123,6 +123,21 @@ def add_crumb(crumbs, p, step=0.3):
     crumbs.append((float(p[0]), float(p[1])))
 
 
+def drop_short_legs(path, min_len):
+    """Drop corners closer than min_len to the last kept one (run 04:03: a 0.3 m leg from the turn jog at waypoint 1
+    made it start a corner curve and hit the next waypoint a few cm later). The first and last points are kept; if the
+    last one is too close to the corner before it, that corner goes."""
+    if len(path) < 3:
+        return list(path)
+    out = [path[0]]
+    for p in path[1:-1]:
+        if math.hypot(p[0] - out[-1][0], p[1] - out[-1][1]) >= min_len:
+            out.append(p)
+    if len(out) > 1 and math.hypot(path[-1][0] - out[-1][0], path[-1][1] - out[-1][1]) < min_len:
+        out.pop()
+    return out + [path[-1]]
+
+
 def simplify_path(pts, tol=0.10):
     """Douglas-Peucker: keep only the corners of a polyline (no point of the original further than tol from it)."""
     pts = [tuple(p) for p in pts]
