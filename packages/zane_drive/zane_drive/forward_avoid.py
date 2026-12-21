@@ -64,7 +64,8 @@ class ForwardAvoid(Node):
                     'blend_w': 0.45, 'blend_done_deg': 8.0, 'brake_decel': 0.45, 'brake_latency': 0.12,
                     'snap': False, 'snap_range': 3.0, 'snap_dist': 1.0, 'snap_min_points': 15, 'snap_max_rms': 0.05,
                     'snap_max_shift': 0.6, 'snap_max_deg': 10.0, 'goal_detour_deg': 120.0, 'goal_away_deg': 90.0,
-                    'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0,
+                    'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0, 'goal_commit_m': 0.3, 'goal_margin_deg': 5.0,
+                    'goal_comp_deg': 3.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
                     'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0}
         for k, v in defaults.items():
@@ -117,6 +118,7 @@ class ForwardAvoid(Node):
         self.still_since, self.correcting, self.blend, self.waiting_still = None, False, None, False
         self.snap_ref, self.pose_fix, self.snap_tries = None, None, 0
         self.away_since = None
+        self.commit_xy, self.avoid_turn_pending = None, False   # ping-pong fix F1 (2026-12-22)
         self.crumbs = [] if self.route and self.route[-1] == ('back',) else None   # driven path for 'back'
         # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
         self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
@@ -187,7 +189,24 @@ class ForwardAvoid(Node):
         pts = [(0.0, 0.0)] + [w[:2] for w in self.route]
         return to_odom(self.goal_start, pts[self.leg]), to_odom(self.goal_start, pts[self.leg + 1])
 
+    def _committed(self):
+        """F1: after an avoid turn, goal mode waits until the rover has driven goal_commit_m (raw yalio) into the gap the
+        avoider chose (2026-12-22: goal turns undid avoid turns before any forward motion, 8-11 times in a row)."""
+        if self.commit_xy is None or self.odom_pose is None:
+            return False
+        if math.hypot(self.odom_pose[0] - self.commit_xy[0], self.odom_pose[1] - self.commit_xy[1]) >= self.cfg['goal_commit_m']:
+            self.commit_xy = None
+            return False
+        return True
+
+    def _goal_turn(self, ang):
+        """F3: goal turns ask goal_comp_deg less (mean measured overshoot +3.4 deg over 133 turns)."""
+        if abs(ang) > math.radians(8.0):
+            ang -= math.copysign(math.radians(self.cfg['goal_comp_deg']), ang)
+        return float(ang)
+
     def _next_leg(self):
+        self.commit_xy = None
         self.leg, self.goal_aligned, self.hold_until, self.arrived = self.leg + 1, False, None, False
         self.correcting = False
         self._reset_stuck()
@@ -263,6 +282,9 @@ class ForwardAvoid(Node):
         if len(m.data) == 3:
             self.get_logger().info(f'turn done: asked {m.data[0] * 57.3:+.0f} deg, turned {m.data[1] * 57.3:+.0f} deg'
                                    + ('' if m.data[2] else ' (not completed)'))
+        if self.avoid_turn_pending and self.route and self.odom_pose is not None and len(m.data) == 3 and m.data[2]:
+            self.commit_xy = tuple(self.odom_pose[:2])   # F1: commit starts where the avoid turn ended
+        self.avoid_turn_pending = False
         self.turn_pending_since = None
         self._reset_stuck()
 
@@ -500,7 +522,8 @@ class ForwardAvoid(Node):
                 la, lb = self._leg()
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
                 kind, d = corner_kind(la, lb, nxt, c)
-                if kind == 'blend' and goal_distance(rp, lb) <= blend_start(d, c) and decide(all_pts, c, 0)[0] > 0.0 \
+                if kind == 'blend' and not self._committed() and goal_distance(rp, lb) <= blend_start(d, c) \
+                        and decide(all_pts, c, 0)[0] > 0.0 \
                         and not arc_hits(all_pts, dict(c, body_margin=c.get('pivot_margin', c['body_margin'])),
                                          c['blend_v'], math.copysign(c['blend_w'], d), abs(d) / c['blend_w'] + 0.3, 0.05):
                     self.get_logger().info(f'route: curving round waypoint {self.leg + 1} ({math.degrees(d):+.0f} deg)')
@@ -508,7 +531,7 @@ class ForwardAvoid(Node):
                     self.blend = (leg_heading(lb, nxt), math.copysign(1.0, d), now + 2 * abs(d) / c['blend_w'] + 1.0)
                     self._blend_cmd(self.blend[1])
                     return
-        ge = self._goal_err() if self.stm_mode == 'A' and self.blend is None else None
+        ge = self._goal_err() if self.stm_mode == 'A' and self.blend is None and not self._committed() else None
         if ge is not None and abs(ge) > math.radians(c['goal_away_deg']) and self.turn_pending_since is None:
             # wrong-way guard (run 03:44: after avoiding it curved on until it faced the start, 100 deg off the goal):
             # heading this far away for goal_away_s -> stop, then turn to the clear heading nearest the goal
@@ -520,7 +543,7 @@ class ForwardAvoid(Node):
                     self.last_v = 0.0
                     if not self._still(now):
                         return                           # stop fully before turning (research item 1)
-                    self.turn_pub.publish(Float32(data=float(ang)))
+                    self.turn_pub.publish(Float32(data=self._goal_turn(ang)))
                     self.turn_pending_since = now
                     self._reset_stuck()
                     self.away_since = None
@@ -586,6 +609,7 @@ class ForwardAvoid(Node):
                 ang += math.copysign(math.radians(c['turn_extra_deg']), ang)
                 self.turn_pub.publish(Float32(data=float(ang)))
                 self.turn_pending_since = now
+                self.avoid_turn_pending = True               # F1: commit once it has turned
                 self._reset_stuck()
                 self.get_logger().info(f'blocked: turn {ang * 57.3:+.0f} deg')
                 if self.esc is not None:
@@ -600,7 +624,7 @@ class ForwardAvoid(Node):
         if new_turn != 0 and new_turn != self.turning:
             self.turn_started = now
         if self.goal_start is not None and self.odom_pose is not None and v > 0.0 and w == 0.0 and new_turn == 0 \
-                and c['turn_mode'] == 'angle' and self.stm_mode == 'A':
+                and c['turn_mode'] == 'angle' and self.stm_mode == 'A' and not self._committed():
             kind, val = goal_step(self._rpose(), self._leg()[1], all_pts, c, v * c['real_speed_scale'], self.correcting)
             if kind == 'steer':
                 w = val
@@ -616,7 +640,7 @@ class ForwardAvoid(Node):
                     return
                 self.waiting_still = False
                 self.correcting = False
-                self.turn_pub.publish(Float32(data=float(val)))
+                self.turn_pub.publish(Float32(data=self._goal_turn(val)))
                 self.turn_pending_since = now
                 self._reset_stuck()
                 self.get_logger().info(f'goal: turn {math.degrees(val):+.0f} deg')

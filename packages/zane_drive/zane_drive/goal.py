@@ -50,6 +50,13 @@ def heading_clear(pts, cfg, ang, length):
     return not _body_hit(rp, cfg) and not _strip(rp, cfg, cfg['front_x'] + length).any()
 
 
+def clear_with_margin(pts, cfg, ang, look):
+    """heading_clear, and also clear goal_margin_deg further in the turn's direction (2026-12-22 ping-pong fix F2: the
+    STM32 overshoots turns by +3.4 +- 3.1 deg, which swung an obstacle at the strip edge back into the stop zone)."""
+    m = math.radians(cfg.get('goal_margin_deg', 0.0))
+    return heading_clear(pts, cfg, ang, look) and (m == 0.0 or heading_clear(pts, cfg, ang + math.copysign(m, ang), look))
+
+
 def best_heading(pts, cfg, e, look):
     """The turn (rad, + left) closest to the goal bearing e whose pivot is clear and after which the strip ahead is
     free for `look` m; searched outward from e in step_deg steps, at most goal_detour_deg either side of e. None if
@@ -59,7 +66,7 @@ def best_heading(pts, cfg, e, look):
     for k in range(int(cfg['goal_detour_deg'] / cfg['step_deg']) + 1):
         for ang in ((e,) if k == 0 else (e - k * step, e + k * step)):
             ang = wrap(ang)
-            if heading_clear(pts, cfg, ang, look):
+            if clear_with_margin(pts, cfg, ang, look):
                 return ang
     return None
 
@@ -85,7 +92,7 @@ def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False):
     e = wrap(math.atan2(gy - y, gx - x) - th)
     if abs(e) > math.radians(cfg['goal_turn_deg']) and dist > cfg['goal_near_m']:
         look = min(dist, cfg['stop_distance'] + cfg['steer_distance'])
-        if heading_clear(pts, cfg, e, look):
+        if clear_with_margin(pts, cfg, e, look):
             return 'turn', e
         ang = best_heading(pts, cfg, e, cfg['stop_distance'] + cfg['steer_distance'])
         if ang is not None and abs(ang) > math.radians(cfg['goal_turn_deg']) and abs(wrap(e - ang)) < abs(e):

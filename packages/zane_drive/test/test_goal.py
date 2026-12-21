@@ -153,3 +153,12 @@ def test_no_detour_when_nothing_is_clear():
     from zane_drive.goal import best_heading
     ring = np.column_stack((0.7 * np.cos(np.linspace(0, 2 * np.pi, 120)), 0.7 * np.sin(np.linspace(0, 2 * np.pi, 120))))
     assert best_heading(ring, CFG, 1.0, 1.2) is None
+
+
+def test_goal_turn_margin_covers_overshoot():
+    # 2026-12-22 ping-pong: a heading just clear of an obstacle edge is refused when goal_margin_deg is set
+    from zane_drive.goal import clear_with_margin
+    box = np.column_stack((np.linspace(0.55, 0.75, 12), np.full(12, 0.30)))   # just outside the left strip edge
+    assert heading_clear(box, CFG, 0.0, 1.2)
+    assert clear_with_margin(box, dict(CFG, goal_margin_deg=0.0), 0.0, 1.2)
+    assert not clear_with_margin(box, dict(CFG, goal_margin_deg=5.0), math.radians(1.0), 1.2)
