@@ -12,7 +12,8 @@ points are only ADDED to the lidar points before its unchanged decide().
             behind at cruise), kept rock_ttl / crater_ttl s, and while within keep_near_m of the rover
 Publishes at 10 Hz:
   /camera/hazards (Float32MultiArray [x0, y0, x1, y1, ...], odom frame): rocks, and craters while crater_act is true,
-  both only after two frames in a row saw them (cam_detect.remember); /camera/craters: every suspected crater point, same
+  both only after two frames in a row saw them (cam_detect.remember), and rocks forgotten when the
+  camera sees flat ground there twice (forget_flat); /camera/craters: every suspected crater point, same
   format, for the ToF that will confirm or dismiss them (operator 2026-12-22; then set crater_act false); and /camera/status (String
   'ok|invalid|nodata <s since last valid frame> <reason>'). forward_avoid turns them into rover-frame points.
 Every processed frame (camera picture + overlay) is saved under ~/bags/<session>/camera/ for tuning between runs;
@@ -218,6 +219,8 @@ class CameraHazards(Node):
                 self.prev = seen, t_cap
             else:
                 self.prev = {'rock': set(), 'crater': set()}, t_cap
+            with self.lock:
+                cam_detect.forget_flat(self.memory, dbg['Hl'], self.geo, pose, t_cap, self.det_cfg, c['cell_m'])
             if not getattr(self, 'cam_dead', False):
                 self.last_valid, self.state, self.reason = t_cap, 'ok', ''
             if st.get('rocks') or st.get('craters'):
@@ -260,15 +263,15 @@ class CameraHazards(Node):
         with self.lock:
             od = self.odom[-1] if self.odom else None
             keep = {}
-            for (i, j, kind), (t, ok) in self.memory.items():
+            for (i, j, kind), (t, ok, n) in self.memory.items():
                 ttl = c['crater_ttl'] if kind == 'crater' else c['rock_ttl']
                 near = od is not None and math.hypot(i * c['cell_m'] - od[1], j * c['cell_m'] - od[2]) < c['keep_near_m']
                 if now - t < ttl or near:                  # never forget a hazard the rover is right next to
-                    keep[(i, j, kind)] = (t, ok)
+                    keep[(i, j, kind)] = (t, ok, n)
             if len(keep) > c['max_cells']:                 # hard cap: keep the newest
                 keep = dict(sorted(keep.items(), key=lambda kv: -kv[1][0])[:c['max_cells']])
             self.memory = keep
-            act = [(i, j) for (i, j, kind), (_, ok) in keep.items() if ok and (kind == 'rock' or c['crater_act'])]
+            act = [(i, j) for (i, j, kind), (_, ok, _) in keep.items() if ok and (kind == 'rock' or c['crater_act'])]
             sus = [(i, j) for i, j, kind in keep if kind == 'crater']
         allp, craters = (np.array(q, np.float64).reshape(-1, 2) * c['cell_m'] for q in (act, sus))
         self.crater_pub.publish(Float32MultiArray(data=craters.astype(np.float32).ravel().tolist()))

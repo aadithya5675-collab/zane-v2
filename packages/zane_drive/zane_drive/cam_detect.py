@@ -28,7 +28,7 @@ CFG = {
     # rocks
     'rock_h': 0.045, 'rock_x': (0.30, 1.6), 'rock_area': 35, 'rock_wh': 5, 'rock_p90': 0.06,
     'rock_p90_jump': 0.05, 'foot_h': 0.012, 'foot_rows': 30, 'face_dh': 0.04, 'face_slope': 0.5, 'face_cols': 4, 'face_share': 0.25,
-    'jump_rows': 5, 'top_jump': 0.15,
+    'jump_rows': 5, 'top_jump': 0.15, 'flat_h': 0.02,
     # craters
     'crater_h': 0.04, 'crater_x': (0.35, 1.3), 'crater_area': 45, 'crater_w_px': 12, 'crater_deep_px': 10,
     'crater_deep_h': 0.06, 'crater_w_m': (0.15, 0.85), 'jump_m': 0.12, 'jump_cols': 6,
@@ -233,17 +233,41 @@ def detect(Z, bgr, g, cfg=CFG):
 
 
 def remember(mem, prev, pts_odom, kinds, ahead, t, cell=0.05, tol=2, near=0.75):
-    """Add one frame's points to the hazard memory {(i, j, kind): (t, confirmed)}; returns this frame's cells (next prev).
+    """Add one frame's points to the hazard memory {(i, j, kind): (t, confirmed, misses)}; returns this frame's cells (next prev).
     A cell counts only once the frame before saw the same kind within tol cells (yard 2026-12-22: 73 % of rock, 43 % of crater
     detections had been there one frame earlier), or at once when nearer than `near` m ahead of base_link."""
     seen = {'rock': set(), 'crater': set()}
     for (px, py), kind, x in zip(pts_odom, kinds, ahead):
         i, j = int(round(px / cell)), int(round(py / cell))
         seen[kind].add((i, j))
-        ok = x < near or mem.get((i, j, kind), (0.0, False))[1] or any(
+        ok = x < near or mem.get((i, j, kind), (0.0, False, 0))[1] or any(
             (i + a, j + b) in prev[kind] for a in range(-tol, tol + 1) for b in range(-tol, tol + 1))
-        mem[(i, j, kind)] = (t, ok)
+        mem[(i, j, kind)] = (t, ok, 0)
     return seen
+
+
+def forget_flat(mem, Hl, g, pose, t, cfg=CFG, cell=0.05, misses=2):
+    """Drop remembered rocks where this frame (taken at `pose`, time t) looks straight at flat ground, after `misses` frames in
+    a row (idea: Nav2's costmap clearing). Craters are kept: their floor is hidden, so 'flat' there proves nothing."""
+    x0, y0, th = pose
+    ct, sn = np.cos(th), np.sin(th)
+    col = g.Xg[:, g.W // 2]
+    for key, (t0, ok, n) in list(mem.items()):
+        if key[2] != 'rock' or t0 >= t:
+            continue
+        dx, dy = key[0] * cell - x0, key[1] * cell - y0
+        x, y = ct * dx + sn * dy - cfg['cam_x'], -sn * dx + ct * dy
+        if not cfg['rock_x'][0] + 0.1 <= x <= cfg['rock_x'][1] - 0.2:
+            continue                                        # not in the well-seen range now
+        r = int(np.argmin(np.abs(col - x)))
+        u = int(round((-y * float(g.forward[r, g.W // 2]) / x * cfg['fx'] + cfg['cx']) * g.W / cfg['full_w']))
+        if not 8 <= u < g.W - 8:
+            continue
+        flat = Hl[max(r - 10, 0):r + 3, u - 4:u + 5].max() < cfg['flat_h']      # the spot and what would stand on it
+        if flat and n + 1 >= misses:
+            del mem[key]
+        else:
+            mem[key] = (t0, ok, n + 1 if flat else 0)
 
 
 def overlay(bgr, dbg, st):

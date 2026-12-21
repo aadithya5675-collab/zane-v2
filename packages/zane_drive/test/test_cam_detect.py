@@ -110,3 +110,19 @@ def test_hazard_needs_two_frames_unless_near():
     assert not any(v[1] for v in mem.values())                       # elsewhere, or another kind: does not
     remember(mem, none, [(2.5, 0.0)], ['rock'], [0.6], 2.0)
     assert any(v[1] for v in mem.values())                           # right in front: at once
+
+
+def test_false_rock_is_forgotten_real_one_stays():
+    from zane_drive.cam_detect import forget_flat
+    rock = lambda x, y: np.where((x >= 1.0) & (x <= 1.12) & (np.abs(y) <= 0.075), 0.10, 0.0)
+    Z, g = render(rock)
+    Hl = detect(Z, sand(), g)[3]['Hl']
+    pose = (2.0, 3.0, np.pi / 2)                             # base_link in odom: facing +y, so ahead = +y, left = -x
+    cell = lambda ahead, left: (int(round((2.0 - left) / 0.05)), int(round((3.0 + ahead) / 0.05)), 'rock')
+    real, false, hidden = cell(1.25, 0.0), cell(1.0, 0.3), cell(-0.5, 0.0)
+    crater = cell(1.0, -0.3)[:2] + ('crater',)
+    mem = {k: (1.0, True, 0) for k in (real, false, hidden, crater)}
+    forget_flat(mem, Hl, g, pose, 2.0)
+    assert false in mem                                      # one look is not enough
+    forget_flat(mem, Hl, g, pose, 3.0)
+    assert false not in mem and {real, hidden, crater} <= set(mem)
