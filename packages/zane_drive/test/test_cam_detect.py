@@ -126,3 +126,23 @@ def test_false_rock_is_forgotten_real_one_stays():
     assert false in mem                                      # one look is not enough
     forget_flat(mem, Hl, g, pose, 3.0)
     assert false not in mem and {real, hidden, crater} <= set(mem)
+
+
+def test_tilted_camera_sees_level_ground_and_the_rock():
+    import cv2
+    rock = lambda x, y: np.where((x >= 1.0) & (x <= 1.12) & (np.abs(y) <= 0.075), 0.10, 0.0)
+    for tilt in (4.0, -4.0):
+        for scene, n in ((lambda x, y: np.zeros_like(x), 0), (rock, 1)):
+            Z, g = render(scene, noise=0.0)
+            c = (CFG['cx'] * W / CFG['full_w'], CFG['cy'] * H / CFG['full_h'])
+            M = cv2.getRotationMatrix2D(c, tilt, 1.0)            # the camera leans: the picture turns the other way
+            Z = 1.0 / np.maximum(cv2.warpAffine(1.0 / Z, M, (W, H), borderMode=cv2.BORDER_REPLICATE), 1e-3)
+            _, _, st, _ = detect(Z.astype(np.float32), sand(), g, roll_deg=tilt)
+            assert st['ok'] and st['rocks'] == n and st['craters'] == 0, (tilt, n, st)
+
+
+def test_front_kind_is_acted_on_at_once():
+    from zane_drive.cam_detect import remember
+    mem = {}
+    remember(mem, {}, [(1.0, 0.0), (1.0, 0.1)], ['front', 'front'], [0.56, 0.56], 5.0)
+    assert len(mem) == 2 and all(k[2] == 'front' and v[1] for k, v in mem.items())

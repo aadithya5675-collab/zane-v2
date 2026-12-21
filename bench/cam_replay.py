@@ -32,10 +32,10 @@ def run(files, cfg):
         g = g or C.Geometry(H, W, cfg)
         small = cv2.resize(img, (W, H))
         meta = json.load(open(stem + '.json'))
-        if not meta['fit']['ok'] or 'ground fit' in str(meta['status'].get('reason')):
-            pts, kinds, st, dbg = np.zeros((0, 2)), [], {'ok': False, 'reason': 'ground fit rejected'}, {}
+        if not meta['fit']['ok']:
+            pts, kinds, st, dbg = np.zeros((0, 2)), [], {'ok': False, 'reason': 'no ground in view'}, {}
         else:
-            pts, kinds, st, dbg = C.detect(Z, small, g, cfg)
+            pts, kinds, st, dbg = C.detect(Z, small, g, cfg, meta['fit'].get('roll') or 0.0, True)
         out.append((os.path.basename(stem), pts, kinds, st, C.overlay(small, dbg, st)))
     return out
 

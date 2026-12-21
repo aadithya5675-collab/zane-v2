@@ -25,6 +25,7 @@ CAM = {'h': 0.24, 'fx': 982.0, 'fy': 982.0, 'cx': 768.0, 'cy': 452.0, 'full_w': 
        'iters': 150,            # RANSAC hypotheses
        'tol': 0.08,             # inlier: |q/plane - 1| < tol
        'min_inliers': 0.35,     # of the candidate pixels
+       'min_ground': 0.12,      # with a prior: ground share of the lower picture needed to trust the fit
        'max_tilt': 12.0,        # deg, roll (and pitch in 'scale' mode)
        'z_max': 20.0}
 # Median (s, t) over the 2026-12-17 outdoor runs (917 frames, train/out/ft3/calib.json): start value before the first good
@@ -43,10 +44,14 @@ def grid(H, W, cam=CAM):
     return _grid[key]
 
 
-def fit(raw, kind, mode=None, cam=CAM, rng=None, pitch_deg=None):
+def fit(raw, kind, mode=None, cam=CAM, rng=None, pitch_deg=None, prior=None):
     """raw: (H,W) model output. kind: 'rel' (bigger = nearer) or 'metric' (metres, any scale).
     Returns a dict: ok, s, t (1/z = s*q + t), inliers (fraction), pitch, roll (deg; + pitch = nose up), sky (auto used the sky),
-    plane (A, B, C of the fitted ground, absent when there were too few pixels)."""
+    plane (A, B, C of the fitted ground, absent when there were too few pixels).
+    prior = (s0, t0), mode 'affine' only: the metric model's scale is nearly a constant of the camera (13.8 +- 4 % on the rover),
+    so only planes with s in 0.72..1.4 x s0 and |t - t0| < 0.9 count as ground. A trunk, a leg or a crater wall that fills the view
+    fits a plane too, but with s = 40..600: before, such frames were refused and the rover froze in front of the thing
+    (2026-12-22). With almost no ground in view s0, t0 are used as they are ('guess' True). Always ok with a prior."""
     mode = mode or ('auto' if pitch_deg is None else 'affine')
     rng = rng or np.random.default_rng(0)
     H, W = raw.shape
@@ -65,6 +70,8 @@ def fit(raw, kind, mode=None, cam=CAM, rng=None, pitch_deg=None):
     if q.size < 100:
         return res
     P = np.stack([x, y, np.ones_like(x)], 1)                     # (n,3)
+    if prior is not None:
+        return _fit_prior(q, P, cam, rng, np.radians(pitch_deg or 0.0), prior, res)
     idx = rng.integers(0, q.size, (cam['iters'], 3))
     idx = idx[np.abs(np.linalg.det(P[idx])) > 1e-9]              # drop samples with a repeated / collinear pixel
     if len(idx) == 0:
@@ -109,6 +116,88 @@ def fit(raw, kind, mode=None, cam=CAM, rng=None, pitch_deg=None):
         res['pitch'] = float(pitch_deg or 0.0)
     res['s'] = float(res['s'])
     res['ok'] = bool(groundlike(np.array([A, B, C])) and res['inliers'] >= cam['min_inliers'])
+    return res
+
+
+def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol_pitch=9.0, rng=None):
+    """Ground of a relative depth map (Depth Anything 3 Small with the true lens as its camera token). The plane's own pitch reads
+    seen0 on level ground: a constant of camera + input size, a few deg steeper than the mounted pitch0 (deg, + = nose up; measured
+    once on bare floor, 2026-12-22: -16.8 +- 0.5 for -14). Only planes within tol_pitch of seen0 and max_tilt of roll can be ground, so
+    a trunk or a wall that fills the view never is. The plane found is laid on the mounted pitch0: 1/z = s / raw + t.
+    -> dict: ok (False = hardly any ground in view: something stands right in front), s, t, roll, seen (plane's own pitch), inliers."""
+    seen0 = pitch0 if seen0 is None else seen0
+    rng = rng or np.random.default_rng(0)
+    H, W = raw.shape
+    X, Y = grid(H, W, cam)
+    st = cam['stride']
+    sl = (slice(int(H * cam['row_lo']), None, st), slice(st // 2, None, st))
+    q, x, y = 1 / np.maximum(raw[sl].astype(np.float64).ravel(), 1e-6), X[sl].ravel(), Y[sl].ravel()
+    P = np.stack([x, y, np.ones_like(x)], 1)
+    res = {'ok': False, 's': None, 't': 0.0, 'pitch': float(pitch0), 'seen': None, 'roll': 0.0, 'inliers': 0.0}
+
+    def plausible(p):
+        pitch = np.degrees(np.arcsin(-p[..., 2] / np.maximum(np.linalg.norm(p, axis=-1), 1e-9)))
+        return (p[..., 1] > 0) & (np.abs(p[..., 0]) < np.tan(np.radians(cam['max_tilt'])) * p[..., 1]) & (np.abs(pitch - seen0) < tol_pitch)
+    idx = rng.integers(0, q.size, (10 * cam['iters'], 3))
+    idx = idx[np.abs(np.linalg.det(P[idx])) > 1e-6]
+    abc = np.linalg.solve(P[idx], q[idx][..., None])[..., 0]
+    abc = abc[plausible(abc)]
+    if len(abc) == 0:
+        return res
+    pred = abc @ P.T
+    p = abc[(np.abs(q[None] - pred) < cam['tol'] * np.abs(pred)).sum(1).argmax()]
+    for _ in range(2):
+        m = np.abs(q - P @ p) < cam['tol'] * np.abs(P @ p)
+        if m.sum() < 50:
+            return res
+        new = np.linalg.lstsq(P[m], q[m], rcond=None)[0]
+        if not plausible(new):
+            break
+        p = new
+    m = np.abs(q - P @ p) < cam['tol'] * np.abs(P @ p)
+    p0 = np.radians(pitch0)
+    s = np.cos(p0) / (cam['h'] * np.hypot(p[0], p[1]))
+    res.update(ok=bool(m.mean() >= cam['min_ground']), s=float(s), t=float(-np.sin(p0) / cam['h'] - s * p[2]), inliers=float(m.mean()),
+               plane=tuple(float(v) for v in p), seen=float(np.degrees(np.arcsin(-p[2] / np.linalg.norm(p)))),
+               roll=float(np.degrees(np.arctan2(p[0], p[1]))))
+    return res
+
+
+def _fit_prior(q, P, cam, rng, p0, prior, res):
+    """fit() with a known scale: the best plane among those that can be the ground (see fit)."""
+    def st(p):
+        s = np.cos(p0) / (cam['h'] * np.maximum(np.hypot(p[..., 0], p[..., 1]), 1e-9))
+        return s, -np.sin(p0) / cam['h'] - s * p[..., 2]
+
+    def plausible(p):
+        s, t = st(p)
+        return ((p[..., 1] > 0) & (np.abs(p[..., 0]) < np.tan(np.radians(cam['max_tilt'])) * p[..., 1])
+                & (s > 0.72 * prior[0]) & (s < 1.4 * prior[0]) & (np.abs(t - prior[1]) < 0.9))
+    res.update(ok=True, guess=True, s=float(prior[0]), t=float(prior[1]), pitch=float(np.degrees(p0)))
+    idx = rng.integers(0, q.size, (10 * cam['iters'], 3))        # many: the ground may be a small part; only plausible ones cost
+    idx = idx[np.abs(np.linalg.det(P[idx])) > 1e-6]
+    if len(idx) == 0:
+        return res
+    abc = np.linalg.solve(P[idx], q[idx][..., None])[..., 0]
+    abc = abc[plausible(abc)]
+    if len(abc) == 0:
+        return res
+    pred = abc @ P.T
+    p = abc[(np.abs(q[None] - pred) < cam['tol'] * np.abs(pred)).sum(1).argmax()]
+    for _ in range(2):
+        m = np.abs(q - P @ p) < cam['tol'] * np.abs(P @ p)
+        if m.sum() < 50:
+            return res
+        new = np.linalg.lstsq(P[m], q[m], rcond=None)[0]
+        if not plausible(new):
+            break
+        p = new
+    m = np.abs(q - P @ p) < cam['tol'] * np.abs(P @ p)
+    if m.mean() < cam['min_ground']:
+        return res
+    s, t = st(p)
+    res.update(guess=False, s=float(s), t=float(t), inliers=float(m.mean()), plane=tuple(float(v) for v in p),
+               roll=float(np.degrees(np.arctan2(p[0], p[1]))))
     return res
 
 

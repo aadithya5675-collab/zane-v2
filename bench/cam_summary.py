@@ -9,7 +9,7 @@ if R:
     print(f"period median {np.median(np.diff(t)):.2f} max {np.diff(t).max():.2f} s; age median {np.median(a):.2f} p95 {np.percentile(a,95):.2f} s")
     if 'net_ms' in R[0]:
         print('per frame: ' + ', '.join(f"{k} {np.median([r[k + '_ms'] for r in R]):.0f} ms" for k in ('wait', 'net', 'post')))
-    print(collections.Counter('ok' if r['status']['ok'] else r['status'].get('reason','?').split(' (')[0] for r in R))
+    print(collections.Counter('blocked' if r['status'].get('blocked') else 'ok' if r['status']['ok'] else r['status'].get('reason','?').split(' (')[0] for r in R))
     for r in R[::max(1, len(R)//8)]:
         s = r['status']; p = np.array(r['pts']).reshape(-1, 2)
         print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in s.items()}, 'fit', {k: (round(v, 2) if isinstance(v, float) else v) for k, v in r['fit'].items()}, 'nearest', p[:, 0].min().round(2) if len(p) else None)

@@ -20,14 +20,15 @@ import cv2
 import numpy as np
 
 CFG = {
+    'seen_pitch': None,                                  # DA3: pitch its ground plane shows on level ground (None = the node's table)
     'h': 0.24, 'pitch_deg': 14.0, 'cam_x': 0.23,         # camera in base_link: x, height; pitch nose DOWN (+)
     'fx': 982.0, 'cx': 768.0, 'cy': 452.0, 'full_w': 1536, 'full_h': 864,
     # row profile + frame gates
-    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'prof_lo_x': (0.6, 1.1, 1.8), 'prof_lo': (0.92, 0.84, 0.62), 'ratio_max': 1.6, 'side_max': 0.03, 'min_sectors': 5,
-    'near_x': (0.35, 0.8), 'near_ratio_ok': (0.80, 1.20), 'near_mad_h': 0.025,   # GPT-6.3 review gates
+    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'prof_lo_x': (0.6, 1.1, 1.8), 'prof_lo': (0.92, 0.84, 0.62), 'prof_hi': (1.10, 1.18, 1.35), 'side_max': 0.03, 'min_sectors': 5,
+    'near_x': (0.35, 0.8), 'near_ratio_ok': (0.80, 1.20), 'near_mad_h': 0.02, 'near_plain': 0.25,   # GPT-6.3 review gates
     # rocks
     'rock_h': 0.045, 'rock_x': (0.30, 1.6), 'rock_area': 35, 'rock_wh': 5, 'rock_p90': 0.06,
-    'rock_p90_jump': 0.05, 'foot_h': 0.012, 'foot_rows': 30, 'face_dh': 0.04, 'face_slope': 0.5, 'face_cols': 4, 'face_share': 0.25,
+    'nearest': 0.15, 'rock_p90_jump': 0.05, 'foot_h': 0.012, 'foot_rows': 30, 'face_dh': 0.04, 'face_slope': 0.5, 'face_cols': 4, 'face_share': 0.25,
     'jump_rows': 5, 'top_jump': 0.15, 'flat_h': 0.02,
     # craters
     'crater_h': 0.04, 'crater_x': (0.35, 1.3), 'crater_area': 45, 'crater_w_px': 12, 'crater_deep_px': 10,
@@ -72,7 +73,7 @@ class Geometry:
         self.H, self.W = H, W
 
 
-def row_profile(Z, g, cfg=CFG):
+def row_profile(Z, g, cfg=CFG, trusted=False):
     """Median Z/Zground per row (median over sectors), smoothed; None rows filled by interpolation. Also gate stats."""
     H, W = Z.shape
     lo, hi = cfg['prof_x']
@@ -99,16 +100,15 @@ def row_profile(Z, g, cfg=CFG):
     lo = np.interp(g.Xg[:, W // 2], cfg['prof_lo_x'], cfg['prof_lo'])
     wide = [r for r in rows[::-1] if prof[r] < lo[r]]
     wide_rows = prof < lo
-    prof = np.maximum(prof, lo).astype(np.float32)
+    hi = np.interp(g.Xg[:, W // 2], cfg['prof_lo_x'], cfg['prof_hi'])        # higher = the ground falls away over most of the
+    prof = np.clip(prof, lo, hi).astype(np.float32)                         # view: a wide hole, it must come out depressed
     used = prof[rows]
-    if used.max() > cfg['ratio_max']:
-        return None, {'reason': 'ground reads too far'}, None
     nlo, nhi = cfg['near_x']
     near = rows[(g.Xg[rows, W // 2] >= nlo) & (g.Xg[rows, W // 2] <= nhi)]
     near_ratio = float(np.median(ratio[near][:, e:W - e])) if len(near) else float('nan')
     st = {'ratio_min': float(used.min()), 'ratio_max': float(used.max()), 'near_ratio': near_ratio,
           'wide_at': float(g.Xg[wide[0], W // 2]) if wide else None}
-    if not (cfg['near_ratio_ok'][0] <= near_ratio <= cfg['near_ratio_ok'][1]):
+    if not trusted and not (cfg['near_ratio_ok'][0] <= near_ratio <= cfg['near_ratio_ok'][1]):
         st['reason'] = 'near ground scale wrong'
         return None, st, None
     return prof, st, wide_rows
@@ -132,9 +132,25 @@ def _side_ground(Hm, valid, cfg):
     return out
 
 
-def detect(Z, bgr, g, cfg=CFG):
-    """-> (points Nx2 base_link, kinds list, status dict, debug dict). status['ok'] False = do not trust this frame."""
-    prof, st, wide_rows = row_profile(Z, g, cfg)
+def level(Z, bgr, g, roll_deg, cfg=CFG):
+    """Turn depth map and picture about the lens axis until the ground is level across the picture (roll_deg from the ground
+    fit). Without it 2 deg of sideways tilt raises one side of the ground by 3 cm at 1 m and sinks the other: a false rock on
+    the left and a false crater on the right (old-rover frames 2026-12-22). -> (Z, bgr, inside mask)"""
+    M = cv2.getRotationMatrix2D((cfg['cx'] * g.W / cfg['full_w'], cfg['cy'] * g.H / cfg['full_h']), -roll_deg, 1.0)
+    q = cv2.warpAffine(1.0 / np.maximum(Z, 1e-3), M, (g.W, g.H))
+    inside = cv2.warpAffine(np.ones((g.H, g.W), np.float32), M, (g.W, g.H)) > 0.999
+    Z = np.where(inside, 1.0 / np.maximum(q, 1e-3), np.minimum(g.Zg, 20.0)).astype(np.float32)
+    return Z, cv2.warpAffine(bgr, M, (g.W, g.H), borderMode=cv2.BORDER_REPLICATE), inside
+
+
+def detect(Z, bgr, g, cfg=CFG, roll_deg=0.0, trusted=False):
+    """-> (points Nx2 base_link, kinds list, status dict, debug dict). status['ok'] False = do not trust this frame.
+    roll_deg: sideways tilt from the ground fit (ground_align.fit()['roll']). trusted: the scale was checked against the camera's
+    known one (fit with a prior), so whatever fills the near view is a hazard and not a bad frame."""
+    inside = np.ones(Z.shape, bool)
+    if abs(roll_deg) > 0.3:
+        Z, bgr, inside = level(Z, bgr, g, roll_deg, cfg)
+    prof, st, wide_rows = row_profile(Z, g, cfg, trusted)
     if prof is None:
         return np.zeros((0, 2)), [], dict(st, ok=False), {}
     Zc = Z / prof[:, None]
@@ -142,14 +158,21 @@ def detect(Z, bgr, g, cfg=CFG):
     Hm = cfg['h'] - Zc * g.down
     Hm = cv2.medianBlur(Hm.astype(np.float32), 3)
     valid = np.isfinite(Zc) & (g.down > 1e-3)
+    Hm[~inside] = 0.0                                        # corners turned in from outside the picture: plain ground
     side = _side_ground(Hm, valid, cfg)
+    valid &= inside
     side[wide_rows] = np.minimum(side[wide_rows], 0.0)       # the object spans these rows: nothing beside it is ground
     Hl = Hm - side
     W = Z.shape[1]
-    near = (g.Xg[:, W // 2] >= cfg['near_x'][0]) & (g.Xg[:, W // 2] <= cfg['near_x'][1])
-    mad = float(np.median(np.abs(Hl[near]))) if near.any() else 1.0
+    # the near ground must be flat, apart from what stands on it or falls away (a hole right in front is a hazard to turn away
+    # from, not a reason to throw the frame out and freeze)
+    near = np.zeros(Z.shape, bool)
+    near[(g.Xg[:, W // 2] >= cfg['near_x'][0]) & (g.Xg[:, W // 2] <= cfg['near_x'][1])] = True
+    plain = near & inside & (Hl < cfg['rock_h']) & (Hl > -cfg['crater_h'])
+    st['near_plain'] = float(plain.sum() / max((near & inside).sum(), 1))
+    mad = float(np.median(np.abs(Hl[plain]))) if plain.any() else 1.0
     st['near_mad_h'] = mad
-    if mad > cfg['near_mad_h']:
+    if mad > cfg['near_mad_h'] and not (trusted and st['near_plain'] < 0.6) or (not trusted and st['near_plain'] < cfg['near_plain']):
         return np.zeros((0, 2)), [], dict(st, ok=False, reason='near ground not flat'), {}
     pts, kinds = [], []
     k3 = np.ones((3, 3), np.uint8)
@@ -189,7 +212,7 @@ def detect(Z, bgr, g, cfg=CFG):
         if wide_rows[y0:y0 + h].mean() > 0.3:               # spans the view: the row correction pushed it away, use the raw
             x_depth = min(x_depth, float(np.percentile((Z * g.forward)[m], 15)))      # depth (reads short = safe side)
         for u, vb in cols:
-            xc = min(float(g.Xg[vb, u]), x_depth)
+            xc = max(min(float(g.Xg[vb, u]), x_depth), cfg['nearest'])       # never under the rover: it would be ignored there
             pts.append((xc + cfg['cam_x'], -g.a[vb, u] * xc / max(float(g.forward[vb, u]), 1e-3)))
             kinds.append('rock')
     # ---- craters
@@ -230,19 +253,19 @@ def detect(Z, bgr, g, cfg=CFG):
                 kinds.append('crater')
     st.update(ok=True, rocks=rocks, craters=craters)
     return (np.asarray(pts, np.float64).reshape(-1, 2), kinds, st,
-            {'Hl': Hl, 'pos': pos, 'neg': neg, 'dark': dark})
+            {'bgr': bgr, 'Hl': Hl, 'pos': pos, 'neg': neg, 'dark': dark})
 
 
 def remember(mem, prev, pts_odom, kinds, ahead, t, cell=0.05, tol=2, near=0.75):
     """Add one frame's points to the hazard memory {(i, j, kind): (t, confirmed, misses)}; returns this frame's cells (next prev).
     A cell counts only once the frame before saw the same kind within tol cells (yard 2026-12-22: 73 % of rock, 43 % of crater
     detections had been there one frame earlier), or at once when nearer than `near` m ahead of base_link."""
-    seen = {'rock': set(), 'crater': set()}
+    seen = {}
     for (px, py), kind, x in zip(pts_odom, kinds, ahead):
         i, j = int(round(px / cell)), int(round(py / cell))
-        seen[kind].add((i, j))
+        seen.setdefault(kind, set()).add((i, j))
         ok = x < near or mem.get((i, j, kind), (0.0, False, 0))[1] or any(
-            (i + a, j + b) in prev[kind] for a in range(-tol, tol + 1) for b in range(-tol, tol + 1))
+            (i + a, j + b) in prev.get(kind, ()) for a in range(-tol, tol + 1) for b in range(-tol, tol + 1))
         mem[(i, j, kind)] = (t, ok, 0)
     return seen
 
@@ -273,7 +296,9 @@ def forget_flat(mem, Hl, g, pose, t, cfg=CFG, cell=0.05, misses=2):
 
 def overlay(bgr, dbg, st):
     """Debug picture: red = rock candidates, blue = depression candidates, yellow = dark, status text."""
-    img = bgr.copy()
+    img = (dbg['bgr'] if dbg else bgr).copy()
+    if st.get('blocked'):
+        cv2.putText(img, 'BLOCKED: no ground in view', (4, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
     if dbg:
         img[dbg['dark'].astype(bool)] = (0.5 * img[dbg['dark'].astype(bool)] + (0, 110, 110)).astype(np.uint8)
         img[dbg['neg'].astype(bool)] = (255, 80, 0)

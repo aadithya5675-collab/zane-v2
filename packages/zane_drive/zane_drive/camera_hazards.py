@@ -4,9 +4,11 @@ The lidar (scan plane 27 cm) misses low rocks and craters; this node adds them. 
 points are only ADDED to the lidar points before its unchanged decide().
   capture   rpicam-vid MJPEG 1536x864 (the calibration mode), lens 12, shutter capped at 20 ms (tuning file), latest
             frame only, stamped on arrival
-  depth     DAv2 Metric-Outdoor-Small at the model file's own input size (448x252 best, 392x224 faster but misses more),
-            MatMul-only int8 + fused graph, 2 threads (the Pi browns out with 4)
-  align     bench/ground_align.py 'affine' at the camera's pitch; a rejected fit = invalid frame
+  depth     Depth Anything 3 Small at 336x182 (train/export_da3.py: lens baked in, ~2 frames/s), 2 threads (the Pi browns out with
+            4). Against DAv2 Metric Small at 448x252 (1.2 frames/s; model file dav2...) on 135 hand-labelled frames: obstacles 75
+            against 73 of 77, false alarms 0 against 12 of 47, but it reads craters as flat ground (0 of 11): those need the ToF
+  align     bench/ground_align.py: fit_level (DA3) or fit with the known scale (DAv2); no ground in view = something fills it: a
+            hazard right ahead ('front'), for blocked_max_s at most, then the frame counts as invalid
   detect    zane_drive/cam_detect.py (rocks: height + steep face; craters: depression + depth jump / dark interior)
   memory    hazard points moved into the yalio odometry frame with the pose AT CAPTURE TIME (a 1 s old frame is 0.35 m
             behind at cruise), kept rock_ttl / crater_ttl s, and while within keep_near_m of the rover
@@ -42,6 +44,9 @@ from std_msgs.msg import Float32MultiArray, String  # noqa: E402
 from zane_drive import cam_detect  # noqa: E402
 
 cv2.setNumThreads(1)
+DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the mounted pitch DA3's
+#   ground plane reads on a bare level floor at this input size (16 frames, 2026-12-22, +- 0.5)
+DAV2_PRIOR = (13.8, 0.02)      # DAv2 Metric Small, this camera and pose: scale and shift on a bare floor (13.4-14.5)
 STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
 
 
@@ -66,12 +71,12 @@ def cap20_tuning(path):
 class CameraHazards(Node):
     def __init__(self):
         super().__init__('camera_hazards')
-        p = {'model': os.path.expanduser('~/models/dav2_metric_outdoor_small_448x252_mm.onnx'), 'width': 448, 'height': 252,
+        p = {'model': os.path.expanduser('~/models/da3s_336x182_half_mm.onnx'), 'width': 448, 'height': 252,
              'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
              'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'),
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
-             'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'min_inliers': 0.55,
+             'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'front_ttl': 1.5, 'blocked_max_s': 3.0,
              'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True}
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -94,15 +99,17 @@ class CameraHazards(Node):
         self.inp = self.sess.get_inputs()[0].name
         self.net_hw = self.sess.get_inputs()[0].shape[2:]       # detection always runs at height x width (its thresholds
         out = self.sess.get_outputs()[0].shape                  # are in those pixels); the depth is resized to it
-        if out[-2:] != self.net_hw or not all(isinstance(v, int) for v in self.net_hw):
-            raise SystemExit(f"{c['model']}: input {self.net_hw}, output {out}: need a fixed-size export")
-        self.aligner = ga.GroundAligner('metric', mode='affine', cam=dict(ga.CAM, h=c['cam_h']),
-                                        start=ga.START['dav2_metric_outdoor_small'])
+        if not all(isinstance(v, int) for v in self.net_hw + out[-2:]) or abs(out[-1] / out[-2] - self.net_hw[1] / self.net_hw[0]) > 0.03:
+            raise SystemExit(f"{c['model']}: input {self.net_hw}, output {out}: need a fixed-size export")   # (an old file gave 252x252)
+        self.ga_cam = dict(ga.CAM, h=c['cam_h'])
+        self.da3 = os.path.basename(c['model']).startswith('da3')
+        self.seen0 = self.det_cfg['seen_pitch'] or -c['pitch_deg'] + DA3_SEEN.get((self.net_hw[1], self.net_hw[0]), -3.0)
+        self.rng, self.fit, self.blocked_since = np.random.default_rng(0), {}, None
         self.lock = threading.Lock()
         self.frame = None                     # (jpeg bytes, arrival time)
         self.odom = collections.deque(maxlen=400)   # (t, x, y, yaw), ~13 s at 30 Hz
         self.memory = {}                      # (5 cm odom cell, kind) -> (t_capture last seen, confirmed); bounded
-        self.prev = {'rock': set(), 'crater': set()}, 0.0       # cells of the last valid frame, its time
+        self.prev = {}, 0.0                   # {kind: cells} of the last valid frame, its time
         self.save_q = queue.Queue(maxsize=8)
         self.last_valid, self.state, self.reason = None, 'nodata', 'no frame yet'
         self.overlay_jpg = None
@@ -199,12 +206,22 @@ class CameraHazards(Node):
         t1 = time.time()
         if raw.shape != (c['height'], c['width']):
             raw = 1.0 / cv2.resize(1.0 / raw, (c['width'], c['height']))      # inverse depth is what is linear on the ground
-        Z = self.aligner(raw, pitch_deg=-c['pitch_deg'])        # ground_align: + pitch = nose up
-        if Z is None or not self.aligner.last['ok'] or self.aligner.last['inliers'] < c['min_inliers']:
-            pts, kinds, st, dbg = np.zeros((0, 2)), [], {
-                'ok': False, 'reason': f"ground fit rejected (inliers {self.aligner.last['inliers']:.2f})"}, {}
+        if self.da3:                                            # ground_align: + pitch = nose up
+            f = self.ga.fit_level(raw, self.ga_cam, -c['pitch_deg'], self.seen0, rng=self.rng)
         else:
-            pts, kinds, st, dbg = cam_detect.detect(Z.astype(np.float32), small, self.geo, self.det_cfg)
+            f = self.ga.fit(raw, 'metric', 'affine', self.ga_cam, self.rng, -c['pitch_deg'], DAV2_PRIOR)
+        self.fit, Z = f, None
+        if f['ok']:
+            self.blocked_since = None
+            Z = self.ga.apply(raw, 'metric', f['s'], f['t'], self.ga_cam).astype(np.float32)
+            pts, kinds, st, dbg = cam_detect.detect(Z, small, self.geo, self.det_cfg, f['roll'], True)
+        else:                                                   # hardly any ground in view: something stands right in front
+            self.blocked_since = self.blocked_since or t_cap
+            y = np.arange(-0.3, 0.31, c['cell_m'])
+            pts, kinds, dbg = np.column_stack((np.full(len(y), c['cam_x'] + 0.33), y)), ['front'] * len(y), {}
+            st = {'ok': True, 'blocked': True, 'rocks': 0, 'craters': 0}
+            if t_cap - self.blocked_since > c['blocked_max_s']:       # glare, a covered lens: do not turn on the spot for ever
+                pts, kinds, st = np.zeros((0, 2)), [], {'ok': False, 'blocked': True, 'reason': f"view blocked for {c['blocked_max_s']:.0f} s"}
         age = time.time() - t_cap
         pose = self._pose_at(t_cap)
         if st['ok'] and age > c['max_latency_s']:
@@ -216,15 +233,16 @@ class CameraHazards(Node):
                 x0, y0, th = pose
                 ct, sn = math.cos(th), math.sin(th)
                 odom_pts = np.column_stack((x0 + ct * pts[:, 0] - sn * pts[:, 1], y0 + sn * pts[:, 0] + ct * pts[:, 1]))
-                prev = self.prev[0] if t_cap - self.prev[1] < 3.0 else {'rock': set(), 'crater': set()}
+                prev = self.prev[0] if t_cap - self.prev[1] < 3.0 else {}
                 with self.lock:
                     seen = cam_detect.remember(self.memory, prev, odom_pts, kinds, pts[:, 0], t_cap, c['cell_m'],
                                                c['confirm_cells'], c['act_near_m'])
                 self.prev = seen, t_cap
             else:
-                self.prev = {'rock': set(), 'crater': set()}, t_cap
-            with self.lock:
-                cam_detect.forget_flat(self.memory, dbg['Hl'], self.geo, pose, t_cap, self.det_cfg, c['cell_m'])
+                self.prev = {}, t_cap
+            if dbg:
+                with self.lock:
+                    cam_detect.forget_flat(self.memory, dbg['Hl'], self.geo, pose, t_cap, self.det_cfg, c['cell_m'])
             if not getattr(self, 'cam_dead', False):
                 self.last_valid, self.state, self.reason = t_cap, 'ok', ''
             if st.get('rocks') or st.get('craters'):
@@ -237,7 +255,7 @@ class CameraHazards(Node):
         self.overlay_jpg = cv2.imencode('.jpg', ov, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
         if self.save_dir:
             meta = {'wait_ms': 1e3 * (t0 - t_cap), 'net_ms': 1e3 * (t1 - t0), 'post_ms': 1e3 * (time.time() - t1), 't_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(), 'kinds': list(kinds),
-                    'fit': {k: self.aligner.last.get(k) for k in ('ok', 's', 't', 'pitch', 'roll', 'inliers')}}
+                    'fit': {k: f.get(k) for k in ('ok', 's', 't', 'roll', 'inliers', 'seen', 'guess')}}
             try:
                 self.save_q.put_nowait((t_cap, jpg, self.overlay_jpg, Z, meta))
             except queue.Full:
@@ -268,14 +286,14 @@ class CameraHazards(Node):
             od = self.odom[-1] if self.odom else None
             keep = {}
             for (i, j, kind), (t, ok, n) in self.memory.items():
-                ttl = c['crater_ttl'] if kind == 'crater' else c['rock_ttl']
-                near = od is not None and math.hypot(i * c['cell_m'] - od[1], j * c['cell_m'] - od[2]) < c['keep_near_m']
+                ttl = c[kind + '_ttl']
+                near = kind != 'front' and od is not None and math.hypot(i * c['cell_m'] - od[1], j * c['cell_m'] - od[2]) < c['keep_near_m']
                 if now - t < ttl or near:                  # never forget a hazard the rover is right next to
                     keep[(i, j, kind)] = (t, ok, n)
             if len(keep) > c['max_cells']:                 # hard cap: keep the newest
                 keep = dict(sorted(keep.items(), key=lambda kv: -kv[1][0])[:c['max_cells']])
             self.memory = keep
-            act = [(i, j) for (i, j, kind), (_, ok, _) in keep.items() if ok and (kind == 'rock' or c['crater_act'])]
+            act = [(i, j) for (i, j, kind), (_, ok, _) in keep.items() if ok and (kind != 'crater' or c['crater_act'])]
             sus = [(i, j) for i, j, kind in keep if kind == 'crater']
         allp, craters = (np.array(q, np.float64).reshape(-1, 2) * c['cell_m'] for q in (act, sus))
         self.crater_pub.publish(Float32MultiArray(data=craters.astype(np.float32).ravel().tolist()))

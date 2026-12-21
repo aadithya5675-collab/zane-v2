@@ -53,7 +53,7 @@ def generate_launch_description():
         DeclareLaunchArgument('camera', default_value='false'),   # simple run: camera low rocks / craters (camera_hazards)
         # field tuning (~/.zane/run_args), defaults = forward_avoid.yaml; detector thresholds are in ~/.zane/cam_tune.json
         DeclareLaunchArgument('camera_speed', default_value='0.25'),   # m/s cap while the camera is on (floor figure 0.00197 m/s per us)
-        DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/dav2_metric_outdoor_small_448x252_mm.onnx')),
+        DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/da3s_336x182_half_mm.onnx')),
         DeclareLaunchArgument('min_us', default_value='110.0'),
         DeclareLaunchArgument('escape', default_value='true'),
         DeclareLaunchArgument('snap', default_value='false'),   # route: align to the start scan on the last leg
