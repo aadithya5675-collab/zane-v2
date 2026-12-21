@@ -119,6 +119,14 @@ def fit(raw, kind, mode=None, cam=CAM, rng=None, pitch_deg=None, prior=None):
     return res
 
 
+def _best(abc, q, P, cam, planes=250, pixels=1200):
+    """The candidate plane most pixels agree with, judged on a spread sample of them (all candidates on all pixels took 100 ms on
+    the Pi; the polish afterwards uses every pixel)."""
+    k = max(1, len(q) // pixels)
+    pred = abc[:planes].astype(np.float32) @ P[::k].T.astype(np.float32)
+    return abc[(np.abs(q[::k].astype(np.float32)[None] - pred) < cam['tol'] * np.abs(pred)).sum(1).argmax()]
+
+
 def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol_pitch=9.0, rng=None):
     """Ground of a relative depth map (Depth Anything 3 Small with the true lens as its camera token). The plane's own pitch reads
     seen0 on level ground: a constant of camera + input size, a few deg steeper than the mounted pitch0 (deg, + = nose up; measured
@@ -144,8 +152,7 @@ def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol_pitch=9.0, rng=None):
     abc = abc[plausible(abc)]
     if len(abc) == 0:
         return res
-    pred = abc @ P.T
-    p = abc[(np.abs(q[None] - pred) < cam['tol'] * np.abs(pred)).sum(1).argmax()]
+    p = _best(abc, q, P, cam)
     for _ in range(2):
         m = np.abs(q - P @ p) < cam['tol'] * np.abs(P @ p)
         if m.sum() < 50:
@@ -182,8 +189,7 @@ def _fit_prior(q, P, cam, rng, p0, prior, res):
     abc = abc[plausible(abc)]
     if len(abc) == 0:
         return res
-    pred = abc @ P.T
-    p = abc[(np.abs(q[None] - pred) < cam['tol'] * np.abs(pred)).sum(1).argmax()]
+    p = _best(abc, q, P, cam)
     for _ in range(2):
         m = np.abs(q - P @ p) < cam['tol'] * np.abs(P @ p)
         if m.sum() < 50:
@@ -260,6 +266,19 @@ if __name__ == '__main__':
     assert al(wall) is not None and al.stale == 1                    # keeps the last good scale
     rng = np.random.default_rng(5)
     assert all(fit(3.7 * z, 'metric', rng=rng)['ok'] for _ in range(300))   # no random failures
+    # a thing over 70 % of the view: the ground must still be found beside it, and never be the thing itself (2026-12-22)
+    X, Y = grid(252, 448)
+    for p, r in ((-14, 3), (-14, -6), (-10, 0)):
+        pr, rr = np.radians(p), np.radians(r)
+        q = (np.cos(pr) * (np.sin(rr) * X + np.cos(rr) * Y) - np.sin(pr)) / CAM['h']           # 1/z of the ground
+        near = np.maximum(q, 0.05)
+        near[:, 60:374] = np.maximum(near[:, 60:374], 2.2)                                        # a trunk 0.45 m ahead
+        f = fit_level(3.0 / near, CAM, -14, -14)
+        assert f['ok'] and abs(f['roll'] - r) < 0.7 and abs(f['seen'] - p) < 0.7, f
+        f = fit(13.8 / near, 'metric', 'affine', pitch_deg=-14, prior=(13.8, 0.0))
+        assert f['ok'] and not f['guess'] and abs(f['roll'] - r) < 0.7 and abs(f['s'] / 13.8 - 1) < 0.1, f
+        wall = np.full((252, 448), 2.0) + 0.05 * X                                                # nothing but a wall in view
+        assert not fit_level(1 / wall, CAM, -14, -14)['ok'] and fit(13.8 / wall, 'metric', 'affine', pitch_deg=-14, prior=(13.8, 0.0))['guess']
     import time
     t0 = time.perf_counter()
     for _ in range(20):
