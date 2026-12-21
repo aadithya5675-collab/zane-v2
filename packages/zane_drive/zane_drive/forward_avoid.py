@@ -30,9 +30,8 @@ from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import arc_hits, decide, find_gap, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
-from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, corner_kind, drop_short_legs,
-                             from_odom, goal_distance, goal_step, heading_clear, leg_heading, simplify_path, to_odom,
-                             wrap)
+from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, corner_kind, from_odom,
+                             goal_distance, goal_step, heading_clear, leg_heading, simplify_path, to_odom, wrap)
 from zane_drive import snap
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
@@ -65,7 +64,7 @@ class ForwardAvoid(Node):
                     'blend_w': 0.45, 'blend_done_deg': 8.0, 'brake_decel': 0.45, 'brake_latency': 0.12,
                     'snap': False, 'snap_range': 3.0, 'snap_dist': 1.0, 'snap_min_points': 15, 'snap_max_rms': 0.05,
                     'snap_max_shift': 0.6, 'snap_max_deg': 10.0, 'goal_detour_deg': 120.0, 'goal_away_deg': 90.0,
-                    'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0, 'back_min_leg': 0.6, 'curve_min_us': 130.0,
+                    'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
                     'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0}
         for k, v in defaults.items():
@@ -380,7 +379,6 @@ class ForwardAvoid(Node):
             # (run 03:18). Then: corners up to corner_pass_deg are passed without stopping; else stop fully, hold if
             # asked, turn to face the next leg (the last: the start heading) if the pivot touches nothing, go on.
             self.arrived = True
-            self.blend = None                            # a corner curve ends at the waypoint (run 04:03)
             if self.turn_pending_since is not None and now - self.turn_pending_since < c['turn_wait_s']:
                 self.pub.publish(Twist())
                 self.last_v = 0.0
@@ -388,7 +386,6 @@ class ForwardAvoid(Node):
             if self.leg + 1 < len(self.route) and self.route[self.leg + 1] == ('back',):
                 # expand 'back': the driven path, reversed, simplified to its corners, in the start frame
                 path = simplify_path(list(reversed(self.crumbs + [tuple(self.odom_pose[:2])])), c['back_tol'])
-                path = drop_short_legs(path, c['back_min_leg'])
                 ways = [from_odom(self.goal_start, q) for q in path[1:-1]] + [(0.0, 0.0)]
                 self.route[self.leg + 1:] = [(x, y, 0.0) for x, y in ways]
                 self.crumbs = None
@@ -402,10 +399,7 @@ class ForwardAvoid(Node):
             else:
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
                 target, what = leg_heading(lb, nxt), 'the next leg'
-                if hold == 0.0 and corner_kind(la, lb, nxt, c)[0] == 'pass' \
-                        and abs(wrap(target - rp[2])) <= math.radians(c['corner_pass_deg']):
-                    # the worse of the corner angle and the rover's own heading error decides (run 04:03 passed a
-                    # waypoint 49 deg off the next leg; ArduPilot pivots on the actual heading error too)
+                if hold == 0.0 and corner_kind(la, lb, nxt, c)[0] == 'pass':
                     self.get_logger().info(f'route: passing waypoint {self.leg + 1} '
                                            f'({math.degrees(wrap(target - rp[2])):+.0f} deg, no stop)')
                     self._next_leg()
@@ -506,8 +500,7 @@ class ForwardAvoid(Node):
                 la, lb = self._leg()
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
                 kind, d = corner_kind(la, lb, nxt, c)
-                if kind == 'blend' and abs(wrap(leg_heading(lb, nxt) - rp[2])) <= math.radians(c['corner_blend_deg']) \
-                        and goal_distance(rp, lb) <= blend_start(d, c) and decide(all_pts, c, 0)[0] > 0.0 \
+                if kind == 'blend' and goal_distance(rp, lb) <= blend_start(d, c) and decide(all_pts, c, 0)[0] > 0.0 \
                         and not arc_hits(all_pts, dict(c, body_margin=c.get('pivot_margin', c['body_margin'])),
                                          c['blend_v'], math.copysign(c['blend_w'], d), abs(d) / c['blend_w'] + 0.3, 0.05):
                     self.get_logger().info(f'route: curving round waypoint {self.leg + 1} ({math.degrees(d):+.0f} deg)')
@@ -642,14 +635,6 @@ class ForwardAvoid(Node):
                 floor = max(floor, c['blend_v'])
             cap = brake_speed(goal_distance(self._rpose(), lb), max(self.real_speed, 0.0), c, floor)
             v = min(v, cap / c['mps_per_us'] / US_PER_MPS)
-        if v > 0.0 and w != 0.0 and v * US_PER_MPS < c['curve_min_us']:
-            # no slow curves (research fix 4): below curve_min_us the STM32's yaw-rate split leaves the inner wheel under
-            # the ~80 us it needs (run 04:03: 27-60 us, an almost-pivot for 5 s). A goal correction becomes heading
-            # hold; an avoider curve keeps its rate at curve_min_us (the collision monitor still slows / stops it).
-            if self.correcting:
-                w, self.correcting = 0.0, False
-            else:
-                v = c['curve_min_us'] / US_PER_MPS
         self.last_v = v
         if self.esc is not None and yaw is not None:
             if v > 0.0:

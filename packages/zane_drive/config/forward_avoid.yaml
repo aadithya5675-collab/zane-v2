@@ -92,9 +92,6 @@ forward_avoid:
     goal_corr_on_deg: 4.0
     goal_corr_off_deg: 1.0
     # detours (run 03:44: a line of obstacles across the leg, it drove off away from the goal)
-    back_min_leg: 0.6         # retrace: corners closer than this to the previous one are dropped (run 04:03: 0.3 m jog)
-    curve_min_us: 130.0       # curves not slower than this (inner wheel would stall): avoider curves keep this speed,
-                              # goal corrections become heading hold
     goal_detour_deg: 120.0    # goal way blocked: turn to the clear heading nearest the goal, at most this far from it
     goal_away_deg: 90.0       # wrong-way guard: heading more than this away from the waypoint ...
     goal_away_s: 3.0          # ... for this long -> stop, turn to the clear heading nearest it
