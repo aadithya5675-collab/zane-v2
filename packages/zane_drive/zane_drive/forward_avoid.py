@@ -136,6 +136,7 @@ class ForwardAvoid(Node):
         self.odom_first_t = None
         # camera hazards (camera_hazards.py, plan 2026-12-22): low rocks / craters the lidar misses, odom-frame points
         self.cam_pts, self.cam_state, self.cam_since, self.cam_t = np.zeros((0, 2)), 'nodata', -1.0, 0.0
+        self.odom_t, self.cam_block = 0.0, False
         if self.cfg['use_camera']:
             self.create_subscription(Float32MultiArray, 'camera/hazards', self._on_cam_pts, 10)
             self.create_subscription(String, 'camera/status', self._on_cam_status, 10)
@@ -211,9 +212,11 @@ class ForwardAvoid(Node):
         self.cam_state, self.cam_since, self.cam_t = f[0], float(f[1]), self._now()
 
     def _camera_ok(self, now):
-        """A valid camera frame within camera_stale_s (GPT-6.3: no driving on stale or invalid vision)."""
+        """Last frame valid, a valid one within camera_stale_s, status and odometry fresh (GPT-6.3 review: no forward
+        driving on invalid, stale or unplaceable vision)."""
         since = self.cam_since + (now - self.cam_t)              # the status itself may be a little old
-        return self.cam_since >= 0.0 and since <= self.cfg['camera_stale_s'] and now - self.cam_t < 1.0
+        return (self.cam_state == 'ok' and self.cam_since >= 0.0 and since <= self.cfg['camera_stale_s']
+                and now - self.cam_t < 1.0 and self.odom_pose is not None and now - self.odom_t < 0.5)
 
     def _stops_at(self, i):
         """Waypoint i is a full stop (hold or bucket action): no passing, blending or blend-speed braking there."""
@@ -272,6 +275,7 @@ class ForwardAvoid(Node):
     def _on_odom(self, m):
         if self.odom_pose is None:
             self.odom_first_t = self._now()
+        self.odom_t = self._now()
         q = m.pose.pose.orientation
         self.odom_pose = (m.pose.pose.position.x, m.pose.pose.position.y,
                           math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
@@ -550,12 +554,12 @@ class ForwardAvoid(Node):
                                        else 'memory: nothing remembered ahead')
             self.wm_ahead = ahead
         if c['use_camera']:
-            if not self._camera_ok(now):
-                self.get_logger().warn(f'camera not ready ({self.cam_state}, last good frame {self.cam_since:.1f} s ago): '
-                                       'standing still', throttle_duration_sec=3.0)
-                self.pub.publish(Twist())
-                self.last_v = 0.0
-                return
+            # not ok: no forward driving (applied after the plan, so lidar turns still happen and a close obstacle that
+            # blinds the camera cannot freeze the rover)
+            self.cam_block = not self._camera_ok(now)
+            if self.cam_block:
+                self.get_logger().warn(f'camera not ok ({self.cam_state}, last good frame {self.cam_since:.1f} s ago): '
+                                       'no forward driving', throttle_duration_sec=3.0)
             if len(self.cam_pts) and self.odom_pose is not None:
                 ox, oy, th = self.odom_pose
                 dx, dy = self.cam_pts[:, 0] - ox, self.cam_pts[:, 1] - oy
@@ -738,7 +742,7 @@ class ForwardAvoid(Node):
             cap = brake_speed(goal_distance(self._rpose(), lb), max(self.real_speed, 0.0), c, floor)
             v = min(v, cap / c['mps_per_us'] / US_PER_MPS)
         if c['use_camera']:          # the camera sees ~1.2-1.5 m ahead at ~1 Hz: slow enough to stop in that
-            v = min(v, c['camera_max_speed'] / c['mps_per_us'] / US_PER_MPS)
+            v = 0.0 if self.cam_block else min(v, c['camera_max_speed'] / c['mps_per_us'] / US_PER_MPS)
         self.last_v = v
         if self.esc is not None and yaw is not None:
             if v > 0.0:

@@ -25,7 +25,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-os.environ.setdefault('OMP_NUM_THREADS', '1')
+for _v in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):   # numpy/BLAS: 1 thread (ONNX has 2)
+    os.environ.setdefault(_v, '1')
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import rclpy  # noqa: E402
@@ -60,7 +61,8 @@ class CameraHazards(Node):
              'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
              'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'),
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
-             'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8}
+             'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'min_inliers': 0.55,
+             'cell_m': 0.05, 'max_cells': 3000}
         for k, v in p.items():
             self.declare_parameter(k, v)
         c = self.cfg = {k: self.get_parameter(k).value for k in p}
@@ -76,11 +78,12 @@ class CameraHazards(Node):
         so.add_session_config_entry('session.intra_op.allow_spinning', '0')
         self.sess = ort.InferenceSession(c['model'], so, providers=['CPUExecutionProvider'])
         self.inp = self.sess.get_inputs()[0].name
-        self.aligner = ga.GroundAligner('metric', mode='affine', start=ga.START['dav2_metric_outdoor_small'])
+        self.aligner = ga.GroundAligner('metric', mode='affine', cam=dict(ga.CAM, h=c['cam_h']),
+                                        start=ga.START['dav2_metric_outdoor_small'])
         self.lock = threading.Lock()
         self.frame = None                     # (jpeg bytes, arrival time)
         self.odom = collections.deque(maxlen=400)   # (t, x, y, yaw), ~13 s at 30 Hz
-        self.memory = []                      # [(points Nx2 odom, t_capture, kind)]
+        self.memory = {}                      # 5 cm odom cell -> (t_capture last seen, kind); bounded, de-duplicated
         self.last_valid, self.state, self.reason = None, 'nodata', 'no frame yet'
         self.overlay_jpg = None
         self.save_dir = os.path.expanduser(f"~/bags/{c['session']}/camera") if c['session'] else None
@@ -124,8 +127,9 @@ class CameraHazards(Node):
     def _read_camera(self):
         buf = b''
         while rclpy.ok():
-            chunk = self.cam.stdout.read(65536)
+            chunk = self.cam.stdout.read1(65536)              # what is there now: don't wait for the next frame
             if not chunk:
+                self.cam_dead = True
                 self.state, self.reason = 'nodata', 'camera stopped'
                 self.get_logger().error('camera stream ended')
                 return
@@ -144,73 +148,86 @@ class CameraHazards(Node):
         mean, std = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
         done = None
         while rclpy.ok():
-            with self.lock:
-                fr = self.frame
-            if fr is None or fr[1] == done:
-                time.sleep(0.02)
-                continue
-            done = fr[1]
-            jpg, t_cap = fr
-            img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
-            if img is None or img.shape[:2] != (864, 1536):
-                continue
-            small = cv2.resize(img, (c['width'], c['height']))
-            x = ((cv2.resize(img[:, :, ::-1].astype(np.float32) / 255.0, (c['width'], c['height'])) - mean) / std)
-            raw = self.sess.run(None, {self.inp: x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
-            Z = self.aligner(raw, pitch_deg=-c['pitch_deg'])        # ground_align: + pitch = nose up
-            if Z is None or not self.aligner.last['ok']:
-                pts, kinds, st, dbg = np.zeros((0, 2)), [], {'ok': False, 'reason': 'ground fit rejected'}, {}
-            else:
-                pts, kinds, st, dbg = cam_detect.detect(Z.astype(np.float32), small, self.geo, self.det_cfg)
-            age = time.time() - t_cap
-            pose = self._pose_at(t_cap)
-            if st['ok'] and age > c['max_latency_s']:
-                st = dict(st, ok=False, reason=f'late frame {age:.1f} s')
-            if st['ok'] and pose is None:
-                st = dict(st, ok=False, reason='no odometry at capture time')
-            if st['ok']:
-                if len(pts):
-                    x0, y0, th = pose
-                    ct, sn = math.cos(th), math.sin(th)
-                    odom_pts = np.column_stack((x0 + ct * pts[:, 0] - sn * pts[:, 1], y0 + sn * pts[:, 0] + ct * pts[:, 1]))
-                    kinds = np.asarray(kinds)
-                    with self.lock:
-                        for kind in ('rock', 'crater'):
-                            sel = kinds == kind
-                            if sel.any():
-                                self.memory.append((odom_pts[sel], t_cap, kind))
+            try:
+                done = self._step(c, mean, std, done)
+            except Exception as e:  # noqa: BLE001  (a crash must show as invalid, never as a silent last 'ok')
+                self.state, self.reason = 'invalid', f'worker error: {e}'
+                self.get_logger().error(f'camera worker: {e}', throttle_duration_sec=2.0)
+                time.sleep(0.2)
+
+    def _step(self, c, mean, std, done):
+        with self.lock:
+            fr = self.frame
+        if fr is None or fr[1] == done:
+            time.sleep(0.02)
+            return done
+        done = fr[1]
+        jpg, t_cap = fr
+        img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+        if img is None or img.shape[:2] != (864, 1536):
+            return done
+        small = cv2.resize(img, (c['width'], c['height']))
+        x = (small[:, :, ::-1].astype(np.float32) / 255.0 - mean) / std     # resize first: no full-size floats
+        raw = self.sess.run(None, {self.inp: x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+        Z = self.aligner(raw, pitch_deg=-c['pitch_deg'])        # ground_align: + pitch = nose up
+        if Z is None or not self.aligner.last['ok'] or self.aligner.last['inliers'] < c['min_inliers']:
+            pts, kinds, st, dbg = np.zeros((0, 2)), [], {
+                'ok': False, 'reason': f"ground fit rejected (inliers {self.aligner.last['inliers']:.2f})"}, {}
+        else:
+            pts, kinds, st, dbg = cam_detect.detect(Z.astype(np.float32), small, self.geo, self.det_cfg)
+        age = time.time() - t_cap
+        pose = self._pose_at(t_cap)
+        if st['ok'] and age > c['max_latency_s']:
+            st = dict(st, ok=False, reason=f'late frame {age:.1f} s')
+        if st['ok'] and pose is None:
+            st = dict(st, ok=False, reason='no odometry at capture time')
+        if st['ok']:
+            if len(pts):
+                x0, y0, th = pose
+                ct, sn = math.cos(th), math.sin(th)
+                odom_pts = np.column_stack((x0 + ct * pts[:, 0] - sn * pts[:, 1], y0 + sn * pts[:, 0] + ct * pts[:, 1]))
+                with self.lock:
+                    for (px, py), kind in zip(odom_pts, kinds):
+                        key = (int(round(px / c['cell_m'])), int(round(py / c['cell_m'])))
+                        old = self.memory.get(key)
+                        self.memory[key] = (t_cap, 'crater' if old and old[1] == 'crater' else kind)
+            if not getattr(self, 'cam_dead', False):
                 self.last_valid, self.state, self.reason = t_cap, 'ok', ''
-                if st.get('rocks') or st.get('craters'):
-                    self.get_logger().info(f"camera: {st.get('rocks', 0)} rock(s), {st.get('craters', 0)} crater(s), "
-                                           f"nearest {pts[:, 0].min():.2f} m ahead, frame age {age:.2f} s")
-            else:
-                self.state, self.reason = 'invalid', st.get('reason', '?')
-                self.get_logger().warn(f"camera frame not used: {self.reason}", throttle_duration_sec=2.0)
-            ov = cam_detect.overlay(small, dbg, st)
-            self.overlay_jpg = cv2.imencode('.jpg', ov, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
-            if self.save_dir:
-                stem = os.path.join(self.save_dir, f'{int(t_cap * 1e9)}')
-                with open(stem + '.jpg', 'wb') as f:
-                    f.write(jpg)
-                with open(stem + '_ov.jpg', 'wb') as f:
-                    f.write(self.overlay_jpg)
-                with open(stem + '.json', 'w') as f:
-                    json.dump({'t_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(),
-                               'kinds': list(kinds), 'fit': {k: self.aligner.last.get(k) for k in ('ok', 's', 't', 'pitch', 'roll')}},
-                              f, default=float)
+            if st.get('rocks') or st.get('craters'):
+                self.get_logger().info(f"camera: {st.get('rocks', 0)} rock(s), {st.get('craters', 0)} crater(s), "
+                                       f"nearest {pts[:, 0].min():.2f} m ahead, frame age {age:.2f} s")
+        else:
+            self.state, self.reason = 'invalid', st.get('reason', '?')
+            self.get_logger().warn(f"camera frame not used: {self.reason}", throttle_duration_sec=2.0)
+        ov = cam_detect.overlay(small, dbg, st)
+        self.overlay_jpg = cv2.imencode('.jpg', ov, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+        if self.save_dir:
+            stem = os.path.join(self.save_dir, f'{int(t_cap * 1e9)}')
+            with open(stem + '.jpg', 'wb') as f:
+                f.write(jpg)
+            with open(stem + '_ov.jpg', 'wb') as f:
+                f.write(self.overlay_jpg)
+            with open(stem + '.json', 'w') as f:
+                json.dump({'t_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(),
+                           'kinds': list(kinds), 'fit': {k: self.aligner.last.get(k) for k in ('ok', 's', 't', 'pitch', 'roll')}},
+                          f, default=float)
+        return done
 
     def _publish(self):
         now = time.time()
+        c = self.cfg
         with self.lock:
             od = self.odom[-1] if self.odom else None
-            keep = []
-            for pts, t, kind in self.memory:
-                ttl = self.cfg['crater_ttl'] if kind == 'crater' else self.cfg['rock_ttl']
-                near = od is not None and np.hypot(pts[:, 0] - od[1], pts[:, 1] - od[2]).min() < self.cfg['keep_near_m']
+            keep = {}
+            for (i, j), (t, kind) in self.memory.items():
+                ttl = c['crater_ttl'] if kind == 'crater' else c['rock_ttl']
+                near = od is not None and math.hypot(i * c['cell_m'] - od[1], j * c['cell_m'] - od[2]) < c['keep_near_m']
                 if now - t < ttl or near:                  # never forget a hazard the rover is right next to
-                    keep.append((pts, t, kind))
+                    keep[(i, j)] = (t, kind)
+            if len(keep) > c['max_cells']:                 # hard cap: keep the newest
+                keep = dict(sorted(keep.items(), key=lambda kv: -kv[1][0])[:c['max_cells']])
             self.memory = keep
-            allp = np.vstack([m[0] for m in keep]) if keep else np.zeros((0, 2))
+            allp = np.array([(i * c['cell_m'], j * c['cell_m']) for i, j in keep], np.float64).reshape(-1, 2)
         self.pub.publish(Float32MultiArray(data=allp.astype(np.float32).ravel().tolist()))
         since = now - self.last_valid if self.last_valid else -1.0
         self.status_pub.publish(String(data=f'{self.state} {since:.2f} {self.reason}'))

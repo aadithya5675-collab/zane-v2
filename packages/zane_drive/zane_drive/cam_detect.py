@@ -22,7 +22,7 @@ CFG = {
     'fx': 982.0, 'cx': 768.0, 'cy': 452.0, 'full_w': 1536, 'full_h': 864,
     # row profile + frame gates
     'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'ratio_ok': (0.55, 1.6), 'min_sectors': 5,
-    'near_x': (0.35, 0.8), 'near_ratio_ok': (0.75, 1.3), 'near_mad_h': 0.03,
+    'near_x': (0.35, 0.8), 'near_ratio_ok': (0.80, 1.20), 'near_mad_h': 0.025,   # GPT-6.3 review gates
     # rocks
     'rock_h': 0.045, 'rock_x': (0.30, 1.6), 'rock_area': 35, 'rock_wh': 5, 'rock_p90': 0.06,
     'face_dh': 0.04, 'face_dx': 0.08, 'face_rows': (4, 16), 'face_cols': 4,
