@@ -67,6 +67,6 @@ not by STM32 PWM to the IBT-2 + pot.)
 | MPU6050 VCC / GND / SCL / SDA / AD0 | 3V3 / GND / PB6 / PB7 / GND (0x68) |
 | FlySky i-BUS | PA3 (USART2 RX); receiver VCC from the 5 V buck |
 | Right ESC signal / left ESC signal | PB0 / PB1 (TIM3 CH3 / CH4) |
-| Tilt servo signal / lift servo signal | PB4 / PB5 (TIM3 CH1 / CH2), power from the servo BEC |
+| Lift servo signal / tilt servo signal | PB4 / PB5 (TIM3 CH1 / CH2; re-soldered 2026-12-22), power from the servo BEC |
 | STM32 5V / GND | 5 V buck OUT+ / OUT- |
 All grounds common. Modes and protocol: docs/STM32_PROTOCOL.md.

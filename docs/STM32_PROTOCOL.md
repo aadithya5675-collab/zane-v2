@@ -22,7 +22,7 @@ Channel numbers are constants at the top of the firmware (`CH_*`); change them t
 
 ## Pins (operator's wiring 2026-12-17)
 i-BUS → PA3 (USART2 RX). Pi GPIO14 TX → PA10, GPIO15 RX ← PA9 (USART1, 115200). MPU6050 SCL PB6 / SDA PB7, AD0 GND (0x68).
-Right ESC PB0, left ESC PB1, tilt servo PB4, lift servo PB5 (all TIM3, 50 Hz). STM32 5 V from the buck; common ground.
+Right ESC PB0, left ESC PB1, lift servo PB4, tilt servo PB5 (re-soldered 2026-12-22) (all TIM3, 50 Hz). STM32 5 V from the buck; common ground.
 
 ## Frames (ASCII, `*XX` = XOR of the characters between the start char and `*`)
 Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):

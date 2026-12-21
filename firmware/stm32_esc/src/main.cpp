@@ -15,7 +15,7 @@
 // Pins (docs/STM32_WIRING.md, operator 2026-12-17):
 //   i-BUS in PA3 (USART2 RX) | Pi: PA9 TX -> Pi GPIO15 RX, PA10 RX <- Pi GPIO14 TX (USART1, 115200)
 //   MPU6050 I2C1 PB6 SCL / PB7 SDA (0x68) | ESC right PB0 (TIM3 CH3), left PB1 (TIM3 CH4)
-//   tilt servo PB4 (TIM3 CH1), lift servo PB5 (TIM3 CH2). ESC forward = below 1500 us on this rover.
+//   lift servo PB4 (TIM3 CH1), tilt servo PB5 (TIM3 CH2) (re-soldered 2026-12-22). ESC forward = below 1500 us on this rover.
 //
 // Pi -> STM32 (ASCII line, '*XX' = XOR of the chars between '$' and '*'):
 //   $C,<seq>,<mode>,<effort_us>,<arg>*XX   drive: S stop | D drive forward effort_us at yaw rate arg mrad/s (+ left;
@@ -64,7 +64,7 @@ static const float MANUAL_SCALE = 0.6f;        // full stick (500 us) -> 300 us 
 static const float MANUAL_W_MAX = 2.0f;        // rad/s for full steer stick
 
 // ---------------- hardware ----------------
-HardwareTimer pwm(TIM3);                       // CH1 PB4 tilt, CH2 PB5 lift, CH3 PB0 ESC right, CH4 PB1 ESC left
+HardwareTimer pwm(TIM3);                       // CH1 PB4 lift, CH2 PB5 tilt, CH3 PB0 ESC right, CH4 PB1 ESC left
 HardwareSerial &pi = Serial1;                  // USART1 RX PA10 / TX PA9 (the core's own instance)
 HardwareSerial rx(PA3, PA2);                   // USART2: i-BUS on PA3 (PA2 = its TX, unused, left unconnected)
 
@@ -120,8 +120,8 @@ void write_esc(float right_off, float left_off) {   // forward offsets in us (+ 
 void write_servos(int tilt, int lift) {
   out_tilt = tilt ? constrain(tilt, SERVO_MIN, SERVO_MAX) : 0;
   out_lift = lift ? constrain(lift, SERVO_MIN, SERVO_MAX) : 0;
-  set_channel(1, out_tilt);
-  set_channel(2, out_lift);
+  set_channel(1, out_lift);                    // PB4 lift, PB5 tilt (re-soldered 2026-12-22)
+  set_channel(2, out_tilt);
 }
 void all_safe() { write_esc(0, 0); write_servos(0, 0); }
 
