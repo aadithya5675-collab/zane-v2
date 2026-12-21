@@ -211,6 +211,22 @@ class ForwardAvoid(Node):
         f = m.data.split(' ', 2)
         self.cam_state, self.cam_since, self.cam_t = f[0], float(f[1]), self._now()
 
+    def _camera_points(self, now):
+        """Camera hazards in base_link now, and cam_block = no forward driving (camera not ok). Points under the rover's
+        own outline are dropped (pose error beside a hazard; they would read as 'wedged')."""
+        self.cam_block = not self._camera_ok(now)
+        if self.cam_block:
+            self.get_logger().warn(f'camera not ok ({self.cam_state}, last good frame {self.cam_since:.1f} s ago): '
+                                   'no forward driving', throttle_duration_sec=3.0)
+        if not len(self.cam_pts) or self.odom_pose is None:
+            return np.zeros((0, 2))
+        ox, oy, th = self.odom_pose
+        dx, dy = self.cam_pts[:, 0] - ox, self.cam_pts[:, 1] - oy
+        p = np.column_stack((math.cos(th) * dx + math.sin(th) * dy, -math.sin(th) * dx + math.cos(th) * dy))
+        c = self.cfg
+        body = (p[:, 0] > c['back_x']) & (p[:, 0] < c['front_x']) & (np.abs(p[:, 1]) < c['half_width'])
+        return p[~body]
+
     def _camera_ok(self, now):
         """Last frame valid, a valid one within camera_stale_s, status and odometry fresh (GPT-6.3 review: no forward
         driving on invalid, stale or unplaceable vision)."""
@@ -368,7 +384,8 @@ class ForwardAvoid(Node):
             # ends by distance (real pulses), so the collision monitor slowing it near something only takes longer
             if math.hypot(self.pose[0] - sx, self.pose[1] - sy) < 0.95 * dist and now < give_up:
                 cmd = Twist()
-                cmd.linear.x, cmd.angular.z = v, w
+                if not (self.cam_block and v > 0.0):         # no forward leg while the camera is not ok
+                    cmd.linear.x, cmd.angular.z = v, w
                 self.pub.publish(cmd)
                 return True
             self.move = None
@@ -394,7 +411,8 @@ class ForwardAvoid(Node):
         w = act[2] / dur if act[0] == 'reverse' else 0.0
         self.move = (tuple(self.pose), act[1], now + 3 * dur + 0.5, sign * c['escape_speed'], w)
         cmd = Twist()
-        cmd.linear.x, cmd.angular.z = self.move[3], self.move[4]
+        if not (self.cam_block and sign > 0.0):
+            cmd.linear.x, cmd.angular.z = self.move[3], self.move[4]
         self.pub.publish(cmd)
         return True
 
@@ -443,7 +461,8 @@ class ForwardAvoid(Node):
             scan_t = m.scan_time if 0.05 < m.scan_time < 0.15 else 1 / 13.4   # sllidar's first scans report garbage
             age = min(max(now - (Time.from_msg(m.header.stamp).nanoseconds * 1e-9 + scan_t / 2), 0.0), 0.5)
             pts = age_correct(pts, yaw_rate, speed, age)
-        all_pts = pts
+        cam = self._camera_points(now) if c['use_camera'] else np.zeros((0, 2))
+        all_pts = np.vstack((pts, cam)) if len(cam) else pts     # every branch below plans with these; pts = lidar only
         rp = self._rpose() if self.goal_start is not None and self.odom_pose is not None else None
         if rp is not None and (self.arrived or at_goal(rp, *self._leg(), c)):
             # arrival first, before avoidance and escape (zane_drive/goal.py, run 01:56); latched until the next leg
@@ -534,7 +553,7 @@ class ForwardAvoid(Node):
                 self.pose[0] += speed * dt * math.cos(yaw)
                 self.pose[1] += speed * dt * math.sin(yaw)
             self.pose_t = now
-            self.grid.update(now, (self.pose[0], self.pose[1], yaw), pts, (lx, ly))
+            self.grid.update(now, (self.pose[0], self.pose[1], yaw), all_pts, (lx, ly))   # escape sees camera hazards too
             if self._escape(now, yaw):
                 return
         if self.memory is not None and yaw is not None:
@@ -542,7 +561,7 @@ class ForwardAvoid(Node):
             dx = 0.0 if self.mem_t is None else speed * (now - self.mem_t)
             remembered = self.memory.update(now, pts, dyaw, dx)
             self.mem_t, self.mem_yaw = now, yaw
-            all_pts = np.vstack((pts, remembered))
+            all_pts = np.vstack((all_pts, remembered))
         if self.wm is not None and self.odom_pose is not None:
             kept = self.wm.update(now, self.odom_pose, pts, (c['back_x'], c['front_x'], c['half_width'], 0.05))
             if len(kept):
@@ -553,18 +572,6 @@ class ForwardAvoid(Node):
                 self.get_logger().info(f'memory: {ahead} remembered points in the strip ahead' if ahead
                                        else 'memory: nothing remembered ahead')
             self.wm_ahead = ahead
-        if c['use_camera']:
-            # not ok: no forward driving (applied after the plan, so lidar turns still happen and a close obstacle that
-            # blinds the camera cannot freeze the rover)
-            self.cam_block = not self._camera_ok(now)
-            if self.cam_block:
-                self.get_logger().warn(f'camera not ok ({self.cam_state}, last good frame {self.cam_since:.1f} s ago): '
-                                       'no forward driving', throttle_duration_sec=3.0)
-            if len(self.cam_pts) and self.odom_pose is not None:
-                ox, oy, th = self.odom_pose
-                dx, dy = self.cam_pts[:, 0] - ox, self.cam_pts[:, 1] - oy
-                cam = np.column_stack((math.cos(th) * dx + math.sin(th) * dy, -math.sin(th) * dx + math.cos(th) * dy))
-                all_pts = np.vstack((all_pts, cam))
         if self.wm is not None and (self.odom_first_t is None or now - self.odom_first_t < c['wm_warmup_s']):
             # stand still while the memory learns what is in view (run 02:35: it drove off the moment the first pose
             # arrived, and the low object dropped out of the scan before it could be confirmed)
@@ -705,6 +712,12 @@ class ForwardAvoid(Node):
             new_turn, w = self.turning, self.turning * c['turn_rate']   # keep the chosen direction for commit_s
         if new_turn != 0 and new_turn != self.turning:
             self.turn_started = now
+        if self.cam_block and v > 0.0:
+            self._reset_stuck()                              # held on purpose: not 'stuck', no push, no escape
+            self.turning = 0
+            self.pub.publish(Twist())
+            self.last_v = 0.0
+            return
         if self.goal_start is not None and self.odom_pose is not None and v > 0.0 and w == 0.0 and new_turn == 0 \
                 and c['turn_mode'] == 'angle' and self.stm_mode == 'A' and not self._committed():
             kind, val = goal_step(self._rpose(), self._leg()[1], all_pts, c, v * c['real_speed_scale'], self.correcting)
@@ -742,7 +755,7 @@ class ForwardAvoid(Node):
             cap = brake_speed(goal_distance(self._rpose(), lb), max(self.real_speed, 0.0), c, floor)
             v = min(v, cap / c['mps_per_us'] / US_PER_MPS)
         if c['use_camera']:          # the camera sees ~1.2-1.5 m ahead at ~1 Hz: slow enough to stop in that
-            v = 0.0 if self.cam_block else min(v, c['camera_max_speed'] / c['mps_per_us'] / US_PER_MPS)
+            v = min(v, c['camera_max_speed'] / c['mps_per_us'] / US_PER_MPS)
         self.last_v = v
         if self.esc is not None and yaw is not None:
             if v > 0.0:

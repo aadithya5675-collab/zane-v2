@@ -61,7 +61,7 @@ def cap20_tuning(path):
 class CameraHazards(Node):
     def __init__(self):
         super().__init__('camera_hazards')
-        p = {'model': os.path.expanduser('~/models/dav2_metric_outdoor_small_int8.onnx'), 'width': 448, 'height': 252,
+        p = {'model': os.path.expanduser('~/models/dav2_metric_outdoor_small_448x252_int8.onnx'), 'width': 448, 'height': 252,
              'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
              'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'),
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
@@ -82,6 +82,9 @@ class CameraHazards(Node):
         so.add_session_config_entry('session.intra_op.allow_spinning', '0')
         self.sess = ort.InferenceSession(c['model'], so, providers=['CPUExecutionProvider'])
         self.inp = self.sess.get_inputs()[0].name
+        out = self.sess.get_outputs()[0].shape          # an older export in ~/models has a fixed 252x252 output
+        if out[-2:] != [c['height'], c['width']]:
+            raise SystemExit(f"{c['model']}: output {out}, need {c['height']}x{c['width']}")
         self.aligner = ga.GroundAligner('metric', mode='affine', cam=dict(ga.CAM, h=c['cam_h']),
                                         start=ga.START['dav2_metric_outdoor_small'])
         self.lock = threading.Lock()

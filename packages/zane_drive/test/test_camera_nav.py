@@ -1,0 +1,97 @@
+"""forward_avoid with camera hazards: the real _scan() on a fake scan (needs rclpy: runs on the Pi / in WSL)."""
+import math
+
+import numpy as np
+import pytest
+
+rclpy = pytest.importorskip('rclpy')
+from geometry_msgs.msg import TransformStamped, Twist  # noqa: E402
+from rclpy.parameter import Parameter  # noqa: E402
+from sensor_msgs.msg import LaserScan  # noqa: E402
+
+
+class Rec:
+    def __init__(self):
+        self.msgs = []
+
+    def publish(self, m):
+        self.msgs.append(m)
+
+
+@pytest.fixture()
+def node(tmp_path):
+    import yaml
+    from pathlib import Path
+    from zane_drive.forward_avoid import ForwardAvoid
+    p = yaml.safe_load(open(Path(__file__).parent.parent / 'config' / 'forward_avoid.yaml'))['forward_avoid']['ros__parameters']
+    p.update(use_camera=True, speed_file=str(tmp_path / 'speed.json'))
+    args = ['--ros-args']
+    f = tmp_path / 'p.yaml'
+    f.write_text(yaml.safe_dump({'forward_avoid': {'ros__parameters': p}}))
+    rclpy.init(args=args + ['--params-file', str(f)])
+    n = ForwardAvoid()
+    n.pub, n.turn_pub = Rec(), Rec()
+
+    class TF:
+        def lookup_transform(self, *a):
+            t = TransformStamped()
+            t.transform.rotation.w = 1.0
+            return t
+    n.tf = TF()
+    n.stm_mode = 'A'
+    n.odom_pose = (2.0, 1.0, math.pi / 2)                 # facing +y in odom: checks the odom -> base transform too
+    n.odom_first_t = 0.0
+    yield n
+    n.destroy_node()
+    rclpy.shutdown()
+
+
+def step(n, state='ok', hazards_base=(), lidar_r=2.9):
+    now = n._now()
+    n.odom_t = n.cam_t = now
+    n.cam_state, n.cam_since = state, 0.5
+    ox, oy, th = n.odom_pose
+    n.cam_pts = np.array([(ox + math.cos(th) * x - math.sin(th) * y, oy + math.sin(th) * x + math.cos(th) * y)
+                          for x, y in hazards_base]).reshape(-1, 2)
+    m = LaserScan()
+    m.header.stamp = n.get_clock().now().to_msg()
+    m.angle_min, m.angle_increment, m.scan_time = -math.pi, math.radians(1.0), 0.075
+    m.range_min, m.range_max = 0.1, 12.0
+    m.ranges = [lidar_r] * 360
+    n._scan(m)
+    return n.pub.msgs[-1]
+
+
+def test_clear_drives_forward_under_the_camera_cap(node):
+    from zane_drive.stm_link import US_PER_MPS
+    cmd = step(node)
+    real = cmd.linear.x * US_PER_MPS * node.cfg['mps_per_us']
+    assert 0.0 < real <= node.cfg['camera_max_speed'] + 1e-6
+
+
+@pytest.mark.parametrize('state', ['invalid', 'nodata'])
+def test_bad_camera_stops_completely(node, state):
+    # something in the steer zone on the left: decide() steers, and v = 0 with that rate left would be a pivot
+    cmd = step(node, state, [(1.2, 0.1)])
+    assert isinstance(cmd, Twist) and cmd.linear.x == 0.0 and cmd.angular.z == 0.0
+    assert not node.turn_pub.msgs
+
+
+def test_crater_in_the_stop_zone_turns_away(node):
+    crater = [(x, y) for x in np.arange(0.7, 1.2, 0.05) for y in np.arange(-0.2, 0.2, 0.05)]
+    cmd = step(node, 'ok', crater)
+    assert cmd.linear.x == 0.0 and len(node.turn_pub.msgs) == 1
+
+
+def test_points_under_the_rover_are_ignored(node):
+    assert step(node, 'ok', [(0.1, 0.0), (-0.3, 0.1)]).linear.x > 0.0
+
+
+def test_escape_grid_gets_camera_points(node):
+    step(node, 'ok', [(1.5, 0.6)])
+    seen = []
+    upd = node.grid.update
+    node.grid.update = lambda t, pose, pts, l: (seen.append(pts), upd(t, pose, pts, l))
+    node._yaw_now = lambda now: (0.0, 0.0)
+    step(node, 'ok', [(1.5, 0.6)])
+    assert np.hypot(seen[-1][:, 0] - 1.5, seen[-1][:, 1] - 0.6).min() < 1e-6
