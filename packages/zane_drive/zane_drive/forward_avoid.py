@@ -224,7 +224,10 @@ class ForwardAvoid(Node):
         dx, dy = self.cam_pts[:, 0] - ox, self.cam_pts[:, 1] - oy
         p = np.column_stack((math.cos(th) * dx + math.sin(th) * dy, -math.sin(th) * dx + math.cos(th) * dy))
         c = self.cfg
-        body = (p[:, 0] > c['back_x']) & (p[:, 0] < c['front_x']) & (np.abs(p[:, 1]) < c['half_width'])
+        wide = np.abs(p[:, 1]) < c['half_width']
+        # first seen close, it has slid 'under' the bumper by the time the frame is ready (0.6 s): it is still in front of it
+        p[wide & (p[:, 0] > c['front_x'] - 0.2) & (p[:, 0] < c['front_x'] + 0.02), 0] = c['front_x'] + 0.02
+        body = (p[:, 0] > c['back_x']) & (p[:, 0] < c['front_x']) & wide
         return p[~body]
 
     def _camera_ok(self, now):

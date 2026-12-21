@@ -2,9 +2,14 @@
 
 One change per run. Plan from Fable 5.2 (advisor), numbers from GPT-6.3 / agy (docs/research/*camera_hazards*).
 
+**Model since the evening of 2026-12-22: Depth Anything 3 Small, 336x182, lens baked in, not trained** (`train/export_da3.py`): 2.5 frames/s live,
+frame age 0.6 s. On 135 hand-labelled frames: obstacles 75 of 77 in the right place, clear lanes 47 of 47 left alone, **craters 0 of 11: it reads
+a pit as flat ground. No drops, stairs or pits on the course until a ToF is fitted.** The old model stays available for comparison:
+`camera_model:=/home/zane/models/dav2_metric_outdoor_small_448x252_mm.onnx` (1.2 frames/s, 73 of 77, 12 false alarms of 47, notices 10 of 11 pits).
+
 **Settings, no code:** detector thresholds and camera pose in `~/.zane/cam_tune.json`, e.g. `{"rock_h": 0.06, "pitch_deg": 13}`
 (names: `CFG` in `cam_detect.py`; a typo stops the camera node, so the rover stands still). Driving in `~/.zane/run_args`:
-`camera:=true`, `camera_speed:=0.25`, `min_us:=110`, `escape:=false`. Both are read at the next run start.
+`camera:=true`, `camera_speed:=0.25`, `min_us:=145` (x0.7 in the steer zone must stay above the ~93 us stall), `escape:=false`. Both are read at the next run start.
 
 **After each run:** `python3 ~/zane-v2/bench/cam_summary.py`, then try other thresholds on the same frames:
 `python bench/cam_replay.py bags/run_X/camera --set rock_h=0.06 --sheet out.jpg` (seconds, no model).
@@ -18,6 +23,5 @@ One change per run. Plan from Fable 5.2 (advisor), numbers from GPT-6.3 / agy (d
 | E | one rock on the line, then one crater, 3 runs each from 3 m | first-seen and turn distance | missed rock: `rock_p90` 0.05, `face_slope` 0.35. Missed crater: `crater_h` 0.03, `jump_cols` 4 |
 | F | after E passes | mixed obstacles | `escape:=true` |
 
-**Known limits.** Frames take ~1.2 s and are ~1.3 s old when used. Craters are the weak side: with depth smoothed as the
-model tends to, the simulation finds 3 of 8 shadowed and 0 of 8 evenly lit craters; treat crater avoidance as unproven.
-On 176 yard frames of 12-17: 127 usable, craters reported in 16 (mostly shadow and kerb edges). Nothing here has seen sand.
+**Known limits.** Objects under ~7 cm are often missed. Craters need the ToF. The camera adds hazards to the lidar's, it never removes one. "BLOCKED: no ground in
+view" = something fills the picture: it turns away; after 3 s of that the camera counts as not ok and only the lidar steers. Nothing here has seen sand.

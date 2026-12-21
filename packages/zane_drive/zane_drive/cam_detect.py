@@ -253,7 +253,7 @@ def detect(Z, bgr, g, cfg=CFG, roll_deg=0.0, trusted=False):
                 kinds.append('crater')
     st.update(ok=True, rocks=rocks, craters=craters)
     return (np.asarray(pts, np.float64).reshape(-1, 2), kinds, st,
-            {'bgr': bgr, 'Hl': Hl, 'pos': pos, 'neg': neg, 'dark': dark})
+            {'bgr': bgr, 'inside': inside, 'Hl': Hl, 'pos': pos, 'neg': neg, 'dark': dark})
 
 
 def remember(mem, prev, pts_odom, kinds, ahead, t, cell=0.05, tol=2, near=0.75):
@@ -270,7 +270,7 @@ def remember(mem, prev, pts_odom, kinds, ahead, t, cell=0.05, tol=2, near=0.75):
     return seen
 
 
-def forget_flat(mem, Hl, g, pose, t, cfg=CFG, cell=0.05, misses=2):
+def forget_flat(mem, Hl, g, pose, t, cfg=CFG, cell=0.05, misses=2, inside=None):
     """Drop remembered rocks where this frame (taken at `pose`, time t) looks straight at flat ground, after `misses` frames in
     a row (idea: Nav2's costmap clearing). Craters are kept: their floor is hidden, so 'flat' there proves nothing."""
     x0, y0, th = pose
@@ -285,8 +285,8 @@ def forget_flat(mem, Hl, g, pose, t, cfg=CFG, cell=0.05, misses=2):
             continue                                        # not in the well-seen range now
         r = int(np.argmin(np.abs(col - x)))
         u = int(round((-y * float(g.forward[r, g.W // 2]) / x * cfg['fx'] + cfg['cx']) * g.W / cfg['full_w']))
-        if not 8 <= u < g.W - 8:
-            continue
+        if not 8 <= u < g.W - 8 or (inside is not None and not inside[max(r - 10, 0):r + 3, u - 4:u + 5].all()):
+            continue                                        # outside the picture (or a corner filled in by level()): not seen
         flat = Hl[max(r - 10, 0):r + 3, u - 4:u + 5].max() < cfg['flat_h']      # the spot and what would stand on it
         if flat and n + 1 >= misses:
             del mem[key]

@@ -1,0 +1,3726 @@
+[
+{
+"id": 0,
+"part": "test",
+"run": "room/040303",
+"cam": "room",
+"file": "1797892404326857216.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 1,
+"part": "test",
+"run": "room/025415",
+"cam": "room",
+"file": "1797888281697007104.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet and foil at right"
+},
+{
+"id": 2,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00107.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 3,
+"part": "test",
+"run": "room/032337",
+"cam": "room",
+"file": "1797890052872945408.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 4,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483830956986072.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small wood stub"
+},
+{
+"id": 5,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00019.jpg",
+"truth": null,
+"obstacle": [
+"yes",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre"
+],
+"side_crater": [],
+"what": "red rock"
+},
+{
+"id": 6,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483664267129606.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 7,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00094.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 8,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00052.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 9,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483967651759666.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "person's sandalled foot"
+},
+{
+"id": 10,
+"part": "test",
+"run": "room/030100",
+"cam": "room",
+"file": "1797888688019494144.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet, foil, chair frame"
+},
+{
+"id": 11,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "s_sh10.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 12,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483601262415536.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "person's shoes"
+},
+{
+"id": 13,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00206.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "concrete block at right"
+},
+{
+"id": 14,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00023.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "hand and arm"
+},
+{
+"id": 15,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00096.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 16,
+"part": "test",
+"run": "room/032337",
+"cam": "room",
+"file": "1797890048873157120.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 17,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00021.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 18,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483930650683680.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 19,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483979650641736.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "soil mound and tree root"
+},
+{
+"id": 20,
+"part": "test",
+"run": "room/040303",
+"cam": "room",
+"file": "1797892395722155776.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 21,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00176.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 22,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00102.jpg",
+"truth": null,
+"obstacle": [
+"no",
+"unsure"
+],
+"crater": [
+"yes",
+"unsure"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "grassy pit"
+},
+{
+"id": 23,
+"part": "test",
+"run": "room/030100",
+"cam": "room",
+"file": "1797888693006199040.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet, foil, chair frame"
+},
+{
+"id": 24,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483951153161094.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 25,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489102507506897.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "large flat board"
+},
+{
+"id": 26,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00047.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"yes",
+"unsure"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "pit; block at left edge"
+},
+{
+"id": 27,
+"part": "test",
+"run": "room/035107",
+"cam": "room",
+"file": "1797891716619545344.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 28,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq50_2.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 29,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00042.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "brown clod"
+},
+{
+"id": 30,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00053.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 31,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00085.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 32,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483590758952709.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "person's shoes at 1.5 m"
+},
+{
+"id": 33,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00057.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "deep trench at right"
+},
+{
+"id": 34,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00035.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"unsure",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "mound right edge, pit left"
+},
+{
+"id": 35,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00129.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rock"
+},
+{
+"id": 36,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483808453956518.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small wood stub"
+},
+{
+"id": 37,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00146.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 38,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489085509049696.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "large flat board"
+},
+{
+"id": 39,
+"part": "test",
+"run": "web09/arena_frames",
+"cam": "web",
+"file": "00022.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rocks"
+},
+{
+"id": 40,
+"part": "test",
+"run": "room/035107",
+"cam": "room",
+"file": "1797891727221106688.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 41,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00115.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 42,
+"part": "test",
+"run": "room/025415",
+"cam": "room",
+"file": "1797888270296298496.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet and foil at right"
+},
+{
+"id": 43,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00136.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 44,
+"part": "test",
+"run": "room/032337",
+"cam": "room",
+"file": "1797890034276996096.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 45,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489040515673259.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "tree trunk"
+},
+{
+"id": 46,
+"part": "test",
+"run": "room/032337",
+"cam": "room",
+"file": "1797890043080524800.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 47,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00105.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "person's leg and shoe"
+},
+{
+"id": 48,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq90_3.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 49,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00294.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "block at right edge"
+},
+{
+"id": 50,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00058.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 51,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483643265288673.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "tree trunk near 1.5 m"
+},
+{
+"id": 52,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00058.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 53,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483793453894938.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "low pavement edge at right"
+},
+{
+"id": 54,
+"part": "test",
+"run": "room/030100",
+"cam": "room",
+"file": "1797888698010850816.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet, foil, chair frame"
+},
+{
+"id": 55,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00500.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"unsure",
+"unsure"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "block at right, dug soil"
+},
+{
+"id": 56,
+"part": "test",
+"run": "web09/arena_frames",
+"cam": "web",
+"file": "00066.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rocks"
+},
+{
+"id": 57,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00029.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left"
+],
+"side_crater": [],
+"what": "two rocks"
+},
+{
+"id": 58,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483939149471024.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 59,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00082.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "person's legs and shoes"
+},
+{
+"id": 60,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483706270673494.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "wall"
+},
+{
+"id": 61,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "s_sport2.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 62,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00038.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "pit"
+},
+{
+"id": 63,
+"part": "test",
+"run": "room/032337",
+"cam": "room",
+"file": "1797890039078982912.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 64,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00075.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 65,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483778452549614.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "low pavement edge at right"
+},
+{
+"id": 66,
+"part": "test",
+"run": "room/040303",
+"cam": "room",
+"file": "1797892417131977216.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 67,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489097011570358.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "large flat board"
+},
+{
+"id": 68,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483943152837023.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small stones"
+},
+{
+"id": 69,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq50_4.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 70,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00031.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 71,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00470.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "concrete block"
+},
+{
+"id": 72,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00070.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"unsure",
+"unsure"
+],
+"side": [],
+"side_crater": [],
+"what": "feet at 1.5 m, shallow dip"
+},
+{
+"id": 73,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00095.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "pit"
+},
+{
+"id": 74,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00117.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "block at right edge"
+},
+{
+"id": 75,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00412.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 76,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00147.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 77,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483674767987620.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 78,
+"part": "test",
+"run": "room/035107",
+"cam": "room",
+"file": "1797891706627738112.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 79,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489091511434731.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "board just past 1.5 m"
+},
+{
+"id": 80,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483926650642731.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 81,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483845954384191.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small wood piece"
+},
+{
+"id": 82,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq50_5.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 83,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00114.jpg",
+"truth": null,
+"obstacle": [
+"no",
+"unsure"
+],
+"crater": [
+"yes",
+"unsure"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "grassy pit"
+},
+{
+"id": 84,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489080010874946.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "large flat board"
+},
+{
+"id": 85,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483815955635513.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small wood stub"
+},
+{
+"id": 86,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483695768969618.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "wall just past 1.5 m"
+},
+{
+"id": 87,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483653766688184.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "tree trunk at left edge"
+},
+{
+"id": 88,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00010.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 89,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489034513315558.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "tree trunk and roots"
+},
+{
+"id": 90,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483959152300070.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "foot at right edge"
+},
+{
+"id": 91,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483971652017088.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "person's leg and foot"
+},
+{
+"id": 92,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00083.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 93,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00062.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 94,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00559.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 95,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483632763455379.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 96,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00441.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 97,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "s_sport.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 98,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489051516232765.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "tree trunk"
+},
+{
+"id": 99,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00076.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "large pit"
+},
+{
+"id": 100,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00044.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "large pit"
+},
+{
+"id": 101,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483785953974962.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "low pavement edge at right"
+},
+{
+"id": 102,
+"part": "test",
+"run": "room/040303",
+"cam": "room",
+"file": "1797892400320801280.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 103,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00127.jpg",
+"truth": null,
+"obstacle": [
+"yes",
+"unsure"
+],
+"crater": [
+"unsure",
+"unsure"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "stacked blocks, shallow dips"
+},
+{
+"id": 104,
+"part": "test",
+"run": "room/025415",
+"cam": "room",
+"file": "1797888288674611456.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet and foil at right"
+},
+{
+"id": 105,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00006.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rocks"
+},
+{
+"id": 106,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483963651376645.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "sandalled foot at right"
+},
+{
+"id": 107,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00088.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 108,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483955152744906.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 109,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489074512687128.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "tree trunk"
+},
+{
+"id": 110,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489029016020910.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "tree trunk base near 1.5 m"
+},
+{
+"id": 111,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483975651682604.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "person's leg"
+},
+{
+"id": 112,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483800952296241.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "low pavement edge at right"
+},
+{
+"id": 113,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00020.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 114,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00353.jpg",
+"truth": null,
+"obstacle": [
+"no",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 115,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483860957299605.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 116,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq50_3.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 117,
+"part": "test",
+"run": "room/035107",
+"cam": "room",
+"file": "1797891686222522880.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 118,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00235.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "concrete block at right"
+},
+{
+"id": 119,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq90_1.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 120,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483868456793049.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 121,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489057513403629.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "tree trunk"
+},
+{
+"id": 122,
+"part": "test",
+"run": "room/025415",
+"cam": "room",
+"file": "1797888301679859968.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet, foil, chair frame"
+},
+{
+"id": 123,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483875959951615.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 124,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483947153932030.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 125,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00529.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 126,
+"part": "test",
+"run": "room/032337",
+"cam": "room",
+"file": "1797890030479758592.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 127,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00117.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small red stump"
+},
+{
+"id": 128,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00031.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "large pit"
+},
+{
+"id": 129,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00264.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"right"
+],
+"side_crater": [],
+"what": "concrete block at right"
+},
+{
+"id": 130,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00094.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "person's legs and shoes"
+},
+{
+"id": 131,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00089.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "pit at left"
+},
+{
+"id": 132,
+"part": "test",
+"run": "web09/arena_frames",
+"cam": "web",
+"file": "00088.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rocks"
+},
+{
+"id": 133,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483823454084778.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small wood stub"
+},
+{
+"id": 134,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483934651133151.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 135,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00588.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 136,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483685267450387.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre"
+],
+"side_crater": [],
+"what": "upright pipe stub"
+},
+{
+"id": 137,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00141.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rock"
+},
+{
+"id": 138,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00032.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "flat rock at right edge"
+},
+{
+"id": 139,
+"part": "test",
+"run": "web08/sun10",
+"cam": "web",
+"file": "00064.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 140,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "s_sexp.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 141,
+"part": "dev",
+"run": "web08/run1208d",
+"cam": "web",
+"file": "00011.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left"
+],
+"side_crater": [],
+"what": "brick at left"
+},
+{
+"id": 142,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00121.jpg",
+"truth": null,
+"obstacle": [
+"no",
+"unsure"
+],
+"crater": [
+"yes",
+"unsure"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "grassy pit"
+},
+{
+"id": 143,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00073.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 144,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489063013814845.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "tree trunk"
+},
+{
+"id": 145,
+"part": "test",
+"run": "room/040303",
+"cam": "room",
+"file": "1797892412712679424.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 146,
+"part": "test",
+"run": "room/025415",
+"cam": "room",
+"file": "1797888276076297984.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet and foil at right"
+},
+{
+"id": 147,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00104.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 148,
+"part": "test",
+"run": "room/040303",
+"cam": "room",
+"file": "1797892408709986304.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 149,
+"part": "test",
+"run": "room/030100",
+"cam": "room",
+"file": "1797888678201798400.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet, foil, chair frame"
+},
+{
+"id": 150,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483922651071720.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 151,
+"part": "test",
+"run": "web09/arena_frames",
+"cam": "web",
+"file": "00044.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rocks"
+},
+{
+"id": 152,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00125.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 153,
+"part": "test",
+"run": "room/030100",
+"cam": "room",
+"file": "1797888683191420160.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet, foil, chair frame"
+},
+{
+"id": 154,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00323.jpg",
+"truth": null,
+"obstacle": [
+"no",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 155,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00063.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "deep trench at right"
+},
+{
+"id": 156,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq90_0.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 157,
+"part": "test",
+"run": "yard/103510",
+"cam": "yard",
+"file": "1797483918652761415.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 158,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00025.jpg",
+"truth": null,
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"unsure",
+"unsure"
+],
+"side": [],
+"side_crater": [],
+"what": "shallow dip, pit beyond"
+},
+{
+"id": 159,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489046016206273.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "tree trunk"
+},
+{
+"id": 160,
+"part": "test",
+"run": "room/035107",
+"cam": "room",
+"file": "1797891737215127552.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 161,
+"part": "test",
+"run": "room/025415",
+"cam": "room",
+"file": "1797888294892826624.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet and foil at right"
+},
+{
+"id": 162,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483838454540203.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small wood piece"
+},
+{
+"id": 163,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq50_0.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 164,
+"part": "test",
+"run": "web08/sun9",
+"cam": "web",
+"file": "00382.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 165,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00070.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "large pit"
+},
+{
+"id": 166,
+"part": "test",
+"run": "room/floor",
+"cam": "room",
+"file": "vidq90_2.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 167,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00082.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "large pit"
+},
+{
+"id": 168,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483622262510394.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"left"
+],
+"side_crater": [],
+"what": "person's leg at left"
+},
+{
+"id": 169,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00010.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+},
+{
+"id": 170,
+"part": "test",
+"run": "room/030100",
+"cam": "room",
+"file": "1797888673208735744.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "cabinet, foil, chair frame"
+},
+{
+"id": 171,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00108.jpg",
+"truth": null,
+"obstacle": [
+"no",
+"unsure"
+],
+"crater": [
+"yes",
+"unsure"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "grassy pit"
+},
+{
+"id": 172,
+"part": "dev",
+"run": "yard/102935",
+"cam": "yard",
+"file": "1797483611762180339.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "person's leg"
+},
+{
+"id": 173,
+"part": "test",
+"run": "yard/103246",
+"cam": "yard",
+"file": "1797483853456390502.jpg",
+"truth": "clear",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": ""
+},
+{
+"id": 174,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00051.jpg",
+"truth": "crater",
+"obstacle": [
+"no",
+"no"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre",
+"left",
+"right"
+],
+"side_crater": [],
+"what": "large pit"
+},
+{
+"id": 175,
+"part": "test",
+"run": "web09/arena1",
+"cam": "web",
+"file": "00012.jpg",
+"truth": null,
+"obstacle": [
+"unsure",
+"unsure"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [],
+"side_crater": [],
+"what": "small rocks"
+},
+{
+"id": 176,
+"part": "test",
+"run": "room/035107",
+"cam": "room",
+"file": "1797891696419104256.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"right"
+],
+"side_crater": [],
+"what": "white cabinet panel and foil"
+},
+{
+"id": 177,
+"part": "test",
+"run": "yard/120019",
+"cam": "yard",
+"file": "1797489068512483156.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"no",
+"no"
+],
+"side": [
+"centre",
+"left"
+],
+"side_crater": [],
+"what": "tree trunk"
+},
+{
+"id": 178,
+"part": "dev",
+"run": "web08/sun5",
+"cam": "web",
+"file": "00041.jpg",
+"truth": "obstacle",
+"obstacle": [
+"yes",
+"yes"
+],
+"crater": [
+"yes",
+"yes"
+],
+"side": [
+"centre"
+],
+"side_crater": [
+"right"
+],
+"what": "concrete block, pit at right"
+}
+]

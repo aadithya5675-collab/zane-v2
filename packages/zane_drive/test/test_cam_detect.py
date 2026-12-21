@@ -126,6 +126,10 @@ def test_false_rock_is_forgotten_real_one_stays():
     assert false in mem                                      # one look is not enough
     forget_flat(mem, Hl, g, pose, 3.0)
     assert false not in mem and {real, hidden, crater} <= set(mem)
+    mem = {false: (1.0, True, 0)}                            # a corner that level() filled in is not seen ground
+    for t in (2.0, 3.0, 4.0):
+        forget_flat(mem, Hl, g, pose, t, inside=np.zeros(Hl.shape, bool))
+    assert false in mem
 
 
 def test_tilted_camera_sees_level_ground_and_the_rock():

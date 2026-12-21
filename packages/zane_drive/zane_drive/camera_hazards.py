@@ -45,7 +45,7 @@ from zane_drive import cam_detect  # noqa: E402
 
 cv2.setNumThreads(1)
 DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the mounted pitch DA3's
-#   ground plane reads on a bare level floor at this input size (16 frames, 2026-12-22, +- 0.5)
+#   ground plane reads on a bare level floor at this input size (scene-dependent: fit_level allows 20 more, 14 less)
 DAV2_PRIOR = (13.8, 0.02)      # DAv2 Metric Small, this camera and pose: scale and shift on a bare floor (13.4-14.5)
 STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
 
@@ -212,7 +212,6 @@ class CameraHazards(Node):
             f = self.ga.fit(raw, 'metric', 'affine', self.ga_cam, self.rng, -c['pitch_deg'], DAV2_PRIOR)
         self.fit, Z = f, None
         if f['ok']:
-            self.blocked_since = None
             Z = self.ga.apply(raw, 'metric', f['s'], f['t'], self.ga_cam).astype(np.float32)
             pts, kinds, st, dbg = cam_detect.detect(Z, small, self.geo, self.det_cfg, f['roll'], True)
         else:                                                   # hardly any ground in view: something stands right in front
@@ -228,6 +227,8 @@ class CameraHazards(Node):
             st = dict(st, ok=False, reason=f'late frame {age:.1f} s')
         if st['ok'] and pose is None:
             st = dict(st, ok=False, reason='no odometry at capture time')
+        if st['ok'] and not st.get('blocked'):
+            self.blocked_since = None                            # only a frame that really shows ground ends 'blocked'
         if st['ok']:
             if len(pts):
                 x0, y0, th = pose
@@ -242,7 +243,7 @@ class CameraHazards(Node):
                 self.prev = {}, t_cap
             if dbg:
                 with self.lock:
-                    cam_detect.forget_flat(self.memory, dbg['Hl'], self.geo, pose, t_cap, self.det_cfg, c['cell_m'])
+                    cam_detect.forget_flat(self.memory, dbg['Hl'], self.geo, pose, t_cap, self.det_cfg, c['cell_m'], inside=dbg['inside'])
             if not getattr(self, 'cam_dead', False):
                 self.last_valid, self.state, self.reason = t_cap, 'ok', ''
             if st.get('rocks') or st.get('craters'):

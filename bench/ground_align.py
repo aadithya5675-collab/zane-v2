@@ -127,11 +127,12 @@ def _best(abc, q, P, cam, planes=250, pixels=1200):
     return abc[(np.abs(q[::k].astype(np.float32)[None] - pred) < cam['tol'] * np.abs(pred)).sum(1).argmax()]
 
 
-def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol_pitch=9.0, rng=None):
+def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol=(20.0, 14.0), rng=None):
     """Ground of a relative depth map (Depth Anything 3 Small with the true lens as its camera token). The plane's own pitch reads
-    seen0 on level ground: a constant of camera + input size, a few deg steeper than the mounted pitch0 (deg, + = nose up; measured
-    once on bare floor, 2026-12-22: -16.8 +- 0.5 for -14). Only planes within tol_pitch of seen0 and max_tilt of roll can be ground, so
-    a trunk or a wall that fills the view never is. The plane found is laid on the mounted pitch0: 1/z = s / raw + t.
+    seen0 on level ground, steeper than the mounted pitch0 (deg, + = nose up) and scene-dependent: at 336x182 -19 on one bare floor and
+    -27.7 on another (2026-12-22; DAv2 said -14 and -17), so only planes from seen0 - tol[0] to seen0 + tol[1] and within max_tilt of roll
+    can be ground: wide, but a trunk or a wall that fills the view (-60 and steeper) never fits. The labelled frames score the same
+    from +-9 to +25 / -35. The plane found is laid on the mounted pitch0: 1/z = s / raw + t.
     -> dict: ok (False = hardly any ground in view: something stands right in front), s, t, roll, seen (plane's own pitch), inliers."""
     seen0 = pitch0 if seen0 is None else seen0
     rng = rng or np.random.default_rng(0)
@@ -145,7 +146,7 @@ def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol_pitch=9.0, rng=None):
 
     def plausible(p):
         pitch = np.degrees(np.arcsin(-p[..., 2] / np.maximum(np.linalg.norm(p, axis=-1), 1e-9)))
-        return (p[..., 1] > 0) & (np.abs(p[..., 0]) < np.tan(np.radians(cam['max_tilt'])) * p[..., 1]) & (np.abs(pitch - seen0) < tol_pitch)
+        return (p[..., 1] > 0) & (np.abs(p[..., 0]) < np.tan(np.radians(cam['max_tilt'])) * p[..., 1]) & (pitch > seen0 - tol[0]) & (pitch < seen0 + tol[1])
     idx = rng.integers(0, q.size, (10 * cam['iters'], 3))
     idx = idx[np.abs(np.linalg.det(P[idx])) > 1e-6]
     abc = np.linalg.solve(P[idx], q[idx][..., None])[..., 0]

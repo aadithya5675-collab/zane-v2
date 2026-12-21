@@ -84,7 +84,11 @@ def test_crater_in_the_stop_zone_turns_away(node):
 
 
 def test_points_under_the_rover_are_ignored(node):
-    assert step(node, 'ok', [(0.1, 0.0), (-0.3, 0.1)]).linear.x > 0.0
+    assert step(node, 'ok', [(0.05, 0.0), (-0.3, 0.1)]).linear.x > 0.0
+
+
+def test_hazard_that_slid_under_the_bumper_still_stops_it(node):
+    assert step(node, 'ok', [(0.28, 0.0), (0.25, 0.05)]).linear.x <= 0.0
 
 
 def test_escape_grid_keeps_a_crater_the_lidar_looks_over(node):
