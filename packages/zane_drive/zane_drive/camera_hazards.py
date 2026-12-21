@@ -42,15 +42,19 @@ STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
 
 def cap20_tuning(path):
     """Stock tuning with the 'short' (sport) exposure ramp capped at 20 ms (stock goes to 60 ms = blur while driving)."""
-    if not os.path.exists(path):
-        j = json.load(open(STOCK_TUNING))
-        for alg in j['algorithms']:
-            if 'rpi.agc' in alg:
-                a = alg['rpi.agc']
-                for ch in a.get('channels', [a]):
-                    ch['exposure_modes']['short']['shutter'] = [100, 5000, 10000, 15000, 20000]
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        json.dump(j, open(path, 'w'), indent=1)
+    with open(STOCK_TUNING) as f:
+        j = json.load(f)
+    for alg in j['algorithms']:
+        if 'rpi.agc' in alg:
+            a = alg['rpi.agc']
+            for ch in a.get('channels', [a]):
+                # cap in place: libcamera refuses the file (= no camera) if shutter and gain lengths differ, and the
+                # channels do not all have the same length
+                short = ch['exposure_modes']['short']
+                short['shutter'] = [min(t, 20000) for t in short['shutter']]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump(j, f, indent=1)
     return path
 
 
@@ -96,7 +100,8 @@ class CameraHazards(Node):
         cmd = ['rpicam-vid', '-n', '-t', '0', '--codec', 'mjpeg', '--width', '1536', '--height', '864',
                '--framerate', '5', '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '12',
                '--flush', '--tuning-file', cap20_tuning(c['tuning_file']), '-o', '-']
-        self.cam = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.cam_err = open('/tmp/camera_hazards_rpicam.log', 'w+')
+        self.cam = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.cam_err)
         threading.Thread(target=self._read_camera, daemon=True).start()
         threading.Thread(target=self._work, daemon=True).start()
         if c['overlay_port']:
@@ -131,7 +136,9 @@ class CameraHazards(Node):
             if not chunk:
                 self.cam_dead = True
                 self.state, self.reason = 'nodata', 'camera stopped'
-                self.get_logger().error('camera stream ended')
+                with open(self.cam_err.name) as f:
+                    errs = [ln.strip() for ln in f if 'ERROR' in ln]
+                self.get_logger().error('camera stream ended: ' + (' | '.join(errs[-3:]) or f'see {self.cam_err.name}'))
                 return
             buf += chunk
             while True:
