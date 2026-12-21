@@ -1,0 +1,257 @@
+"""ROS 2 node: Pi Camera -> low rocks and craters for forward_avoid (camera plan 2026-12-22, run.launch.py camera:=true).
+
+The lidar (scan plane 27 cm) misses low rocks and craters; this node adds them. forward_avoid stays in charge: camera
+points are only ADDED to the lidar points before its unchanged decide().
+  capture   rpicam-vid MJPEG 1536x864 (the calibration mode), lens 12, shutter capped at 20 ms (tuning file), latest
+            frame only, stamped on arrival
+  depth     DAv2 Metric-Outdoor-Small int8 at 448x252, 2 threads (the Pi browns out with 4), ~1 Hz
+  align     bench/ground_align.py 'affine' at the camera's pitch; a rejected fit = invalid frame
+  detect    zane_drive/cam_detect.py (rocks: height + steep face; craters: depression + depth jump / dark interior)
+  memory    hazard points moved into the yalio odometry frame with the pose AT CAPTURE TIME (a 1 s old frame is 0.35 m
+            behind at cruise), kept rock_ttl / crater_ttl s, and while within keep_near_m of the rover
+Publishes at 10 Hz:
+  /camera/hazards (Float32MultiArray [x0, y0, x1, y1, ...], odom frame) and /camera/status (String
+  'ok|invalid|nodata <s since last valid frame> <reason>'). forward_avoid turns them into rover-frame points.
+Every processed frame (camera picture + overlay) is saved under ~/bags/<session>/camera/ for tuning between runs;
+the live overlay is on http://<pi>:8080/ (overlay_port 0 = off).
+"""
+import collections
+import json
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+os.environ.setdefault('OMP_NUM_THREADS', '1')
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+import rclpy  # noqa: E402
+from nav_msgs.msg import Odometry  # noqa: E402
+from rclpy.node import Node  # noqa: E402
+from std_msgs.msg import Float32MultiArray, String  # noqa: E402
+
+from zane_drive import cam_detect  # noqa: E402
+
+cv2.setNumThreads(1)
+STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
+
+
+def cap20_tuning(path):
+    """Stock tuning with the 'short' (sport) exposure ramp capped at 20 ms (stock goes to 60 ms = blur while driving)."""
+    if not os.path.exists(path):
+        j = json.load(open(STOCK_TUNING))
+        for alg in j['algorithms']:
+            if 'rpi.agc' in alg:
+                a = alg['rpi.agc']
+                for ch in a.get('channels', [a]):
+                    ch['exposure_modes']['short']['shutter'] = [100, 5000, 10000, 15000, 20000]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        json.dump(j, open(path, 'w'), indent=1)
+    return path
+
+
+class CameraHazards(Node):
+    def __init__(self):
+        super().__init__('camera_hazards')
+        p = {'model': os.path.expanduser('~/models/dav2_metric_outdoor_small_int8.onnx'), 'width': 448, 'height': 252,
+             'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
+             'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'),
+             'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
+             'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8}
+        for k, v in p.items():
+            self.declare_parameter(k, v)
+        c = self.cfg = {k: self.get_parameter(k).value for k in p}
+        sys.path.insert(0, c['bench_dir'])
+        import ground_align as ga                                   # shared with the training/eval scripts
+        import onnxruntime as ort
+        self.ga = ga
+        self.det_cfg = dict(cam_detect.CFG, pitch_deg=c['pitch_deg'], h=c['cam_h'], cam_x=c['cam_x'])
+        self.geo = cam_detect.Geometry(c['height'], c['width'], self.det_cfg)
+        so = ort.SessionOptions()
+        so.intra_op_num_threads, so.inter_op_num_threads = c['threads'], 1
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        so.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        self.sess = ort.InferenceSession(c['model'], so, providers=['CPUExecutionProvider'])
+        self.inp = self.sess.get_inputs()[0].name
+        self.aligner = ga.GroundAligner('metric', mode='affine', start=ga.START['dav2_metric_outdoor_small'])
+        self.lock = threading.Lock()
+        self.frame = None                     # (jpeg bytes, arrival time)
+        self.odom = collections.deque(maxlen=400)   # (t, x, y, yaw), ~13 s at 30 Hz
+        self.memory = []                      # [(points Nx2 odom, t_capture, kind)]
+        self.last_valid, self.state, self.reason = None, 'nodata', 'no frame yet'
+        self.overlay_jpg = None
+        self.save_dir = os.path.expanduser(f"~/bags/{c['session']}/camera") if c['session'] else None
+        if self.save_dir:
+            os.makedirs(self.save_dir, exist_ok=True)
+        self.create_subscription(Odometry, 'odom_yalio', self._on_odom, 20)
+        self.pub = self.create_publisher(Float32MultiArray, 'camera/hazards', 10)
+        self.status_pub = self.create_publisher(String, 'camera/status', 10)
+        self.create_timer(0.1, self._publish)
+        cmd = ['rpicam-vid', '-n', '-t', '0', '--codec', 'mjpeg', '--width', '1536', '--height', '864',
+               '--framerate', '5', '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '12',
+               '--flush', '--tuning-file', cap20_tuning(c['tuning_file']), '-o', '-']
+        self.cam = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self._read_camera, daemon=True).start()
+        threading.Thread(target=self._work, daemon=True).start()
+        if c['overlay_port']:
+            threading.Thread(target=self._serve, daemon=True).start()
+        self.get_logger().info(f"camera_hazards: {os.path.basename(c['model'])} {c['width']}x{c['height']}, "
+                               f"{c['threads']} threads, pitch {c['pitch_deg']} deg down, frames -> {self.save_dir}")
+
+    def _on_odom(self, m):
+        q = m.pose.pose.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        with self.lock:
+            self.odom.append((t, m.pose.pose.position.x, m.pose.pose.position.y, yaw))
+
+    def _pose_at(self, t):
+        """Odometry pose interpolated at time t (yaw unwrapped between the two samples); None if not covered."""
+        with self.lock:
+            od = list(self.odom)
+        if len(od) < 2 or not (od[0][0] <= t <= od[-1][0] + 0.15):
+            return None
+        for (t0, x0, y0, a0), (t1, x1, y1, a1) in zip(od, od[1:]):
+            if t <= t1:
+                f = min(max((t - t0) / max(t1 - t0, 1e-6), 0.0), 1.0)
+                da = math.atan2(math.sin(a1 - a0), math.cos(a1 - a0))
+                return x0 + f * (x1 - x0), y0 + f * (y1 - y0), a0 + f * da
+        return od[-1][1:]
+
+    def _read_camera(self):
+        buf = b''
+        while rclpy.ok():
+            chunk = self.cam.stdout.read(65536)
+            if not chunk:
+                self.state, self.reason = 'nodata', 'camera stopped'
+                self.get_logger().error('camera stream ended')
+                return
+            buf += chunk
+            while True:
+                a = buf.find(b'\xff\xd8')
+                b = buf.find(b'\xff\xd9', a + 2)
+                if a < 0 or b < 0:
+                    break
+                with self.lock:
+                    self.frame = (buf[a:b + 2], time.time() - self.cfg['latency_s'])
+                buf = buf[b + 2:]
+
+    def _work(self):
+        c = self.cfg
+        mean, std = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
+        done = None
+        while rclpy.ok():
+            with self.lock:
+                fr = self.frame
+            if fr is None or fr[1] == done:
+                time.sleep(0.02)
+                continue
+            done = fr[1]
+            jpg, t_cap = fr
+            img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+            if img is None or img.shape[:2] != (864, 1536):
+                continue
+            small = cv2.resize(img, (c['width'], c['height']))
+            x = ((cv2.resize(img[:, :, ::-1].astype(np.float32) / 255.0, (c['width'], c['height'])) - mean) / std)
+            raw = self.sess.run(None, {self.inp: x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+            Z = self.aligner(raw, pitch_deg=-c['pitch_deg'])        # ground_align: + pitch = nose up
+            if Z is None or not self.aligner.last['ok']:
+                pts, kinds, st, dbg = np.zeros((0, 2)), [], {'ok': False, 'reason': 'ground fit rejected'}, {}
+            else:
+                pts, kinds, st, dbg = cam_detect.detect(Z.astype(np.float32), small, self.geo, self.det_cfg)
+            age = time.time() - t_cap
+            pose = self._pose_at(t_cap)
+            if st['ok'] and age > c['max_latency_s']:
+                st = dict(st, ok=False, reason=f'late frame {age:.1f} s')
+            if st['ok'] and pose is None:
+                st = dict(st, ok=False, reason='no odometry at capture time')
+            if st['ok']:
+                if len(pts):
+                    x0, y0, th = pose
+                    ct, sn = math.cos(th), math.sin(th)
+                    odom_pts = np.column_stack((x0 + ct * pts[:, 0] - sn * pts[:, 1], y0 + sn * pts[:, 0] + ct * pts[:, 1]))
+                    kinds = np.asarray(kinds)
+                    with self.lock:
+                        for kind in ('rock', 'crater'):
+                            sel = kinds == kind
+                            if sel.any():
+                                self.memory.append((odom_pts[sel], t_cap, kind))
+                self.last_valid, self.state, self.reason = t_cap, 'ok', ''
+                if st.get('rocks') or st.get('craters'):
+                    self.get_logger().info(f"camera: {st.get('rocks', 0)} rock(s), {st.get('craters', 0)} crater(s), "
+                                           f"nearest {pts[:, 0].min():.2f} m ahead, frame age {age:.2f} s")
+            else:
+                self.state, self.reason = 'invalid', st.get('reason', '?')
+                self.get_logger().warn(f"camera frame not used: {self.reason}", throttle_duration_sec=2.0)
+            ov = cam_detect.overlay(small, dbg, st)
+            self.overlay_jpg = cv2.imencode('.jpg', ov, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+            if self.save_dir:
+                stem = os.path.join(self.save_dir, f'{int(t_cap * 1e9)}')
+                with open(stem + '.jpg', 'wb') as f:
+                    f.write(jpg)
+                with open(stem + '_ov.jpg', 'wb') as f:
+                    f.write(self.overlay_jpg)
+                with open(stem + '.json', 'w') as f:
+                    json.dump({'t_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(),
+                               'kinds': list(kinds), 'fit': {k: self.aligner.last.get(k) for k in ('ok', 's', 't', 'pitch', 'roll')}},
+                              f, default=float)
+
+    def _publish(self):
+        now = time.time()
+        with self.lock:
+            od = self.odom[-1] if self.odom else None
+            keep = []
+            for pts, t, kind in self.memory:
+                ttl = self.cfg['crater_ttl'] if kind == 'crater' else self.cfg['rock_ttl']
+                near = od is not None and np.hypot(pts[:, 0] - od[1], pts[:, 1] - od[2]).min() < self.cfg['keep_near_m']
+                if now - t < ttl or near:                  # never forget a hazard the rover is right next to
+                    keep.append((pts, t, kind))
+            self.memory = keep
+            allp = np.vstack([m[0] for m in keep]) if keep else np.zeros((0, 2))
+        self.pub.publish(Float32MultiArray(data=allp.astype(np.float32).ravel().tolist()))
+        since = now - self.last_valid if self.last_valid else -1.0
+        self.status_pub.publish(String(data=f'{self.state} {since:.2f} {self.reason}'))
+
+    def _serve(self):
+        node = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=f')
+                self.end_headers()
+                try:
+                    while True:
+                        if node.overlay_jpg:
+                            self.wfile.write(b'--f\r\nContent-Type: image/jpeg\r\n\r\n' + node.overlay_jpg + b'\r\n')
+                        time.sleep(0.5)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def log_message(self, *a):
+                pass
+        ThreadingHTTPServer(('0.0.0.0', self.cfg['overlay_port']), H).serve_forever()
+
+    def destroy_node(self):
+        self.cam.terminate()
+        super().destroy_node()
+
+
+def main():
+    rclpy.init()
+    node = CameraHazards()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

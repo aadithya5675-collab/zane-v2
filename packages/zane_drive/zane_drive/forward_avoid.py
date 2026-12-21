@@ -70,7 +70,8 @@ class ForwardAvoid(Node):
                     'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0, 'goal_commit_m': 0.3, 'goal_margin_deg': 5.0,
                     'goal_comp_deg': 0.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
-                    'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0}
+                    'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0,
+                    'use_camera': False, 'camera_max_speed': 0.25, 'camera_stale_s': 3.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -133,7 +134,12 @@ class ForwardAvoid(Node):
                               see_through=self.cfg['wm_see_through']) if self.cfg['world_memory'] else None
         self.wm_ahead = 0
         self.odom_first_t = None
-        if self.route or self.wm is not None:
+        # camera hazards (camera_hazards.py, plan 2026-12-22): low rocks / craters the lidar misses, odom-frame points
+        self.cam_pts, self.cam_state, self.cam_since, self.cam_t = np.zeros((0, 2)), 'nodata', -1.0, 0.0
+        if self.cfg['use_camera']:
+            self.create_subscription(Float32MultiArray, 'camera/hazards', self._on_cam_pts, 10)
+            self.create_subscription(String, 'camera/status', self._on_cam_status, 10)
+        if self.route or self.wm is not None or self.cfg['use_camera']:
             # yalio's own pose: the EKF gets no gyro with stm:=true (no /imu/data), so its heading never changes
             self.create_subscription(Odometry, 'odom_yalio', self._on_odom, 10)
         self.tf = Buffer()
@@ -196,6 +202,18 @@ class ForwardAvoid(Node):
                     raise ValueError(f'route waypoint {part!r}: want x,y or x,y,hold_s or x,y,E|D[turn_deg]')
                 out.append((v[0], v[1], v[2] if len(v) == 3 else 0.0))
         return out, actions
+
+    def _on_cam_pts(self, m):
+        self.cam_pts = np.asarray(m.data, np.float64).reshape(-1, 2)
+
+    def _on_cam_status(self, m):
+        f = m.data.split(' ', 2)
+        self.cam_state, self.cam_since, self.cam_t = f[0], float(f[1]), self._now()
+
+    def _camera_ok(self, now):
+        """A valid camera frame within camera_stale_s (GPT-6.3: no driving on stale or invalid vision)."""
+        since = self.cam_since + (now - self.cam_t)              # the status itself may be a little old
+        return self.cam_since >= 0.0 and since <= self.cfg['camera_stale_s'] and now - self.cam_t < 1.0
 
     def _stops_at(self, i):
         """Waypoint i is a full stop (hold or bucket action): no passing, blending or blend-speed braking there."""
@@ -531,6 +549,18 @@ class ForwardAvoid(Node):
                 self.get_logger().info(f'memory: {ahead} remembered points in the strip ahead' if ahead
                                        else 'memory: nothing remembered ahead')
             self.wm_ahead = ahead
+        if c['use_camera']:
+            if not self._camera_ok(now):
+                self.get_logger().warn(f'camera not ready ({self.cam_state}, last good frame {self.cam_since:.1f} s ago): '
+                                       'standing still', throttle_duration_sec=3.0)
+                self.pub.publish(Twist())
+                self.last_v = 0.0
+                return
+            if len(self.cam_pts) and self.odom_pose is not None:
+                ox, oy, th = self.odom_pose
+                dx, dy = self.cam_pts[:, 0] - ox, self.cam_pts[:, 1] - oy
+                cam = np.column_stack((math.cos(th) * dx + math.sin(th) * dy, -math.sin(th) * dx + math.cos(th) * dy))
+                all_pts = np.vstack((all_pts, cam))
         if self.wm is not None and (self.odom_first_t is None or now - self.odom_first_t < c['wm_warmup_s']):
             # stand still while the memory learns what is in view (run 02:35: it drove off the moment the first pose
             # arrived, and the low object dropped out of the scan before it could be confirmed)
@@ -707,6 +737,8 @@ class ForwardAvoid(Node):
                 floor = max(floor, c['blend_v'])
             cap = brake_speed(goal_distance(self._rpose(), lb), max(self.real_speed, 0.0), c, floor)
             v = min(v, cap / c['mps_per_us'] / US_PER_MPS)
+        if c['use_camera']:          # the camera sees ~1.2-1.5 m ahead at ~1 Hz: slow enough to stop in that
+            v = min(v, c['camera_max_speed'] / c['mps_per_us'] / US_PER_MPS)
         self.last_v = v
         if self.esc is not None and yaw is not None:
             if v > 0.0:

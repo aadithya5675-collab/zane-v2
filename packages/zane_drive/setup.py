@@ -13,5 +13,6 @@ setup(
     entry_points={'console_scripts': ['esc_driver = zane_drive.esc_driver:main',
                                     'forward_avoid = zane_drive.forward_avoid:main',
                                     'stm_bridge = zane_drive.stm_bridge:main',
-                                    'auto_launcher = zane_drive.auto_launcher:main']},
+                                    'auto_launcher = zane_drive.auto_launcher:main',
+                                    'camera_hazards = zane_drive.camera_hazards:main']},
 )

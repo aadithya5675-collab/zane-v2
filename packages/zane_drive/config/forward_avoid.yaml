@@ -124,6 +124,11 @@ forward_avoid:
     # for the last 1.5 m): static things kept in place by yalio's pose and added to the avoidance points. People moving
     # about are not kept: only cells seen still for wm_confirm_s; forgotten when seen clearly past from as far as before
     world_memory: false       # off by default; run.launch.py memory:=true turns it on
+    # camera hazards (plan 2026-12-22): run.launch.py camera:=true runs camera_hazards and sets use_camera
+    use_camera: false
+    camera_max_speed: 0.25    # real m/s while the camera is on: ~1 Hz depth, hazards seen ~1.2-1.5 m ahead (GPT 0.10 / agy 0.40;
+                              # 0.10 is below what the motors can drive, ~0.18 m/s at 93 us)
+    camera_stale_s: 3.0       # no valid camera frame this long -> stand still
     wm_range: 2.5             # m: only points this close are remembered
     wm_keep_s: 10.0           # forgotten this long after last seen
     wm_confirm_s: 0.5         # a 5 cm cell must be seen this long ...

@@ -21,7 +21,7 @@ from launch_ros.substitutions import FindPackageShare
 sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
-BAG_TOPICS = ['/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+BAG_TOPICS = ['/camera/hazards', '/camera/status', '/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_yalio', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
@@ -50,6 +50,7 @@ def generate_launch_description():
         DeclareLaunchArgument('stm', default_value='false'),
         DeclareLaunchArgument('view', default_value='false'),
         DeclareLaunchArgument('memory', default_value='false'),   # simple run: remembered obstacles (world_memory)
+        DeclareLaunchArgument('camera', default_value='false'),   # simple run: camera low rocks / craters (camera_hazards)
         DeclareLaunchArgument('snap', default_value='false'),   # route: align to the start scan on the last leg
         DeclareLaunchArgument('goal', default_value='0.0'),
         DeclareLaunchArgument('route', default_value=''),   # simple run: 'x,y[,hold_s];...' waypoints from the start pose   # simple run: m to the goal along the start heading; 0 = no goal
@@ -70,9 +71,15 @@ def generate_launch_description():
                         {'goal_m': ParameterValue(LaunchConfiguration('goal'), value_type=float),
                          'route': ParameterValue(LaunchConfiguration('route'), value_type=str),
                          'world_memory': ParameterValue(LaunchConfiguration('memory'), value_type=bool),
+                         'use_camera': ParameterValue(LaunchConfiguration('camera'), value_type=bool),
                          'snap': ParameterValue(LaunchConfiguration('snap'), value_type=bool)}],
             remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))],
             prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
+        # camera hazards on the nav cores (2 ONNX threads; the lidar chain keeps cores 0-1); frames go beside the bag
+        TimerAction(period=5.0, actions=[Node(
+            package='zane_drive', executable='camera_hazards', name='camera_hazards', output='screen',
+            parameters=[{'session': session}], prefix=f'taskset -c {NAV_CPUS}',
+            condition=IfCondition(LaunchConfiguration('camera')))]),
         # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; lifecycle-managed (autostart)
         TimerAction(period=6.0, actions=[
             Node(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor',
