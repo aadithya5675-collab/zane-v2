@@ -1,4 +1,4 @@
-from zane_drive.stm_link import US_PER_MPS, checksum, cmd, gains, parse, servos, turn, twist_to_cmd
+from zane_drive.stm_link import US_PER_MPS, bucket, checksum, cmd, gains, parse, servos, turn, twist_to_cmd
 
 
 def _line(body):
@@ -61,3 +61,10 @@ def test_reverse_only_when_allowed():
     assert twist_to_cmd(-0.12, 0.0, 236, 300, 60, 0.3, True) == ('B', round(0.12 * US_PER_MPS), 0.0)
     m, e, a = twist_to_cmd(-0.12, 0.5, 236, 300, 60, 0.3, True)
     assert m == 'B' and abs(a - 500) < 1e-6                                 # curved reverse: yaw rate kept
+
+
+def test_bucket_frame_and_done_report():
+    assert bucket(7, 12, 'E') == f'$X,7,12,E*{checksum("X,7,12,E"):02X}\n'.encode()
+    assert bucket(8, 13, 'D').startswith(b'$X,8,13,D*')
+    assert parse(_line('X,12,OK,2100,2100')) == ('X', {'id': 12, 'result': 'OK', 'tilt_us': 2100, 'lift_us': 2100})
+    assert parse(_line('X,13,ABORT,1931,1756'))[1]['result'] == 'ABORT'

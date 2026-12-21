@@ -35,6 +35,7 @@ Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
 | `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release |
 | `$K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX` | yaw PID gains (sent by the bridge at start) |
 | `$T,<seq>,<id>,<effort_us>,<angle_mrad>*XX` | turn on the spot by angle (+ left) at effort_us; the STM32 measures it with its gyro, stops a little early for the coast, reports `#D`. Repeat the same id as keep-alive; a repeat after it finished re-sends the report; any `$C` cancels it |
+| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32 (2026-12-22): E excavate (tilt 1931 → lift 1756 → back 95 µs 3 s → back 300 µs 9 s, tilt 1931→2079 shaking ±222 µs at 2.5 Hz → curl, lift to idle 2100/2100; ~14 s), D dump (idle → tilt 901, hold 1 s, forward 95 µs 4 s → idle; ~10.5 s). Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
 
 STM32 → Pi:
 
@@ -42,6 +43,7 @@ STM32 → Pi:
 |---|---|---|
 | `#A,<seq>,<result>*XX` | every command | OK, NOTAUTO (switch not in AUTO), FAILSAFE (send a stop first), BAD (invalid) |
 | `#D,<id>,<result>,<turned_mrad>*XX` | when a turn ends (3 times) | OK (reached; angle measured 0.3 s after stopping, coast included), TIMEOUT (slower than 0.3 rad/s: stuck), ABORT (cancelled, mode change, Pi silent) |
+| `#X,<id>,<result>,<tilt_us>,<lift_us>*XX` | when a bucket routine ends (3 times) | OK or ABORT (cancelled, mode change, Pi silent); servos held at those pulses |
 | `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
 
 `#R,<ms>,<ch1..ch6>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.

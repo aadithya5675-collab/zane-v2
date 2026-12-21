@@ -8,6 +8,9 @@ sends an event at once; on AUTO the Pi takes over. This node only matters in AUT
   /turn_cmd (Float32, rad, + left) -> turn-by-angle on the STM32 (operator 2026-12-19): it turns that angle with its
      gyro at pivot_us and reports done; /turn_done (Float32MultiArray [asked, turned, ok 1/0]) is published then.
      While a turn runs, /cmd_vel is ignored (the turn's own frame is the keep-alive).
+  /bucket_cmd (String EXCAVATE | DUMP) -> the bucket routine on the STM32 (operator 2026-12-22: its servo moves and
+     drive run there); /bucket_done (String '<routine> OK|ABORT|NOREPORT') when it ends. While it runs, /cmd_vel and
+     /servo_cmd wait; afterwards the servos are held where the routine left them (until the next /servo_cmd).
   Outside AUTO, or before the STM32 has armed, it sends stop frames.
 From the STM32: acks (each command executed or refused: OK / NOTAUTO / FAILSAFE / BAD) and a 10 Hz status ->
   /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /esc/pulse_us (Int32MultiArray [right, left]),
@@ -63,6 +66,10 @@ class StmBridge(Node):
         self.no_cmd_since = None      # heartbeat: AUTO, no turn running, and no /cmd_vel arriving
         self.turn_pub = self.create_publisher(Float32MultiArray, 'turn_done', 10)
         self.create_subscription(Float32, 'turn_cmd', self._on_turn, 10)
+        self.bucket = None            # active bucket routine: {'id', 'routine', 't'}
+        self.bucket_id = (int(time.time()) % 1_000_000) * 1000   # unique per run, as the turn ids
+        self.bucket_pub = self.create_publisher(String, 'bucket_done', 10)
+        self.create_subscription(String, 'bucket_cmd', self._on_bucket, 10)
         self.create_timer(1.0 / self.cfg['send_hz'], self._send)
         threading.Thread(target=self._read, daemon=True).start()
         self.get_logger().warn(f"stm_bridge on {self.cfg['port']}: "
@@ -84,6 +91,22 @@ class StmBridge(Node):
             self.turn_id += 1
             self.turn = {'id': self.turn_id, 'angle': float(m.data), 't': time.monotonic()}
         self.get_logger().info(f'turn {self.turn_id}: {m.data * 57.3:+.0f} deg')
+
+    def _on_bucket(self, m):
+        routine = m.data.strip().upper()
+        if routine not in ('EXCAVATE', 'DUMP'):
+            self.get_logger().error(f'bucket_cmd: unknown routine {m.data!r} (EXCAVATE | DUMP)')
+            return
+        with self.lock:
+            self.bucket_id += 1
+            self.bucket = {'id': self.bucket_id, 'routine': routine, 't': time.monotonic()}
+        self.get_logger().info(f'bucket {self.bucket_id}: {routine}')
+
+    def _bucket_over(self, result):
+        b = self.bucket
+        self.bucket = None
+        if b is not None:
+            self.bucket_pub.publish(String(data=f"{b['routine']} {result}"))
 
     def _turn_over(self, turned, ok):
         t = self.turn
@@ -118,6 +141,19 @@ class StmBridge(Node):
             auto_armed = False
             self.get_logger().error('STM32 gyro NOT calibrated: holding the rover (keep it still ~1 s; if it stays, '
                                     'power-cycle the STM32 with the rover still)', throttle_duration_sec=5.0)
+        with self.lock:
+            bucket = self.bucket
+        if bucket is not None:
+            if st is not None and st['mode'] != 'A':
+                with self.lock:
+                    self._bucket_over('ABORT')      # left AUTO: the STM32 aborted it
+            elif time.monotonic() - bucket['t'] > 60.0:   # excavate ~14 s, dump ~10.5 s
+                with self.lock:
+                    self._bucket_over('NOREPORT')   # no report at all: give up, stop below
+                self.get_logger().warn(f"bucket {bucket['id']}: no report from the STM32, stopping")
+            elif c['enabled'] and auto_armed:
+                self._write(stm_link.bucket(self._next(), bucket['id'], bucket['routine'][0]))
+                return                               # the routine's frame is the keep-alive; cmd_vel and servos wait
         with self.lock:
             turn = self.turn
         if turn is not None:
@@ -169,6 +205,14 @@ class StmBridge(Node):
                     if self.turn is not None and d['id'] == self.turn['id']:
                         self.get_logger().info(f"turn {d['id']} {d['result']}: turned {d['turned'] * 57.3:+.1f} deg")
                         self._turn_over(d['turned'], d['result'] == 'OK')
+                continue
+            if kind == 'X':
+                with self.lock:
+                    if self.bucket is not None and d['id'] == self.bucket['id']:
+                        self.get_logger().info(f"bucket {d['id']} {self.bucket['routine']} {d['result']}: servos held "
+                                               f"at tilt {d['tilt_us']} / lift {d['lift_us']} us")
+                        self.servo = (d['tilt_us'], d['lift_us'])   # keep the bucket where the routine left it
+                        self._bucket_over(d['result'])
                 continue
             if kind == 'E':
                 name = {'O': 'OFF', 'M': 'MANUAL', 'A': 'AUTONOMY: Pi in command'}[d['mode']]

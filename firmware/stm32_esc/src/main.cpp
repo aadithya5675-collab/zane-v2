@@ -27,11 +27,16 @@
 //   $T,<seq>,<id>,<effort_us>,<angle_mrad>*XX   turn on the spot by angle (+ left) at effort_us, measured with the
 //                                           gyro; stops by itself and reports #D. Repeat the same id as keep-alive
 //                                           (a repeat after it finished re-sends the report). A $C cancels it.
+//   $X,<seq>,<id>,<E|D>*XX                 bucket routine (operator 2026-12-22): E excavate | D dump, run here with its
+//                                           own servo moves and drive; repeat the same id as keep-alive (a repeat after
+//                                           it finished re-sends the report). A $C or $T cancels it; $V is refused (BUSY).
 // STM32 -> Pi:
 //   #A,<seq>,<result>*XX                   ack for each command: OK | NOTAUTO | FAILSAFE | BAD
 //   #D,<id>,<result>,<turned_mrad>*XX       turn finished: OK (reached; measured 0.3 s after stopping, so the coast is
 //                                           included) | TIMEOUT (did not get there: stuck) | ABORT (cancelled, mode
 //                                           change or Pi silent). Sent 3 times.
+//   #X,<id>,<result>,<tilt_us>,<lift_us>*XX bucket routine finished: OK | ABORT (cancelled, mode change or Pi silent);
+//                                           the servos are held at the pulses given. Sent 3 times.
 //   #M,<ms>,<mode>,<rx>,<fs>,<right_us>,<left_us>,<tilt_us>,<lift_us>,<yaw_mrad>,<flags>*XX   10 Hz + on mode change
 //   #R,<ms>,<ch1>,...,<ch6>*XX             10 Hz: receiver channels in us (0 = receiver lost), for checking the transmitter
 //   #E,<ms>,<mode>*XX                       on every mode change, sent 3 times (O off, M manual, A auto: Pi takes over)
@@ -94,6 +99,27 @@ float turn_target = 0.0f, turn_start_yaw = 0.0f;
 uint32_t turn_start_ms = 0, turn_stop_ms = 0;
 char turn_last[48] = "";                       // last #D body, re-sent if the Pi repeats a finished id
 void finish_turn(const char *result);
+// bucket routines (operator 2026-12-22): the v1 EXCAVATE / DUMP sequence (zane_v1 rover-core bucket_routines.py, tuned
+// on sand 2026-12-09) with the v2 poses the operator set by transmitter 2026-12-22. Pulses in us; drive offsets + forward.
+static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
+static const int B_IDLE_T = 2100, B_IDLE_L = 2100;    // idle / carry pose
+static const int B_DIG_T = 1931, B_DIG_L = 1756;      // excavate entry pose
+static const int B_DUMP_T = 901;                      // dump pose: tilt 901, lift at idle
+static const int B_DIG_END_T = B_DIG_T + (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg back toward idle while scooping
+static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
+static const float B_MOVE_US_S = 60 * B_US_PER_DEG;   // v1: 60 deg/s repositioning moves
+static const int B_ENTRY_US = -95, B_SCOOP_US = -300, B_DUMP_US = 95;   // v1 -0.12 / -1.2 / +0.12 m/s: 95 is the least
+                                                                         // that moves, 300 the clamp (operator 2026-12-22)
+static const uint32_t B_ENTRY_MS = 3000, B_SCOOP_MS = 9000, B_DUMP_HOLD_MS = 1000, B_DUMP_MS = 4000;
+struct BSeg { uint32_t ms; int t0, l0, t1, l1, drive; bool shake; };
+BSeg bseg[6];
+int bseg_n = 0, bseg_i = 0;
+uint32_t bseg_start = 0;
+long bucket_id = -1;
+bool bucket_active = false;
+char bucket_last[40] = "";                     // last #X body, re-sent if the Pi repeats a finished id
+void finish_bucket(const char *result);
+void start_bucket(long id, char routine);
 bool pi_failsafe = true;                       // start failed-safe: a stop command arms it
 int pi_tilt = 0, pi_lift = 0;                  // 0 = released
 
@@ -321,6 +347,7 @@ void handle_pi(char *s, uint8_t n) {
         return;
       }
       if (turn_active) finish_turn("ABORT");                         // a new turn replaces the old one
+      if (bucket_active) finish_bucket("ABORT");
       turn_id = id; turn_target = a / 1000.0f; turn_start_yaw = yaw; turn_start_ms = millis();
       turn_active = true; turn_settling = false; turn_last[0] = '\0';
       pi_drive = 'T'; pi_effort = (int)eff; holding = false; i_term = 0.0f;
@@ -336,6 +363,7 @@ void handle_pi(char *s, uint8_t n) {
       if (pi_failsafe && m != 'S') { ack(seq, "FAILSAFE"); return; }   // re-arm only with a stop
       pi_failsafe = false;
       if (turn_active) finish_turn("ABORT");                         // any drive command cancels a turn
+      if (bucket_active) finish_bucket("ABORT");
       if (m != pi_drive || (m == 'D' && (a == 0) != (pi_arg == 0.0f))) i_term = 0.0f;
       pi_drive = m; pi_effort = (int)eff; pi_arg = a / 1000.0f;
       last_pi_ms = millis();
@@ -348,7 +376,25 @@ void handle_pi(char *s, uint8_t n) {
         ack(seq, "BAD"); return;
       }
       if (mode != M_AUTO) { ack(seq, "NOTAUTO"); return; }
+      if (bucket_active) { ack(seq, "BUSY"); return; }                  // the routine owns the servos
       pi_tilt = (int)t; pi_lift = (int)li;
+      ack(seq, "OK");
+      return;
+    }
+    case 'X': {
+      long id;
+      if (!next_long(p, id) || p[0] != ',' || (p[1] != 'E' && p[1] != 'D') || p[2]) { ack(seq, "BAD"); return; }
+      if (mode != M_AUTO) { ack(seq, "NOTAUTO"); return; }
+      if (pi_failsafe) { ack(seq, "FAILSAFE"); return; }                // a stop must re-arm first
+      last_pi_ms = millis();
+      if (id == bucket_id) {                                            // keep-alive for the same routine
+        if (!bucket_active && bucket_last[0]) send(bucket_last);      // finished: report again
+        ack(seq, "OK");
+        return;
+      }
+      if (turn_active) finish_turn("ABORT");
+      if (bucket_active) finish_bucket("ABORT");
+      start_bucket(id, p[1]);
       ack(seq, "OK");
       return;
     }
@@ -445,14 +491,77 @@ void run_turn(uint32_t now) {
   }
 }
 
+void bseg_move(int &t, int &l, int t1, int l1) {   // both servos arrive together at the move speed (v1 _move)
+  int span = max(abs(t1 - t), abs(l1 - l));
+  bseg[bseg_n++] = {max((uint32_t)50, (uint32_t)(span * 1000.0f / B_MOVE_US_S)), t, l, t1, l1, 0, false};
+  t = t1; l = l1;
+}
+
+void start_bucket(long id, char routine) {
+  int t = out_tilt ? out_tilt : B_IDLE_T, l = out_lift ? out_lift : B_IDLE_L;   // shortcut: released = assume idle
+  bseg_n = 0;
+  if (routine == 'E') {
+    bseg_move(t, l, B_DIG_T, l);                                  // tilt to the dig angle first
+    bseg_move(t, l, B_DIG_T, B_DIG_L);                            // then the arms down
+    bseg[bseg_n++] = {B_ENTRY_MS, t, l, t, l, B_ENTRY_US, false};           // slow entry, backward
+    bseg[bseg_n++] = {B_SCOOP_MS, t, l, B_DIG_END_T, l, B_SCOOP_US, true};  // scoop backward, shaking
+    t = B_DIG_END_T;
+    bseg_move(t, l, B_IDLE_T, l);                                 // home: curl first so nothing spills,
+    bseg_move(t, l, B_IDLE_T, B_IDLE_L);                          // then the arms up
+  } else {
+    bseg_move(t, l, B_IDLE_T, B_IDLE_L);
+    bseg_move(t, l, B_DUMP_T, l);                                 // tip
+    bseg[bseg_n++] = {B_DUMP_HOLD_MS, t, l, t, l, 0, false};
+    bseg[bseg_n++] = {B_DUMP_MS, t, l, t, l, B_DUMP_US, false};   // drive forward, still tipped
+    bseg_move(t, l, B_IDLE_T, B_IDLE_L);
+  }
+  bucket_id = id; bucket_active = true; bucket_last[0] = '\0';
+  bseg_i = 0; bseg_start = millis();
+  pi_drive = 'X'; holding = false; i_term = 0.0f;
+}
+
+void finish_bucket(const char *result) {
+  snprintf(bucket_last, sizeof bucket_last, "X,%ld,%s,%d,%d", bucket_id, result, pi_tilt, pi_lift);
+  for (int i = 0; i < 3; i++) send(bucket_last);
+  bucket_active = false;
+  if (pi_drive == 'X') pi_drive = 'S';         // a $C / $T that cancelled it keeps its own drive
+}
+
+void run_bucket(float dt, uint32_t now) {
+  uint32_t el = now - bseg_start;
+  while (bseg_i < bseg_n && el >= bseg[bseg_i].ms) { el -= bseg[bseg_i].ms; bseg_start += bseg[bseg_i].ms; bseg_i++; }
+  if (bseg_i >= bseg_n) {
+    write_esc(0, 0); holding = false; i_term = 0.0f;
+    pi_tilt = bseg[bseg_n - 1].t1; pi_lift = bseg[bseg_n - 1].l1;
+    finish_bucket("OK");
+    return;
+  }
+  const BSeg &s = bseg[bseg_i];
+  float f = (float)el / s.ms;
+  float t = s.t0 + (s.t1 - s.t0) * f, l = s.l0 + (s.l1 - s.l0) * f;
+  if (s.shake) t += B_SHAKE_US * sinf(6.2831853f * B_SHAKE_HZ * el * 0.001f);
+  pi_tilt = constrain((int)lroundf(t), SERVO_MIN, SERVO_MAX);
+  pi_lift = constrain((int)lroundf(l), SERVO_MIN, SERVO_MAX);
+  if (s.drive) {                               // straight, holding the heading like D / B
+    float steer = steer_pid(0.0f, true, (float)abs(s.drive), dt);
+    write_esc(s.drive + steer, s.drive - steer);
+  } else {
+    holding = false; i_term = 0.0f;
+    write_esc(0, 0);
+  }
+}
+
 void run_auto(float dt, uint32_t now) {
   if (turn_active && (pi_failsafe || pi_drive != 'T')) finish_turn("ABORT");
+  if (bucket_active && (pi_failsafe || pi_drive != 'X')) finish_bucket("ABORT");
   if (pi_failsafe || pi_drive == 'S') {
     holding = false; i_term = 0.0f;
     write_esc(0, 0);
   } else if (pi_drive == 'T') {
     holding = false; i_term = 0.0f;
     run_turn(now);
+  } else if (pi_drive == 'X') {
+    run_bucket(dt, now);
   } else if (pi_drive == 'P') {                // turn on the spot, open loop at the Pi's effort
     holding = false; i_term = 0.0f;
     float d = pi_arg >= 0 ? 1.0f : -1.0f;      // + = left: right side forward, left side back
@@ -480,6 +589,7 @@ void update_mode(uint32_t now) {
     mode = want;
     i_term = 0.0f; holding = false;
     if (turn_active) finish_turn("ABORT");
+    if (bucket_active) finish_bucket("ABORT");
     pi_failsafe = true; pi_drive = 'S';         // entering/leaving AUTO: wait for a fresh stop from the Pi
     if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = out_lift; }   // hold the servos
     else { pi_tilt = pi_lift = 0; }

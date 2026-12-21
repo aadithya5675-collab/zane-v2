@@ -33,6 +33,13 @@ def turn(seq, turn_id, effort_us, angle_rad):
     return frame(f'T,{int(seq)},{int(turn_id)},{int(effort_us)},{int(round(angle_rad * 1000))}')
 
 
+def bucket(seq, bucket_id, routine):
+    """Bucket routine on the STM32: 'E' excavate | 'D' dump (servo moves + drive, run there); it reports '#X' when
+    done. Repeat the same bucket_id as keep-alive while waiting."""
+    assert routine in ('E', 'D')
+    return frame(f'X,{int(seq)},{int(bucket_id)},{routine}')
+
+
 def servos(seq, tilt_us, lift_us):
     """Servo pulses in us (500..2500), 0 = release (no pulses)."""
     return frame(f'V,{int(seq)},{int(tilt_us)},{int(lift_us)}')
@@ -49,7 +56,8 @@ def parse(line):
     """'#A,seq,result*XX' -> ('A', {'seq', 'result'}) ; '#M,...*XX' -> ('M', status dict) ;
     '#R,ms,ch1..ch6*XX' -> ('R', {'ms', 'ch': [6 x us], 0 = receiver lost}) ;
     '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ;
-    '#D,id,result,turned_mrad*XX' -> ('D', {'id', 'result' OK|TIMEOUT|ABORT, 'turned' rad}) ; else None."""
+    '#D,id,result,turned_mrad*XX' -> ('D', {'id', 'result' OK|TIMEOUT|ABORT, 'turned' rad}) ;
+    '#X,id,result,tilt_us,lift_us*XX' -> ('X', {'id', 'result' OK|ABORT, 'tilt_us', 'lift_us'}) ; else None."""
     if isinstance(line, bytes):
         line = line.decode('ascii', 'replace')
     line = line.strip()
@@ -64,6 +72,8 @@ def parse(line):
             return 'A', {'seq': int(f[1]), 'result': f[2]}
         if f[0] == 'D' and len(f) == 4:
             return 'D', {'id': int(f[1]), 'result': f[2], 'turned': int(f[3]) / 1000.0}
+        if f[0] == 'X' and len(f) == 5:
+            return 'X', {'id': int(f[1]), 'result': f[2], 'tilt_us': int(f[3]), 'lift_us': int(f[4])}
         if f[0] == 'E' and len(f) == 3 and f[2] in ('O', 'M', 'A'):
             return 'E', {'ms': int(f[1]), 'mode': f[2]}
         if f[0] == 'R' and len(f) == 8:
