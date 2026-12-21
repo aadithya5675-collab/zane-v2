@@ -51,6 +51,10 @@ def generate_launch_description():
         DeclareLaunchArgument('view', default_value='false'),
         DeclareLaunchArgument('memory', default_value='false'),   # simple run: remembered obstacles (world_memory)
         DeclareLaunchArgument('camera', default_value='false'),   # simple run: camera low rocks / craters (camera_hazards)
+        # field tuning (~/.zane/run_args), defaults = forward_avoid.yaml; detector thresholds are in ~/.zane/cam_tune.json
+        DeclareLaunchArgument('camera_speed', default_value='0.25'),   # m/s cap while the camera is on (floor figure 0.00197 m/s per us)
+        DeclareLaunchArgument('min_us', default_value='110.0'),
+        DeclareLaunchArgument('escape', default_value='true'),
         DeclareLaunchArgument('snap', default_value='false'),   # route: align to the start scan on the last leg
         DeclareLaunchArgument('goal', default_value='0.0'),
         DeclareLaunchArgument('route', default_value=''),   # simple run: 'x,y[,hold_s];...' waypoints from the start pose   # simple run: m to the goal along the start heading; 0 = no goal
@@ -72,6 +76,9 @@ def generate_launch_description():
                          'route': ParameterValue(LaunchConfiguration('route'), value_type=str),
                          'world_memory': ParameterValue(LaunchConfiguration('memory'), value_type=bool),
                          'use_camera': ParameterValue(LaunchConfiguration('camera'), value_type=bool),
+                         'camera_max_speed': ParameterValue(LaunchConfiguration('camera_speed'), value_type=float),
+                         'min_us': ParameterValue(LaunchConfiguration('min_us'), value_type=float),
+                         'escape': ParameterValue(LaunchConfiguration('escape'), value_type=bool),
                          'snap': ParameterValue(LaunchConfiguration('snap'), value_type=bool)}],
             remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))],
             prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),

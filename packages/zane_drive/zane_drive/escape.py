@@ -70,6 +70,13 @@ class LocalGrid:
         np.add.at(self.occ, (ix[ok], iy[ok]), self.hit + self.miss)   # a hit also undoes this ray's own free mark
         np.clip(self.occ, 0.0, 1.0, out=self.occ)
 
+    def mark(self, pose, pts_base):
+        """Set cells occupied (camera hazards). After update(): the lidar looks over them, so its rays would clear them."""
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        ix, iy = self.cell(pose[0] + c * pts_base[:, 0] - s * pts_base[:, 1], pose[1] + s * pts_base[:, 0] + c * pts_base[:, 1])
+        ok = (ix >= 0) & (ix < self.n) & (iy >= 0) & (iy < self.n)
+        self.occ[ix[ok], iy[ok]] = 1.0
+
     def occupied(self, threshold=0.4):
         return self.occ >= threshold
 

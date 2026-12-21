@@ -14,14 +14,16 @@ Steps (all thresholds in CFG, tuned run by run like the lidar was):
  5. Craters: local height <= -crater_h, components, confirmed by a depth jump or a dark interior; placed as a no-go
     patch from the near rim -0.15 m to +0.55 m, width +-0.10 m (the bottom is often hidden).
 """
-import numpy as np
+import json
+
 import cv2
+import numpy as np
 
 CFG = {
     'h': 0.24, 'pitch_deg': 14.0, 'cam_x': 0.23,         # camera in base_link: x, height; pitch nose DOWN (+)
     'fx': 982.0, 'cx': 768.0, 'cy': 452.0, 'full_w': 1536, 'full_h': 864,
     # row profile + frame gates
-    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'ratio_ok': (0.55, 1.6), 'min_sectors': 5,
+    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'ratio_near': 0.80, 'ratio_far': 0.60, 'ratio_max': 1.6, 'min_sectors': 5, 'min_seen': 1.0,
     'near_x': (0.35, 0.8), 'near_ratio_ok': (0.80, 1.20), 'near_mad_h': 0.025,   # GPT-6.3 review gates
     # rocks
     'rock_h': 0.045, 'rock_x': (0.30, 1.6), 'rock_area': 35, 'rock_wh': 5, 'rock_p90': 0.06,
@@ -32,6 +34,21 @@ CFG = {
     'dark_rel': 0.18, 'dark_abs': 0.055, 'dark_support': 0.2,
     'crater_near': 0.15, 'crater_far': 0.55, 'crater_side': 0.10, 'step': 0.05,
 }
+
+
+def load_cfg(path, base=CFG):
+    """CFG with the values in a small JSON file on top ({"rock_h": 0.06}); field tuning without touching code."""
+    cfg = dict(base)
+    try:
+        with open(path) as f:
+            over = json.load(f)
+    except FileNotFoundError:
+        return cfg, {}
+    unknown = set(over) - set(cfg)
+    if unknown:
+        raise ValueError(f'{path}: unknown {sorted(unknown)}')       # a typo must not look like 'no effect'
+    cfg.update({k: tuple(v) if isinstance(v, list) else v for k, v in over.items()})
+    return cfg, over
 
 
 class Geometry:
@@ -78,14 +95,20 @@ def row_profile(Z, g, cfg=CFG):
     prof = np.interp(idx, idx[ok_rows], prof[ok_rows]).astype(np.float32)
     k = cfg['prof_smooth']
     prof = np.convolve(np.pad(prof, k // 2, mode='edge'), np.ones(k) / k, 'valid')[:H].astype(np.float32)
-    used = prof[rows]
+    # from the bumper outwards: the ground is trusted up to the first row whose correction is out of range (furniture /
+    # a wall across the far rows must not reject a readable near floor, live test 2026-12-22); x_seen = that distance
+    # lower limit 0.80 to 1.1 m, falling to 0.60 at 1.8 m (real floors: >= 0.94 at 1.1 m, >= 0.74 at 1.8 m). Lower = something
+    # spans the whole width (a ledge, a wall), which this correction would otherwise hide
+    lo_ok = np.interp(g.Xg[:, W // 2], (1.1, 1.8), (cfg['ratio_near'], cfg['ratio_far']))
+    bad = [r for r in rows[::-1] if not lo_ok[r] <= prof[r] <= cfg['ratio_max']]
+    x_seen = float(g.Xg[bad[0], W // 2]) if bad else float(g.Xg[rows[0], W // 2])
+    used = prof[rows][g.Xg[rows, W // 2] < x_seen] if bad else prof[rows]
+    if not len(used) or x_seen < cfg['min_seen']:
+        return None, {'reason': 'ground readable to only %.1f m' % x_seen, 'x_seen': x_seen}
     nlo, nhi = cfg['near_x']
     near = rows[(g.Xg[rows, W // 2] >= nlo) & (g.Xg[rows, W // 2] <= nhi)]
     near_ratio = float(np.median(ratio[near][:, e:W - e])) if len(near) else float('nan')
-    st = {'ratio_min': float(used.min()), 'ratio_max': float(used.max()), 'near_ratio': near_ratio}
-    if not (cfg['ratio_ok'][0] <= st['ratio_min'] and st['ratio_max'] <= cfg['ratio_ok'][1]):
-        st['reason'] = 'row correction out of range'
-        return None, st
+    st = {'ratio_min': float(used.min()), 'ratio_max': float(used.max()), 'near_ratio': near_ratio, 'x_seen': x_seen}
     if not (cfg['near_ratio_ok'][0] <= near_ratio <= cfg['near_ratio_ok'][1]):
         st['reason'] = 'near ground scale wrong'
         return None, st
@@ -132,7 +155,7 @@ def detect(Z, bgr, g, cfg=CFG):
     pts, kinds = [], []
     k3 = np.ones((3, 3), np.uint8)
     # ---- rocks
-    pos = (Hl >= cfg['rock_h']) & (X >= cfg['rock_x'][0]) & (X <= cfg['rock_x'][1]) & valid
+    pos = (Hl >= cfg['rock_h']) & (X >= cfg['rock_x'][0]) & (X <= min(cfg['rock_x'][1], st['x_seen'])) & valid
     pos = cv2.morphologyEx(cv2.morphologyEx(pos.astype(np.uint8), cv2.MORPH_OPEN, k3), cv2.MORPH_CLOSE,
                            np.ones((3, 5), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(pos, connectivity=8)
@@ -172,7 +195,7 @@ def detect(Z, bgr, g, cfg=CFG):
             pts.append((xc + cfg['cam_x'], -g.a[vb, u] * xc / max(float(g.forward[vb, u]), 1e-3)))
             kinds.append('rock')
     # ---- craters
-    neg = (Hl <= -cfg['crater_h']) & (g.Xg >= cfg['crater_x'][0]) & (g.Xg <= cfg['crater_x'][1]) & valid
+    neg = (Hl <= -cfg['crater_h']) & (g.Xg >= cfg['crater_x'][0]) & (g.Xg <= min(cfg['crater_x'][1], st['x_seen'])) & valid
     neg = cv2.morphologyEx(cv2.morphologyEx(neg.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 5), np.uint8)),
                            cv2.MORPH_OPEN, k3)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
@@ -220,7 +243,7 @@ def overlay(bgr, dbg, st):
         img[dbg['neg'].astype(bool)] = (255, 80, 0)
         img[dbg['pos'].astype(bool)] = (0, 0, 255)
     txt = (f"ok rocks {st.get('rocks', 0)} craters {st.get('craters', 0)} near {st.get('near_ratio', 0):.2f} "
-           f"mad {st.get('near_mad_h', 0) * 100:.1f}cm") if st.get('ok') else f"INVALID: {st.get('reason')}"
+           f"mad {st.get('near_mad_h', 0) * 100:.1f}cm sees {st.get('x_seen', 0):.1f}m") if st.get('ok') else f"INVALID: {st.get('reason')}"
     cv2.putText(img, txt, (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 3)
     cv2.putText(img, txt, (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
     return img

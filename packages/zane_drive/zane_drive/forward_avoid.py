@@ -31,7 +31,7 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray, String
 from tf2_ros import Buffer, TransformListener
 
-from zane_drive.avoid import arc_hits, decide, find_gap, turn_angle
+from zane_drive.avoid import _strip, arc_hits, decide, find_gap, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
 from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, corner_kind, from_odom,
                              goal_distance, goal_step, heading_clear, leg_heading, simplify_path, to_odom, wrap)
@@ -553,7 +553,16 @@ class ForwardAvoid(Node):
                 self.pose[0] += speed * dt * math.cos(yaw)
                 self.pose[1] += speed * dt * math.sin(yaw)
             self.pose_t = now
-            self.grid.update(now, (self.pose[0], self.pose[1], yaw), all_pts, (lx, ly))   # escape sees camera hazards too
+            self.grid.update(now, (self.pose[0], self.pose[1], yaw), pts, (lx, ly))
+            if len(cam):
+                self.grid.mark((self.pose[0], self.pose[1], yaw), cam)      # escape plans round camera hazards too
+                if self.move is not None and self.move[3] > 0.0 and _strip(cam, c, c['front_x'] + 0.25).any():
+                    self.get_logger().info('escape: camera hazard ahead, dropping the forward move')
+                    self.move = None                       # re-planned below from the updated grid
+                    self._reset_stuck()
+                    self.pub.publish(Twist())
+                    self.last_v = 0.0
+                    return
             if self._escape(now, yaw):
                 return
         if self.memory is not None and yaw is not None:

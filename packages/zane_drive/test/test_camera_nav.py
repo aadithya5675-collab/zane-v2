@@ -87,11 +87,19 @@ def test_points_under_the_rover_are_ignored(node):
     assert step(node, 'ok', [(0.1, 0.0), (-0.3, 0.1)]).linear.x > 0.0
 
 
-def test_escape_grid_gets_camera_points(node):
-    step(node, 'ok', [(1.5, 0.6)])
-    seen = []
-    upd = node.grid.update
-    node.grid.update = lambda t, pose, pts, l: (seen.append(pts), upd(t, pose, pts, l))
+def test_escape_grid_keeps_a_crater_the_lidar_looks_over(node):
     node._yaw_now = lambda now: (0.0, 0.0)
-    step(node, 'ok', [(1.5, 0.6)])
-    assert np.hypot(seen[-1][:, 0] - 1.5, seen[-1][:, 1] - 0.6).min() < 1e-6
+    crater = [(x, y) for x in np.arange(0.9, 1.3, 0.05) for y in np.arange(-0.2, 0.2, 0.05)]
+    for _ in range(5):                                      # wall at 2.9 m behind it: rays pass over the crater
+        step(node, 'ok', crater)
+    ix, iy = node.grid.cell(node.pose[0] + np.array([1.1]), node.pose[1] + np.array([0.0]))
+    assert node.grid.occupied()[ix[0], iy[0]]
+
+
+def test_escape_drops_a_forward_move_onto_a_new_hazard(node):
+    node._yaw_now = lambda now: (0.0, 0.0)
+    step(node)
+    node.esc.active = True
+    node.move = (tuple(node.pose), 0.5, node._now() + 5, 0.1, 0.0)
+    assert step(node, 'ok', [(1.5, 0.0)]).linear.x == 0.1        # far: goes on
+    assert step(node, 'ok', [(0.45, 0.0)]).linear.x == 0.0 and node.move is None

@@ -63,3 +63,32 @@ def test_bad_scale_frame_rejected():
     Z, g = render(lambda x, y: np.zeros_like(x))
     pts, kinds, st, _ = detect(Z * 0.5, sand(), g)        # a rejected-fit frame: everything at half distance
     assert not st['ok']
+
+
+def test_wall_across_the_far_rows_keeps_the_near_floor():
+    # live test 2026-12-22: furniture behind 1.4 m rejected whole frames. Rock at 0.8 m must still be found.
+    scene = lambda x, y: np.where((x >= 1.4) & (np.abs(y) <= 3), 1.0,
+                                  np.where((x >= 0.8) & (x <= 0.92) & (np.abs(y) <= 0.075), 0.10, 0.0))
+    Z, g = render(scene, bias=0.0)
+    pts, kinds, st, _ = detect(Z, sand(), g)
+    assert st['ok'] and st['rocks'] >= 1 and 1.0 <= st['x_seen'] <= 1.8, st
+    Z, g = render(lambda x, y: np.where(x >= 0.7, 1.0, 0.0), bias=0.0)   # wall at 0.7 m: not enough ground
+    assert not detect(Z, sand(), g)[2]['ok']
+
+
+def test_tuning_file(tmp_path=None):
+    import json
+    import os
+    import tempfile
+    from zane_drive.cam_detect import load_cfg
+    p = os.path.join(tempfile.mkdtemp(), 't.json')
+    assert load_cfg(p) == (dict(CFG), {})
+    json.dump({'rock_h': 0.06, 'crater_x': [0.35, 1.5]}, open(p, 'w'))
+    c, over = load_cfg(p)
+    assert c['rock_h'] == 0.06 and c['crater_x'] == (0.35, 1.5) and len(over) == 2
+    json.dump({'rock_hh': 0.06}, open(p, 'w'))
+    try:
+        load_cfg(p)
+        assert False, 'typo accepted'
+    except ValueError:
+        pass

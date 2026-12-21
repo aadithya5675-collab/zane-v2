@@ -65,6 +65,7 @@ class CameraHazards(Node):
              'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
              'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'),
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
+             'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
              'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'min_inliers': 0.55,
              'cell_m': 0.05, 'max_cells': 3000}
         for k, v in p.items():
@@ -74,7 +75,9 @@ class CameraHazards(Node):
         import ground_align as ga                                   # shared with the training/eval scripts
         import onnxruntime as ort
         self.ga = ga
-        self.det_cfg = dict(cam_detect.CFG, pitch_deg=c['pitch_deg'], h=c['cam_h'], cam_x=c['cam_x'])
+        self.det_cfg, over = cam_detect.load_cfg(c['tune_file'], dict(cam_detect.CFG, pitch_deg=c['pitch_deg'], h=c['cam_h'],
+                                                                      cam_x=c['cam_x']))
+        c['pitch_deg'], c['cam_h'] = self.det_cfg['pitch_deg'], self.det_cfg['h']   # the aligner uses the same pose
         self.geo = cam_detect.Geometry(c['height'], c['width'], self.det_cfg)
         so = ort.SessionOptions()
         so.intra_op_num_threads, so.inter_op_num_threads = c['threads'], 1
@@ -110,7 +113,7 @@ class CameraHazards(Node):
         if c['overlay_port']:
             threading.Thread(target=self._serve, daemon=True).start()
         self.get_logger().info(f"camera_hazards: {os.path.basename(c['model'])} {c['width']}x{c['height']}, "
-                               f"{c['threads']} threads, pitch {c['pitch_deg']} deg down, frames -> {self.save_dir}")
+                               f"{c['threads']} threads, pitch {c['pitch_deg']} deg down, frames -> {self.save_dir}, tuning {over or 'defaults'}")
 
     def _on_odom(self, m):
         q = m.pose.pose.orientation
@@ -217,6 +220,8 @@ class CameraHazards(Node):
                 f.write(jpg)
             with open(stem + '_ov.jpg', 'wb') as f:
                 f.write(self.overlay_jpg)
+            if Z is not None:                               # aligned depth in mm: bench/cam_replay.py re-detects from it
+                np.savez_compressed(stem + '_z.npz', z=np.clip(Z * 1000, 0, 65535).astype(np.uint16))
             with open(stem + '.json', 'w') as f:
                 json.dump({'t_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(),
                            'kinds': list(kinds), 'fit': {k: self.aligner.last.get(k) for k in ('ok', 's', 't', 'pitch', 'roll')}},
