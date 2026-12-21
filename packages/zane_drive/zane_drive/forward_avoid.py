@@ -13,7 +13,8 @@ frame of where AUTO started (x ahead, y left; route 'x,y[,hold_s];...', goal_m X
 (/odom_yalio). At each waypoint: hold if asked, turn to face the next leg (the last one: the start heading), go on.
 A last step 'back' retraces the path it actually drove (breadcrumbs, loops cut, simplified to corners) to the start.
 A waypoint 'x,y,E' / 'x,y,D' (operator 2026-12-22) stops there and runs the bucket's EXCAVATE / DUMP routine on the
-STM32 (/bucket_cmd -> /bucket_done) instead of a hold, then turns on; a failed routine ends the route.
+STM32 (/bucket_cmd -> /bucket_done) instead of a hold, then turns on; a failed routine ends the route. 'E180' / 'D180':
+first turn that many degrees on the spot (+ left; the bucket is at the back), then the routine.
 zane_drive.goal steers only while decide() says the way ahead is clear."""
 import math
 from collections import deque
@@ -67,7 +68,7 @@ class ForwardAvoid(Node):
                     'snap': False, 'snap_range': 3.0, 'snap_dist': 1.0, 'snap_min_points': 15, 'snap_max_rms': 0.05,
                     'snap_max_shift': 0.6, 'snap_max_deg': 10.0, 'goal_detour_deg': 120.0, 'goal_away_deg': 90.0,
                     'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0, 'goal_commit_m': 0.3, 'goal_margin_deg': 5.0,
-                    'goal_comp_deg': 3.0,
+                    'goal_comp_deg': 0.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
                     'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0}
         for k, v in defaults.items():
@@ -175,7 +176,8 @@ class ForwardAvoid(Node):
     def _parse_route(text):
         """'5.8,0;5.8,-4,5;0,0' -> [(5.8, 0, 0), (5.8, -4, 5), (0, 0, 0)]: x ahead, y left of the start, hold s.
         A last 'back' -> ('back',): retrace the driven path to the start. A third field E / D instead of the hold:
-        excavate / dump there. Returns (waypoints, {waypoint index: 'EXCAVATE' | 'DUMP'})."""
+        excavate / dump there, 'E180' / 'D-90': turn that many degrees (+ left) first.
+        Returns (waypoints, {waypoint index: ('EXCAVATE' | 'DUMP', turn deg)})."""
         out, actions = [], {}
         parts = [q for q in text.replace(' ', '').split(';') if q]
         for i, part in enumerate(parts):
@@ -186,12 +188,12 @@ class ForwardAvoid(Node):
                 continue
             if part:
                 f = part.split(',')
-                if len(f) == 3 and f[2].upper() in ('E', 'D'):
-                    actions[len(out)] = {'E': 'EXCAVATE', 'D': 'DUMP'}[f[2].upper()]
+                if len(f) == 3 and f[2][:1].upper() in ('E', 'D'):
+                    actions[len(out)] = ({'E': 'EXCAVATE', 'D': 'DUMP'}[f[2][:1].upper()], float(f[2][1:] or 0.0))
                     f[2] = '0'
                 v = [float(x) for x in f]
                 if len(v) not in (2, 3):
-                    raise ValueError(f'route waypoint {part!r}: want x,y or x,y,hold_s or x,y,E|D')
+                    raise ValueError(f'route waypoint {part!r}: want x,y or x,y,hold_s or x,y,E|D[turn_deg]')
                 out.append((v[0], v[1], v[2] if len(v) == 3 else 0.0))
         return out, actions
 
@@ -392,7 +394,8 @@ class ForwardAvoid(Node):
                                        f"{math.degrees(self.goal_start[2]):+.0f} deg: " +
                                        ' -> '.join('back the way it came' if w == ('back',) else
                                                    f'({w[0]:g}, {w[1]:g})' + (f' hold {w[2]:g} s' if w[2] else '')
-                                                   + (f' {self.actions[i]}' if i in self.actions else '')
+                                                   + (f' turn {self.actions[i][1]:+g} deg, {self.actions[i][0]}'
+                                                      if i in self.actions else '')
                                                    for i, w in enumerate(self.route)))
                 if self.crumbs is not None:
                     self.crumbs.append(tuple(self.goal_start[:2]))
@@ -452,13 +455,21 @@ class ForwardAvoid(Node):
                     return
             self.pub.publish(Twist())
             self.last_v = 0.0
-            act = self.actions.get(self.leg)
+            act, turn_deg = self.actions.get(self.leg, (None, 0.0))
             if act is not None and self.bucket_state != 'done':
                 if self.bucket_state == 'failed' or (self.bucket_state == 'running' and now - self.bucket_t > 75.0):
                     self.goal_done = True                # don't drive on with the bucket in an unknown state
                     self.get_logger().error(f'route: stopped at waypoint {self.leg + 1}: {act} did not finish')
                     return
-                if self.bucket_state is None:
+                if self.bucket_state is None and turn_deg:
+                    if self.stm_mode != 'A' or not self._still(now):
+                        return                           # stop fully before turning (research item 1)
+                    self.bucket_state = 'turned'         # shortcut: no clearance check, it came from there
+                    self.turn_pub.publish(Float32(data=math.radians(turn_deg)))
+                    self.turn_pending_since = now
+                    self.get_logger().info(f'route: at waypoint {self.leg + 1}, turning {turn_deg:+g} deg before {act}')
+                    return
+                if self.bucket_state in (None, 'turned'):
                     if self.stm_mode != 'A' or not self._still(now):
                         return                           # stand still first: the routine drives on its own
                     self.bucket_state, self.bucket_t = 'running', now

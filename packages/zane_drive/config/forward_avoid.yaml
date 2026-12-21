@@ -96,7 +96,7 @@ forward_avoid:
     # ping-pong fix (2026-12-22, docs/ANALYSIS_pingpong_2026-12-22.md; agy + GPT-6.3, chosen in bench/route_pingpong_sim.py)
     goal_commit_m: 0.3        # after an avoid turn: no goal steering / turns / wrong-way guard until driven this far
     goal_margin_deg: 5.0      # a goal-turn heading must also be clear this much further (turn overshoot +3.4 +- 3.1 deg)
-    goal_comp_deg: 3.0        # goal turns over 8 deg ask this much less (measured mean overshoot)
+    goal_comp_deg: 0.0        # goal turns over 8 deg ask this much less; 0 for sand (operator 2026-12-22; floor overshoot was +3.4)
     goal_detour_deg: 120.0    # goal way blocked: turn to the clear heading nearest the goal, at most this far from it
     goal_away_deg: 90.0       # wrong-way guard: heading more than this away from the waypoint ...
     goal_away_s: 3.0          # ... for this long -> stop, turn to the clear heading nearest it

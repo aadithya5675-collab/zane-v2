@@ -168,6 +168,9 @@ def test_route_bucket_actions_parse():
     from zane_drive.forward_avoid import ForwardAvoid
     route, actions = ForwardAvoid._parse_route('5.5,0,E;5.5,-4.5,d;back')
     assert route == [(5.5, 0.0, 0.0), (5.5, -4.5, 0.0), ('back',)]
-    assert actions == {0: 'EXCAVATE', 1: 'DUMP'}
+    assert actions == {0: ('EXCAVATE', 0.0), 1: ('DUMP', 0.0)}
+    route, actions = ForwardAvoid._parse_route('7,0,E180;7,-5,D180;back')
+    assert route == [(7.0, 0.0, 0.0), (7.0, -5.0, 0.0), ('back',)]
+    assert actions == {0: ('EXCAVATE', 180.0), 1: ('DUMP', 180.0)}
     route, actions = ForwardAvoid._parse_route('5.5,0;5.5,-4.5,5;back')
     assert route[1] == (5.5, -4.5, 5.0) and actions == {}
