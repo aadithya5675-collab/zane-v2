@@ -19,7 +19,7 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Int32MultiArray
 
 FRONT_X, BACK_X, HALF_W, STOP_AHEAD = 0.31, -0.54, 0.24, 0.45
-LASER = (0.0, 0.040, -2.047)          # calibration 2026-12-19
+LASER = (0.0, 0.053, -0.583)          # calibration 2026-12-21
 MPS_PER_US, MIN_US = 0.00197, 80.0
 
 

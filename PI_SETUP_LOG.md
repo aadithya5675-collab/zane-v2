@@ -629,3 +629,19 @@ Plan `docs/PLAN_avoid_enhance_2026-12-19.md`; research `docs/research/agy_tf_sid
   (else the widest turn window) is taken, at 0.5 rad/s via the STM32's `B` mode with a yaw-rate target. After a
   reverse, no second reverse for 1.5 s: it turns into the new room first. The fixed rear-clear zone is gone (the arc
   check is exact).
+
+### 36. Lidar remounted (excavation mechanism fitted); 4-face wall calibration, 2026-12-21
+`bench/raw_wall_fit.py`, rover square against a wall on each face (raw lidar frame):
+
+| Face | Wall normal | Yaw it implies | Distance from lidar |
+|---|---|---|---|
+| left | 123.8° | −33.8° | 0.172 m |
+| front | 33.2° | −33.2° | 0.306 m |
+| right | −55.9° | −34.1° | 0.278 m |
+| back | −147.8° | −32.3° | 0.530 m |
+- **Yaw −33.4° (−0.583 rad)**, 4-face mean, spread ±0.9° (was −117.3°). **y +0.053** ((0.278 − 0.172)/2; left + right
+  0.450 m). **x 0.0** (front bumper 0.302 − 0.306). Back 0.530 m puts the wall at x −0.534 (the bucket end).
+- Excavation mechanism: with the bucket at the wall only 33 steady points fell inside the self-filter box and none
+  outside it apart from the wall line: the self filter (−0.535..0.325, ±0.245) still covers the mechanism.
+- Updated in the URDF, `run.launch.py`, `description.launch.py`, `yalio.yaml`, `bench/collect.py`,
+  `bench/lidar_odom/drive_distance.py`. Old bags keep their old pose (offline scripts that read them are unchanged).
