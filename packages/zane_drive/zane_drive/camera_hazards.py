@@ -87,7 +87,9 @@ class CameraHazards(Node):
         so = ort.SessionOptions()
         so.intra_op_num_threads, so.inter_op_num_threads = c['threads'], 1
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        so.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        # its 2 threads stay awake between operators: sleeping there lets the 'ondemand' governor drop to 1.5 GHz
+        # (beside the running stack 823 -> 782 ms; alone 625 ms)
+        so.add_session_config_entry('session.intra_op.allow_spinning', '1')
         self.sess = ort.InferenceSession(c['model'], so, providers=['CPUExecutionProvider'])
         self.inp = self.sess.get_inputs()[0].name
         self.net_hw = self.sess.get_inputs()[0].shape[2:]       # detection always runs at height x width (its thresholds
@@ -186,6 +188,7 @@ class CameraHazards(Node):
             return done
         done = fr[1]
         jpg, t_cap = fr
+        t0 = time.time()
         img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
         if img is None or img.shape[:2] != (864, 1536):
             return done
@@ -193,6 +196,7 @@ class CameraHazards(Node):
         net = small if self.net_hw == [c['height'], c['width']] else cv2.resize(img, (self.net_hw[1], self.net_hw[0]))
         x = (net[:, :, ::-1].astype(np.float32) / 255.0 - mean) / std       # resize first: no full-size floats
         raw = self.sess.run(None, {self.inp: x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+        t1 = time.time()
         if raw.shape != (c['height'], c['width']):
             raw = 1.0 / cv2.resize(1.0 / raw, (c['width'], c['height']))      # inverse depth is what is linear on the ground
         Z = self.aligner(raw, pitch_deg=-c['pitch_deg'])        # ground_align: + pitch = nose up
@@ -232,7 +236,7 @@ class CameraHazards(Node):
         ov = cam_detect.overlay(small, dbg, st)
         self.overlay_jpg = cv2.imencode('.jpg', ov, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
         if self.save_dir:
-            meta = {'t_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(), 'kinds': list(kinds),
+            meta = {'wait_ms': 1e3 * (t0 - t_cap), 'net_ms': 1e3 * (t1 - t0), 'post_ms': 1e3 * (time.time() - t1), 't_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(), 'kinds': list(kinds),
                     'fit': {k: self.aligner.last.get(k) for k in ('ok', 's', 't', 'pitch', 'roll', 'inliers')}}
             try:
                 self.save_q.put_nowait((t_cap, jpg, self.overlay_jpg, Z, meta))

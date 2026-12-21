@@ -165,21 +165,22 @@ def detect(Z, bgr, g, cfg=CFG):
             continue
         m = lab == i
         peak = float(np.percentile(Hl[m], 90))
-        cols, steep, jump = [], 0, 0
-        for u in range(x0, x0 + w):
-            vs = np.where(m[:, u])[0]
-            if len(vs) == 0:
-                continue
-            top, foot = int(vs.min()), int(vs.max())
-            end = min(foot + cfg['foot_rows'], g.H - 1)
-            while foot < end and Hl[foot, u] > cfg['foot_h']:   # down to where it stands on the ground: its real distance
-                foot += 1
-            cols.append((u, foot))
-            hi = top + int(np.argmax(Hl[top:foot + 1, u]))
-            steep += Hl[hi, u] - Hl[foot, u] >= cfg['face_dh'] and \
-                Hl[hi, u] - Hl[foot, u] >= cfg['face_slope'] * (X[hi, u] - X[foot, u])
-            up = max(top - cfg['jump_rows'], 0)                 # the camera sees past its top: the depth leaps
-            jump += (X[up, u] - X[top, u]) - (min(g.Xg[up, u], 9.0) - g.Xg[top, u]) >= cfg['top_jump']
+        sub = m[y0:y0 + h, x0:x0 + w]
+        us = np.where(sub.any(axis=0))[0]                       # its columns, all handled at once (a cabinet has 250)
+        top = y0 + sub[:, us].argmax(axis=0)
+        low = y0 + h - 1 - sub[::-1, us].argmax(axis=0)
+        us = us + x0
+        # down to where it stands on the ground: its real distance
+        rows = np.minimum(low + np.arange(cfg['foot_rows'] + 1)[:, None], g.H - 1)
+        down = Hl[rows, us] <= cfg['foot_h']
+        foot = np.where(down.any(axis=0), rows[down.argmax(axis=0), np.arange(len(us))], rows[-1])
+        r = np.arange(g.H)[:, None]
+        hi = np.where((r >= top) & (r <= foot), Hl[:, us], -np.inf).argmax(axis=0)
+        rise = Hl[hi, us] - Hl[foot, us]
+        steep = int(np.sum((rise >= cfg['face_dh']) & (rise >= cfg['face_slope'] * (X[hi, us] - X[foot, us]))))
+        up = np.maximum(top - cfg['jump_rows'], 0)              # the camera sees past its top: the depth leaps
+        jump = int(np.sum((X[up, us] - X[top, us]) - (np.minimum(g.Xg[up, us], 9.0) - g.Xg[top, us]) >= cfg['top_jump']))
+        cols = list(zip(us.tolist(), foot.tolist()))
         need = max(cfg['face_cols'], cfg['face_share'] * len(cols))
         if not ((peak >= cfg['rock_p90'] and steep >= need) or (peak >= cfg['rock_p90_jump'] and jump >= need)):
             continue
