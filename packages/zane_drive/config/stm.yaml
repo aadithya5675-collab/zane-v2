@@ -10,6 +10,7 @@ stm_bridge:
     pivot_min_w: 0.3          # pivot commands scaled below this (collision monitor braking) = stop (planner sends 0.6)
     allow_reverse: true       # planner may back off straight when wedged (operator 2026-12-19); otherwise never backward
     max_drive_us: 300         # forward offset limit (planner stuck push max 290)
+    require_gyro_cal: true    # never drive in AUTO while the STM32 reports its gyro uncalibrated (run 2026-12-22 01:04)
     min_drive_us: 60          # smallest forward offset sent while moving
     # PID gains sent to the STM32 at start (research table; tune wheels-up first, then on the floor)
     kp_head: 2.0              # heading error rad -> yaw rate rad/s

@@ -31,6 +31,7 @@ class StmBridge(Node):
         super().__init__('stm_bridge')
         p = {'enabled': False, 'port': '/dev/ttyAMA0', 'baud': 115200, 'send_hz': 20.0, 'cmd_timeout_s': 0.5,
              'pivot_us': 236, 'max_drive_us': 300, 'min_drive_us': 60, 'pivot_min_w': 0.3, 'allow_reverse': False,
+             'require_gyro_cal': True,
              'kp_head': 2.0, 'kff_rate': 75.0, 'kp_rate': 45.0, 'ki_rate': 25.0, 'i_max': 120.0, 'w_max': 1.2}
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -111,6 +112,12 @@ class StmBridge(Node):
                                        c['i_max'], c['w_max']))
             self.need_gains = False
         auto_armed = st is not None and st['mode'] == 'A' and not st['failsafe'] and ack != 'FAILSAFE'
+        if auto_armed and c['require_gyro_cal'] and not st['calibrated']:
+            # 2026-12-22 run 01:04: the STM32 gyro failed its power-on calibration (rover moved during it); every turn and
+            # heading hold went wrong (gyro/yalio ratio -0.33). Never drive on an uncalibrated gyro: stop until it is.
+            auto_armed = False
+            self.get_logger().error('STM32 gyro NOT calibrated: holding the rover (keep it still ~1 s; if it stays, '
+                                    'power-cycle the STM32 with the rover still)', throttle_duration_sec=5.0)
         with self.lock:
             turn = self.turn
         if turn is not None:

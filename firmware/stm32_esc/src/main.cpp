@@ -522,6 +522,8 @@ void setup() {
   i2c_recover();
   i2c_error = !mpu_init();
   calibrate_gyro();
+  if (!calibrated) { rebias = true; rebias_n = 0; }   // 2026-12-22: boot calibration failed (rover moved): retry on the
+                                                      // first 1 s standing still instead of running uncalibrated
   for (int i = 0; i < 14; i++) ch[i] = 1500;
   ch[CH_MODE] = 1000;
   next_loop = micros();
