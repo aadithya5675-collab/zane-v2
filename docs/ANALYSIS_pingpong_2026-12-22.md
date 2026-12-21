@@ -28,3 +28,26 @@ GPT-6.3 Astra (read our code) independently — raw answers `docs/research/*ping
 | 3 | **Overshoot compensation for goal turns:** ask 3° less (sign kept) for goal / align turns > 8° | before publishing goal turns | 3° |
 Optional (agy): an oscillation guard — 3 on-the-spot turns without ≥ 0.4 m progress → no goal turns for 3 s. Fix 1
 already covers the observed loop; add only if it is not enough.
+
+## Follow-up 2026-12-22: second research round + 2D simulation (before any code change)
+Second round: agy (thresholds, failure modes, test protocol) and GPT-6.3 (design review against the real code) —
+`docs/research/*pingpong_thresholds*`, `*pingpong_review*`. Both: fixes 1 + 2 + 3; GPT: guard 4 off; agy: larger values
+(commit 0.5 m, margin 10°, compensation 3.5°) + guard 4.
+
+**Simulator** `bench/route_pingpong_sim.py`: the real `decide` / `turn_angle` / `goal_step` / `best_heading`, the measured
+overshoot (+3.4 ± 3.1°), one leg to (5.5, 0); escape mode, monitor, sensor noise not modelled. It reproduces the bug:
+today's code ping-pongs 10.9×/run on the real 23:55 scene (the real run: 11). 7 layouts × 30 seeds:
+
+| Variant | Reached /210 | Collide | Stuck+timeout | Ping-pong/run |
+|---|---|---|---|---|
+| today | 155 | 3 | 52 | up to 83 (U-trap) |
+| F1 / F2 / F3 alone | 183 / 199 / 175 | 6 / 0 / 2 | — | ≤ 2.8 / ≤ 2.1 / ≤ 35 |
+| F1+F2 | 208 | 0 | 2 | ≤ 0.3 |
+| **F1+F2+F3 (0.3 m, 5°, 3°)** | **210** | **0** | **0** | **0.01** |
+| 0.3 m, 10°, 3° | 210 | 0 | 0 | 0.00 |
+| 0.5 m, 5°, 3° | 197 | 1 | 12 | 0.38 (U-trap 18/30) |
+| agy 0.5 m, 10°, 3.5° | 208 | 0 | 2 | 0.15 |
+Real scene with F1+F2+F3: 23.5 s to the goal (today 29.9 s), 4 turns (today 26).
+**Recommendation: F1 commit 0.3 m + F2 margin 5° + F3 ask 3° less; F4 off.** GPT's implementation notes apply:
+the commit also pauses goal steering / corner blends / the wrong-way guard, starts when the avoid turn has finished,
+measures with raw yalio odometry, and never overrides the avoider or escape.
