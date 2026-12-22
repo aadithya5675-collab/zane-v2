@@ -44,8 +44,8 @@ from std_msgs.msg import Float32MultiArray, String  # noqa: E402
 from zane_drive import cam_detect  # noqa: E402
 
 cv2.setNumThreads(1)
-DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the mounted pitch DA3's
-#   ground plane reads on a bare level floor at this input size (scene-dependent: fit_level allows 20 more, 14 less)
+DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the real tilt DA3's
+#   ground plane reads on a level floor at this input size (336x182: 5.1 +- 0.8, tilt checked against lidar walls 2026-12-22)
 DAV2_PRIOR = (13.8, 0.02)      # DAv2 Metric Small, this camera and pose: scale and shift on a bare floor (13.4-14.5)
 STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
 

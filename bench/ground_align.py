@@ -129,9 +129,9 @@ def _best(abc, q, P, cam, planes=250, pixels=1200):
 
 def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol=(20.0, 14.0), rng=None):
     """Ground of a relative depth map (Depth Anything 3 Small with the true lens as its camera token). The plane's own pitch reads
-    seen0 on level ground, steeper than the mounted pitch0 (deg, + = nose up) and scene-dependent: at 336x182 -19 on one bare floor and
-    -27.7 on another (2026-12-22; DAv2 said -14 and -17), so only planes from seen0 - tol[0] to seen0 + tol[1] and within max_tilt of roll
-    can be ground: wide, but a trunk or a wall that fills the view (-60 and steeper) never fits. The labelled frames score the same
+    seen0 on level ground, 5.1 +- 0.8 deg steeper than the real tilt pitch0 (deg, + = nose up) at 336x182 (six recordings at a tilt of 22.9
+    measured against lidar walls, 2026-12-22; -19 and -27.7 on two floors was the camera mount having moved, not the scene). Only planes from
+    seen0 - tol[0] to seen0 + tol[1] and within max_tilt of roll can be ground: wide, but a trunk or a wall that fills the view (-60 and steeper) never fits. The labelled frames score the same
     from +-9 to +25 / -35. The plane found is laid on the mounted pitch0: 1/z = s / raw + t.
     -> dict: ok (False = hardly any ground in view: something stands right in front), s, t, roll, seen (plane's own pitch), inliers."""
     seen0 = pitch0 if seen0 is None else seen0

@@ -11,13 +11,18 @@ a pit as flat ground. No drops, stairs or pits on the course until a ToF is fitt
 (names: `CFG` in `cam_detect.py`; a typo stops the camera node, so the rover stands still). Driving in `~/.zane/run_args`:
 `camera:=true`, `camera_speed:=0.25`, `min_us:=145` (x0.7 in the steer zone must stay above the ~93 us stall), `escape:=false`. Both are read at the next run start.
 
+**Tilt first (2026-12-22): the camera was really 22.9 deg down while the setting said 14**, so things were seen late and placed too far out and too far to the
+side (`docs/ANALYSIS_runs_2026-12-22_camera.md`). The mount moves: check the tilt against the lidar after every knock, never with a depth model alone. Quick check,
+standing on a level floor: `fit.seen` in the frame's .json must read about -(tilt + 5); more than 2.5 deg off = the mount has moved. 2 deg of error is
+tolerable, 4 deg is not.
+
 **After each run:** `python3 ~/zane-v2/bench/cam_summary.py`, then try other thresholds on the same frames:
 `python bench/cam_replay.py bags/run_X/camera --set rock_h=0.06 --sheet out.jpg` (seconds, no model).
 
 | Step | Do | Look at | Change |
 |---|---|---|---|
 | A | motors off, bare sand, `bash ~/zane-v2/bench/cam_check.sh` | usable >= 90 %, no rocks / craters | "near ground not flat": `near_mad_h` 0.04. "ground fit rejected": tell Claude (`min_inliers`) |
-| B | motors off: 10 cm rock at 0.6 / 1.0 / 1.4 m from the bumper, then a dug crater, then the rover's shadow | logged "nearest" - 0.31 = tape | `pitch_deg` until 0.6 and 1.0 agree within 5 cm (about 8 cm per degree at 1 m) |
+| B | motors off, tilt checked against a lidar wall: 10 cm rock at 0.6 / 1.0 / 1.4 m from the bumper, then a dug crater, then the rover's shadow | logged "nearest" - 0.31 = tape | `pitch_deg` until 0.6 and 1.0 agree within 5 cm (about 8 cm per degree at 1 m) |
 | C | camera off, clear lane, 3 m | does it move at about 127 us? real speed | `camera_speed` = lowest us that moves reliably x 0.00197; `min_us` = stall us + 15 |
 | D | camera on, empty lane, 3 runs | any turn = false hazard, open its `_ov.jpg` | false rocks: `rock_h` 0.06, `rock_p90` 0.075. False craters: `jump_cols` 10 |
 | E | one rock on the line, then one crater, 3 runs each from 3 m | first-seen and turn distance | missed rock: `rock_p90` 0.05, `face_slope` 0.35. Missed crater: `crater_h` 0.03, `jump_cols` 4 |

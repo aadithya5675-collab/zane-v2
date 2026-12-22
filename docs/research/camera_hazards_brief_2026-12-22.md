@@ -21,6 +21,7 @@ Be critical: say what monocular depth CANNOT do here and what the fallback is. P
 ## Camera
 - Pi Camera Module 3 Wide NoIR (imx708_wide_noir, no IR-cut filter: pinkish colour in sun), on the front edge of the deck:
   x +0.23 m, height ~0.24 m, pitched ~14 deg nose DOWN (fitted on many frames: -13.7..-14.3), roll ~0.
+  **Correction, same evening:** that was fitted with a depth model, never against the lidar. Real tilt in the 04:40-04:53 runs: 22.9 deg.
 - Frames 1536x864 (2x2 binned crop), fx=fy=982 px at that size, cx 768, cy 452 (cy measured when the camera was level).
 - Settings found: manual focus lens-position 12; shutter capped at 20 ms via tuning file (sport ramp allows 60 ms = blur);
   denoise/sharpness/AWB/HDR no effect on depth. Pipeline crop has no lens distortion issue (<2 px rms).
