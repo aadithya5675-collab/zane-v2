@@ -4,7 +4,7 @@
 // The transmitter is the commander: CH6 (3-position switch) selects the mode, read from the FlySky i-BUS receiver.
 //   OFF  (~1000 us, also the transmitter failsafe): no action at all whatever the other channels say: ESC neutral,
 //                   servos released (no pulses), Pi refused.
-//   MANUAL (~1500): only the receiver: sticks drive with the gyro yaw-rate PID (always on); CH3 lift, CH5 tilt.
+//   MANUAL (~1500): only the receiver: sticks drive with the gyro yaw-rate PID (always on); CH3 tilt, CH5 lift.
 //                   Pi drive/servo commands are refused (acked NOTAUTO).
 //   AUTO (~2000):   the board tells the Pi (#E,<ms>,A) and then does what the Pi commands, with the PID; each
 //                   command is acked.
@@ -61,9 +61,9 @@ static const uint32_t PI_TIMEOUT_MS = 300;
 static const uint32_t LOOP_US = 5000;          // 200 Hz
 static const uint8_t MPU_ADDR = 0x68;
 
-// receiver channels (0-based i-BUS index; CH1 = 0), operator 2026-12-17: CH1 steer, CH2 throttle, CH3 lift, CH5 tilt,
+// receiver channels (0-based i-BUS index; CH1 = 0), operator 2026-12-22: CH1 steer, CH2 throttle, CH3 tilt, CH5 lift,
 // CH6 mode; CH4 not used. The gyro is always on (no assist switch).
-static const int CH_STEER = 0, CH_THROTTLE = 1, CH_LIFT = 2, CH_TILT = 4, CH_MODE = 5;
+static const int CH_STEER = 0, CH_THROTTLE = 1, CH_TILT = 2, CH_LIFT = 4, CH_MODE = 5;
 static const int STICK_DEADZONE = 5;           // us around 1500 (operator 2026-12-17)
 static const float MANUAL_SCALE = 0.6f;        // full stick (500 us) -> 300 us offset
 static const float MANUAL_W_MAX = 2.0f;        // rad/s for full steer stick

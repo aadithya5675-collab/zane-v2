@@ -10,7 +10,7 @@ The **transmitter is the commander**: CH6 (3-position switch) on the FlySky rece
 | CH6 | Mode | Drive | Tilt / lift servos | Pi commands |
 |---|---|---|---|---|
 | ~1000 (also failsafe) | OFF | nothing, whatever the other channels say: ESC neutral | released (no pulses) | refused (NOTAUTO) |
-| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt, CH3 lift (positions); CH4 unused | refused (NOTAUTO) |
+| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH3 tilt, CH5 lift (positions; swapped 2026-12-22); CH4 unused | refused (NOTAUTO) |
 | ~2000 | AUTO | the STM32 sends `#E,<ms>,A` at once, then the Pi drives, executed with the yaw PID | from the Pi | executed, acked OK |
 
 Receiver frames lost for 100 ms, or CH6 out of range → OFF. OFF is immediate; MANUAL needs the switch steady 25 ms,
@@ -74,7 +74,7 @@ recovery; 0.5 s watchdog; ESC clamp ±300 µs; in AUTO drive no wheel ever runs 
 1. Receiver: transmitter on → status shows `rx 1`; flip CH6 → mode O / M / A follows. Set the transmitter failsafe.
 2. Gyro sign: turn the rover left by hand → status yaw rises (if it falls: `GYRO_Z_SIGN = -1`, reflash).
 3. [motors] Wheels up, MANUAL: sticks drive the right way (forward stick = forward, right stick = right turn);
-   CH5 up and rotate the chassis by hand → wheels correct against it. Servos follow CH3/CH4.
+   rotate the chassis by hand → wheels correct against it. Tilt follows CH3, lift CH5.
 4. [motors] Wheels up, AUTO with `ros2 launch zane_bringup drive.launch.py drive:=stm motors:=true` and a `/cmd_vel`;
    kill the bridge → stop within 0.3 s; flip to MANUAL/OFF mid-run → Pi refused at once.
 5. [motors] Floor: 1 s forward, straight 3 m (heading hold), then the simple run with `stm:=true`.
