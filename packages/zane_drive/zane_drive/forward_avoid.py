@@ -15,7 +15,9 @@ A last step 'back' retraces the path it actually drove (breadcrumbs, loops cut, 
 A waypoint 'x,y,E' / 'x,y,D' (operator 2026-12-22) stops there and runs the bucket's EXCAVATE / DUMP routine on the
 STM32 (/bucket_cmd -> /bucket_done) instead of a hold, then turns on; a failed routine ends the route. 'E180' / 'D180':
 first turn that many degrees on the spot (+ left; the bucket is at the back), then the routine.
-zane_drive.goal steers only while decide() says the way ahead is clear."""
+zane_drive.goal steers only while decide() says the way ahead is clear.
+seq_m (operator 2026-12-22, arena: yalio got lost with few lidar returns and the route turned the wrong way): plain
+forward + avoid, no position and no goal turns; after seq_m driven metres (from the pulses) stop, EXCAVATE, DUMP, stay."""
 import math
 from collections import deque
 
@@ -61,7 +63,7 @@ class ForwardAvoid(Node):
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
                     'escape': False, 'escape_speed': 0.12, 'move_min_us': 80.0,
-                    'goal_m': 0.0, 'route': '', 'back_tol': 0.10, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
+                    'seq_m': 0.0, 'goal_m': 0.0, 'route': '', 'back_tol': 0.10, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
                     'goal_corr_w': 0.35, 'goal_corr_on_deg': 4.0, 'goal_corr_off_deg': 1.0, 'goal_near_m': 1.0,
                     'turn_still_s': 0.3, 'corner_pass_deg': 20.0, 'corner_blend_deg': 75.0, 'blend_v': 0.28,
                     'blend_w': 0.45, 'blend_done_deg': 8.0, 'brake_decel': 0.45, 'brake_latency': 0.12,
@@ -122,6 +124,7 @@ class ForwardAvoid(Node):
         self.bucket_state, self.bucket_t = None, 0.0   # None | 'running' | 'done' for the current waypoint's action
         self.bucket_pub = self.create_publisher(String, 'bucket_cmd', 10)
         self.create_subscription(String, 'bucket_done', self._on_bucket_done, 10)
+        self.seq_d, self.seq_t, self.seq_i = 0.0, None, None   # seq_m: metres driven, last time, bucket step (None = driving)
         self.leg, self.hold_until, self.arrived = 0, None, False
         self.still_since, self.correcting, self.blend, self.waiting_still = None, False, None, False
         self.snap_ref, self.pose_fix, self.snap_tries = None, None, 0
@@ -419,7 +422,37 @@ class ForwardAvoid(Node):
         self.pub.publish(cmd)
         return True
 
+    def _sequence(self, now):
+        """seq_m mode: True while it owns the rover (distance driven: stop, EXCAVATE, DUMP, stay stopped)."""
+        dt = 0.0 if self.seq_t is None else min(now - self.seq_t, 0.5)
+        self.seq_t = now
+        if self.seq_i is None:
+            # shortcut: metres from the pulses (floor calibration), so slip on sand counts as driven; wheel encoders fix it
+            if self.stm_mode == 'A' and now - self.real_speed_t < 0.5:
+                self.seq_d += self.real_speed * dt           # escape reverses count back
+            if self.seq_d < self.cfg['seq_m']:
+                return False
+            self.seq_i = 0
+            self.get_logger().info(f'sequence: {self.seq_d:.1f} m driven, stopping')
+        self.pub.publish(Twist())
+        self.last_v = 0.0
+        steps = ('EXCAVATE', 'DUMP')
+        if self.bucket_state == 'failed' or (self.bucket_state == 'running' and now - self.bucket_t > 75.0):
+            self.get_logger().error(f'sequence: {steps[self.seq_i]} did not finish, staying stopped')
+            self.seq_i, self.bucket_state = len(steps), None
+        elif self.bucket_state == 'done':
+            self.seq_i, self.bucket_state = self.seq_i + 1, None
+            if self.seq_i == len(steps):
+                self.get_logger().info('sequence: finished')
+        if self.seq_i < len(steps) and self.bucket_state is None and self.stm_mode == 'A' and self._still(now):
+            self.bucket_state, self.bucket_t = 'running', now
+            self.bucket_pub.publish(String(data=steps[self.seq_i]))
+            self.get_logger().info(f'sequence: {steps[self.seq_i]}')
+        return True
+
     def _scan(self, m):
+        if self.cfg['seq_m'] > 0.0 and self._sequence(self._now()):
+            return
         if self.route:
             if self.goal_done:
                 self.pub.publish(Twist())                # goal reached: stay stopped

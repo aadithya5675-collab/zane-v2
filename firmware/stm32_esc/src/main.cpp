@@ -108,8 +108,8 @@ static const int B_DUMP_T = 1094, B_DUMP_L = 1515;    // dump pose
 static const int B_DIG_END_T = B_DIG_T + (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (more us = curl, less = tip)
 static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
 static const float B_MOVE_US_S = 60 * B_US_PER_DEG;   // v1: 60 deg/s repositioning moves
-static const int B_ENTRY_US = -95, B_SCOOP_US = -300, B_DUMP_US = 95;   // v1 -0.12 / -1.2 / +0.12 m/s: 95 is the least
-                                                                         // that moves, 300 the clamp (operator 2026-12-22)
+static const int B_ENTRY_US = -95, B_SCOOP_US = -150, B_DUMP_US = 95;   // v1 -0.12 / -1.2 / +0.12 m/s: 95 is the least
+                                                                         // that moves; scoop 300 -> 150 (operator, arena 2026-12-22)
 static const uint32_t B_ENTRY_MS = 3000, B_SCOOP_MS = 9000, B_DUMP_HOLD_MS = 1000, B_DUMP_MS = 4000;
 struct BSeg { uint32_t ms; int t0, l0, t1, l1, drive; bool shake; };
 BSeg bseg[6];

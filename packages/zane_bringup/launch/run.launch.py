@@ -58,6 +58,7 @@ def generate_launch_description():
         DeclareLaunchArgument('escape', default_value='true'),
         DeclareLaunchArgument('snap', default_value='false'),   # route: align to the start scan on the last leg
         DeclareLaunchArgument('goal', default_value='0.0'),
+        DeclareLaunchArgument('seq', default_value='0.0'),   # simple run: forward + avoid for this many m, then EXCAVATE, DUMP, stop
         DeclareLaunchArgument('route', default_value=''),   # simple run: 'x,y[,hold_s];...' waypoints from the start pose   # simple run: m to the goal along the start heading; 0 = no goal
         DeclareLaunchArgument('cm', default_value='true'),   # simple run: nav2 collision monitor between planner and drive   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
@@ -74,6 +75,7 @@ def generate_launch_description():
             package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
             parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml']),
                         {'goal_m': ParameterValue(LaunchConfiguration('goal'), value_type=float),
+                         'seq_m': ParameterValue(LaunchConfiguration('seq'), value_type=float),
                          'route': ParameterValue(LaunchConfiguration('route'), value_type=str),
                          'world_memory': ParameterValue(LaunchConfiguration('memory'), value_type=bool),
                          'use_camera': ParameterValue(LaunchConfiguration('camera'), value_type=bool),
