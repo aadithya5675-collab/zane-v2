@@ -28,7 +28,7 @@ void send(const char *b) { snprintf(sent, sizeof sent, "%s", b); }
 int main() {
   int bad = 0;
   for (char r : {'E', 'D'}) {
-    out_tilt = 2100; out_lift = 2100; fake_ms = 1000; sent[0] = 0;
+    out_tilt = B_IDLE_T; out_lift = B_IDLE_L; fake_ms = 1000; sent[0] = 0;
     start_bucket(7, r);
     int last_seg = -1;
     printf("== %c\n", r);
@@ -42,7 +42,7 @@ int main() {
       fake_ms += 5;
     }
     printf("  done %.2f s: %s\n", (fake_ms - 1005) / 1000.0, sent);
-    if (last_r != 0 || pi_tilt != 2100 || pi_lift != 2100) bad++;   // ends stopped, at idle
+    if (last_r != 0 || bseg_n > 6 || pi_tilt != B_IDLE_T || pi_lift != B_IDLE_L) bad++;   // ends stopped, at idle
   }
   return bad != 0;
 }

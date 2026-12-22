@@ -102,10 +102,10 @@ void finish_turn(const char *result);
 // bucket routines (operator 2026-12-22): the v1 EXCAVATE / DUMP sequence (zane_v1 rover-core bucket_routines.py, tuned
 // on sand 2026-12-09) with the v2 poses the operator set by transmitter 2026-12-22. Pulses in us; drive offsets + forward.
 static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
-static const int B_IDLE_T = 2100, B_IDLE_L = 2100;    // idle / carry pose
-static const int B_DIG_T = 1931, B_DIG_L = 1756;      // excavate entry pose
-static const int B_DUMP_T = 901;                      // dump pose: tilt 901, lift at idle
-static const int B_DIG_END_T = B_DIG_T + (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg back toward idle while scooping
+static const int B_IDLE_T = 1664, B_IDLE_L = 1858;    // idle / carry pose (three poses: transmitter, 2026-12-22 17:00)
+static const int B_DIG_T = 1799, B_DIG_L = 1085;      // excavate entry pose
+static const int B_DUMP_T = 1094, B_DUMP_L = 1515;    // dump pose
+static const int B_DIG_END_T = B_DIG_T + (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (more us = curl, less = tip)
 static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
 static const float B_MOVE_US_S = 60 * B_US_PER_DEG;   // v1: 60 deg/s repositioning moves
 static const int B_ENTRY_US = -95, B_SCOOP_US = -300, B_DUMP_US = 95;   // v1 -0.12 / -1.2 / +0.12 m/s: 95 is the least
@@ -506,11 +506,12 @@ void start_bucket(long id, char routine) {
     bseg[bseg_n++] = {B_ENTRY_MS, t, l, t, l, B_ENTRY_US, false};           // slow entry, backward
     bseg[bseg_n++] = {B_SCOOP_MS, t, l, B_DIG_END_T, l, B_SCOOP_US, true};  // scoop backward, shaking
     t = B_DIG_END_T;
-    bseg_move(t, l, B_IDLE_T, l);                                 // home: curl first so nothing spills,
-    bseg_move(t, l, B_IDLE_T, B_IDLE_L);                          // then the arms up
+    bseg_move(t, l, B_IDLE_T, B_IDLE_L);                          // home: both together; idle is less curled than the
+                                                                  // scoop end now, so tilt first would tip the load out
   } else {
     bseg_move(t, l, B_IDLE_T, B_IDLE_L);
-    bseg_move(t, l, B_DUMP_T, l);                                 // tip
+    bseg_move(t, l, t, B_DUMP_L);                                 // arms to the dump height, then tip
+    bseg_move(t, l, B_DUMP_T, l);
     bseg[bseg_n++] = {B_DUMP_HOLD_MS, t, l, t, l, 0, false};
     bseg[bseg_n++] = {B_DUMP_MS, t, l, t, l, B_DUMP_US, false};   // drive forward, still tipped
     bseg_move(t, l, B_IDLE_T, B_IDLE_L);
