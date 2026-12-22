@@ -180,7 +180,10 @@ class ForwardAvoid(Node):
             self.saved_us, self.last_save = p.speed_us, t
         if v <= 0.0:
             return v
-        return us / US_PER_MPS * (v / c['forward_speed'])   # keeps decide's steer-zone factor
+        if us <= 0.0:
+            return 0.0                # gave up for a moment
+        # keeps decide's steer-zone factor, but never under min_us: 100 us stood still in sand for 7 s (arena 2026-12-22)
+        return max(us * v / c['forward_speed'], c['min_us']) / US_PER_MPS
 
     @staticmethod
     def _parse_route(text):
