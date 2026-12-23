@@ -41,9 +41,11 @@ the exported network gives the same numbers). Share of them on the map at the mo
   of stops for nothing: leave it nearly level (0-5 deg down) as it was in the arena, but fixed so that it cannot move, without roll.
   Nearly level it reads its own tilt within 1 deg (arena, against the lidar line); at the 22.9 deg of the room runs 5-6 deg too flat, so a thing at 57 cm would be put at 76.
 - Real photos never trained on (`train/crater_ring_test.py`, AUC: 1 = perfect, 0.5 = guessing). Craters: 0.92 on the set used to choose the network (untuned 0.78), but
-  0.51 and 0.67 on two others (sandbox seen from above, faint Moon craters). The set kept locked to the end turned out to hold rocks only: 0.986, untuned 0.992, so
-  the tuning gained nothing on big rocks.
-- Real holes in front of its own camera: not tested yet. The first thing to do on sand is step B below with dug holes and a tape measure.
+  0.51 and 0.67 on two others (sandbox seen from above, faint Moon craters). The set kept locked to the end turned out to hold rocks only: 0.986, untuned 0.992;
+  with 1 false alarm in 100 it finds 76 % of them, untuned 98 %. For big rocks the tuning made it worse; those the lidar sees.
+- Hand-labelled own pictures, locked to the end and never trained on (`train/crater_eval.py --parts test`): craters 8 of 11 (untuned 2), obstacles 49 of 52 (51),
+  clear lanes 41 of 44 (38). The 11 craters are large pits from a single older run with the old webcam.
+- Real holes in front of the camera it has now, with measured distances: not tested yet. The first thing to do on sand is step B below with dug holes and a tape measure.
 
 **Settings, no code:** detector thresholds and camera pose in `~/.zane/cam_tune.json`, e.g. `{"rock_h": 0.06, "pitch_deg": 13}`
 (names: `CFG` in `cam_detect.py`; a typo stops the camera node, so the rover stands still). Driving in `~/.zane/run_args`:

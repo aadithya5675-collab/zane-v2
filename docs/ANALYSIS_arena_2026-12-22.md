@@ -40,7 +40,7 @@ without a push. None was better on new arenas.
 - Decisions with the final settings (`bench/arena_replay.py`, 3.5 min of driving): **0 stops for nothing**, 0 curves for nothing. Something real stood in the stop
   zone for 0.6 s in all; it missed 12 % of that.
 - Route planner: no way found in 0.9 % of the scans.
-- The built package ran through three of them in ROS without an error.
+- The committed package ran through 174203 in ROS without an error, an earlier state of it through 171238 and 174038 too.
 
 ## In simulated arenas (`bench/arena_sim.py`)
 The real driver and `gyro_odom`, uneven sand, rocking as measured (1.7 deg), rocks 15-40 cm high, a turning centre that wanders. The sand was fitted to the

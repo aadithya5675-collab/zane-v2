@@ -1,9 +1,9 @@
 """Does a depth network see REAL craters as hollows? Photos that are never trained on, unknown lens and height, so no camera pose is
 used: a plane is fitted to 1/z on a ring round each labelled crater; inside, a hollow has a smaller 1/z than that plane. Same-size
 control ellipses on bare ground of the same picture show how often plain sand would pass for a crater.
-  luna   phone photos near the ground: holes dug in sand, a rock (the 88 orbital and pothole pictures of that set are left out).
+  luna   phone photos near the ground: rocks only, no crater (the 88 orbital and pothole pictures of that set are left out).
          IMG_474x-496x, LOCKED: looked at for the final number only, never to choose a network or a threshold
-  choose the same set, IMG_430x-467x: to choose between networks
+  choose the same set, IMG_430x-467x, holes dug in sand: to choose between networks
   egcg1  sandbox with moulded craters, many from above      rlxrd  Moon rover pictures, faint craters
 None of these photos is in any training.
   python train/crater_ring_test.py --ckpt none train/out/craters/x.pt --set egcg1 [--sheet out.jpg]"""
