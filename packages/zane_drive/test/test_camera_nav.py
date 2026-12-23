@@ -127,3 +127,26 @@ def test_the_earlier_picture_is_one_from_a_little_further_back():
     assert pick(drive + [((0.55, 0.0, 1.3), 9, (0.0, 0.0))], (0.6, 0.2, 1.3))[0] == 9        # it has turned: the one that looks the same way
     none = [drive, None], [[(None, 7, (0.0, 0.0))], (1.0, 0.0, 0.0)], [drive, (-0.1, 0.0, 0.0)], [drive, (0.7, 0.0, 0.5)]        # reversed; turned on the spot
     assert all(isinstance(q, np.ndarray) and not q.any() for q in (pick(*v) for v in none))
+
+
+def test_a_camera_that_stops_is_started_again(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+    import threading
+    from types import SimpleNamespace as NS
+    pytest.importorskip('onnxruntime')
+    from zane_drive import camera_hazards as ch
+    cmd = [sys.executable, '-c', r"import sys; sys.stdout.buffer.write(b'half of one \xff\xd8 a picture \xff\xd9 \xff\xd8 half')"]
+    seen, waits = [], []
+
+    class Node(NS):
+        def __setattr__(self, k, v):
+            super().__setattr__(k, v)
+            if k == 'frame':
+                seen.append((v[0], self.cam_dead))
+    node = Node(cam=subprocess.Popen(cmd, stdout=subprocess.PIPE), cam_dead=False, cam_err=open(tmp_path / 'log', 'w+'), cfg={'latency_s': 0.08},
+                lock=threading.Lock(), get_logger=lambda: NS(error=lambda s: None))
+    monkeypatch.setattr(ch.time, 'sleep', waits.append)
+    monkeypatch.setattr(ch.rclpy, 'ok', lambda: len(waits) < 3)
+    ch.CameraHazards._read_camera(node)
+    assert seen == [(b'\xff\xd8 a picture \xff\xd9', False)] * 3 and node.state == 'nodata'

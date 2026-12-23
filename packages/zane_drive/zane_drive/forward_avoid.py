@@ -28,7 +28,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray, String
@@ -166,7 +166,8 @@ class ForwardAvoid(Node):
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
-        self.create_subscription(LaserScan, 'scan', self._scan, qos_profile_sensor_data)
+        newest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)      # planning may take longer than a scan: go on with the newest, not with those that waited
+        self.create_subscription(LaserScan, 'scan', self._scan, newest if self.cfg['route_plan'] else qos_profile_sensor_data)
         self.get_logger().info(f'forward_avoid: {self.cfg}')
 
     def _plan_speed(self, m, r, a, pts, v):
@@ -629,7 +630,7 @@ class ForwardAvoid(Node):
         now = self._now()
         if c['push_first'] and self.stm_mode not in (None, 'A'):
             self._reset_stuck()                          # the operator has it: standing now is no reason to push when AUTO starts,
-            self.move = self.turn_pending_since = None   # and what was interrupted is not finished then
+            self.move = self.turn_pending_since = self.blend = None   # and what was interrupted is not finished then
         if c['measured_pose'] and not (np.isfinite(r) & (r > m.range_min)).any():      # covered or broken: in the arena something is always in view (15 runs: never under 9 beams)
             self.get_logger().error('the lidar sees nothing at all: standing still', throttle_duration_sec=2.0)
             self._reset_stuck()
@@ -811,7 +812,7 @@ class ForwardAvoid(Node):
             # blend_v / blend_w instead of stop-turn-go, if the curve and the way ahead are clear
             if self.blend is not None:
                 tgt, sign, until = self.blend
-                if abs(wrap(tgt - rp[2])) < math.radians(c['blend_done_deg']) or now > until \
+                if abs(wrap(tgt - rp[2])) < math.radians(c['blend_done_deg']) or now > until or self.cam_block \
                         or decide(all_pts, c, 0)[0] <= 0.0:
                     self.blend = None
                     self.get_logger().info(f'route: corner done (heading off {math.degrees(wrap(tgt - rp[2])):+.0f} deg)')
@@ -823,7 +824,7 @@ class ForwardAvoid(Node):
                 la, lb = self._leg()
                 nxt = to_odom(self.goal_start, self.route[self.leg + 1][:2])
                 kind, d = corner_kind(la, lb, nxt, c)
-                if kind == 'blend' and not self._committed() and goal_distance(rp, lb) <= blend_start(d, c) \
+                if kind == 'blend' and not self.cam_block and not self._committed() and goal_distance(rp, lb) <= blend_start(d, c) \
                         and decide(all_pts, c, 0)[0] > 0.0 \
                         and not arc_hits(all_pts, dict(c, body_margin=c.get('pivot_margin', c['body_margin'])),
                                          c['blend_v'], math.copysign(c['blend_w'], d), abs(d) / c['blend_w'] + 0.3, 0.05):

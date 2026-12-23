@@ -210,7 +210,11 @@ class CameraHazards(Node):
                 with open(self.cam_err.name) as f:
                     errs = [ln.strip() for ln in f if 'ERROR' in ln]
                 self.get_logger().error('camera stream ended: ' + (' | '.join(errs[-3:]) or f'see {self.cam_err.name}'))
-                return
+                self.cam.kill()                               # if it hangs it still holds the camera
+                time.sleep(2.0)                               # then start it again: without the camera the rover stands still to the end of the run
+                if rclpy.ok():
+                    self.cam, self.cam_dead, buf = subprocess.Popen(self.cam.args, stdout=subprocess.PIPE, stderr=self.cam_err), False, b''
+                continue
             buf += chunk
             while True:
                 a = buf.find(b'\xff\xd8')

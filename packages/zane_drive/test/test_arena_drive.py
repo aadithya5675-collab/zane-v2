@@ -438,6 +438,20 @@ def test_standing_in_manual_is_no_reason_to_push(rover):
     assert max(us) < rover.push and min(us) >= rover.n.cfg['min_us'] - 1 and not rover.n.esc.active
 
 
+def test_a_corner_curve_ends_with_the_camera_and_with_a_takeover():
+    r = Rover('use_camera:=true', "route:='1.0,0.0;2.0,1.0'")
+    try:
+        for ends in (lambda: setattr(r.n, '_camera_ok', lambda now: False), lambda: setattr(r.n, 'stm_mode', 'M')):
+            r.n.stm_mode, r.n._camera_ok, r.n.blend = 'A', lambda now: True, (1.0, 1.0, r.t + 5.0)
+            r.step(v=0.2)
+            assert r.log[-1][1] > 100 and r.n.blend
+            ends()
+            r.step()
+            assert r.n.blend is None and (r.n.stm_mode == 'M' or r.log[-1][1] == 0.0)      # it drove on blind (GPT-6.3 review)
+    finally:
+        r.close()
+
+
 def test_a_push_near_an_obstacle_starts_from_the_slow_speed():
     from zane_drive.speed_plan import SpeedPlanner
     c = dict(min_us=180.0, cap_us=230.0, ramp_up_us_per_s=10.0, free_distance=2.0, slow_distance=1.6, stop_distance=0.6, min_valid_ratio=0.3,

@@ -230,12 +230,19 @@ def main():
     rate = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1, (i + 1) / 200) * (.02 + .98 * .5 * (1 + np.cos(np.pi * min(1, i / a.steps)))))
     mean = copy.deepcopy(model).eval()                       # running average of the weights: what is kept
     keep = [(m, p) for m, p in zip(mean.parameters(), model.parameters()) if p.requires_grad]
-    M = Material({k: int(v) for k, v in (x.split('=') for x in a.parts.split(','))}, a.seed, size, DATA + '504' * a.fine)
-    g = torch.Generator(dev).manual_seed(a.seed)
-    os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    t0, log = time.time(), []
-    print(f'{sum(p.numel() for p in head) / 1e6:.1f} M decoder + {sum(p.numel() for p in body) / 1e6:.1f} M encoder weights trained', flush=True)
     i = lost = 0
+    state = a.out + '.state'
+    if os.path.exists(state):                                    # it was stopped: go on from there
+        s = torch.load(state, map_location=dev)
+        for part in ('model', 'mean', 'opt', 'rate'):
+            {'model': model, 'mean': mean, 'opt': opt, 'rate': rate}[part].load_state_dict(s[part])
+        i = s['i']
+        print(f'going on from step {i}', flush=True)
+    M = Material({k: int(v) for k, v in (x.split('=') for x in a.parts.split(','))}, a.seed + i, size, DATA + '504' * a.fine)
+    g = torch.Generator(dev).manual_seed(a.seed + i)
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
+    t0, i0, log = time.time(), i, []
+    print(f'{sum(p.numel() for p in head) / 1e6:.1f} M decoder + {sum(p.numel() for p in body) / 1e6:.1f} M encoder weights trained', flush=True)
     while i < a.steps:
         while os.path.exists(a.out + '.pause'):                  # another program needs the card for a while
             torch.cuda.empty_cache()
@@ -265,13 +272,16 @@ def main():
         i, lost = i + 1, 0
         if i % min(250, a.steps // 4) == 0 or i == a.steps:
             v = torch.stack(log or [torch.zeros(3)]).mean(0).tolist()
-            print(f'{i:5d}  level {v[0]:.4f}  edges {v[1]:.4f}  tilt {v[2]:.4f}  {i / (time.time() - t0):.1f} steps/s  {torch.cuda.max_memory_allocated() / 2**30:.1f} GB', flush=True)
+            print(f'{i:5d}  level {v[0]:.4f}  edges {v[1]:.4f}  tilt {v[2]:.4f}  {(i - i0) / (time.time() - t0):.1f} steps/s  {torch.cuda.max_memory_allocated() / 2**30:.1f} GB', flush=True)
             log = []
             torch.save(mean.state_dict(), a.out)
+            torch.save(dict(model=model.state_dict(), mean=mean.state_dict(), opt=opt.state_dict(), rate=rate.state_dict(), i=i), state + '.new')
+            os.replace(state + '.new', state)
             if i % 3000 == 0:                                    # the longest trained is not always the best on real photos
                 torch.save(mean.state_dict(), a.out.replace('.pt', f'_{i}.pt'))
         if a.fine and (i % 1000 == 0 or i == a.steps):
             print(f'{i:5d}  cm off with the hint / without / with a wrong one: {check(mean, M, dev)}', flush=True)
+    os.remove(state)
 
 
 if __name__ == '__main__':

@@ -281,7 +281,7 @@ def main():
     from nav_msgs.msg import Odometry
     from rclpy.executors import ExternalShutdownException
     from rclpy.node import Node
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import QoSProfile, ReliabilityPolicy
     from rclpy.time import Time
     from sensor_msgs.msg import LaserScan
     from std_msgs.msg import Float32, Int32MultiArray
@@ -300,7 +300,7 @@ def main():
             self.pub = self.create_publisher(Odometry, 'odom_gyro', 10)
             self.create_subscription(Float32, 'stm/yaw', self._on_yaw, 20)
             self.create_subscription(Int32MultiArray, 'esc/pulse_us', self._on_pulses, 20)
-            self.create_subscription(LaserScan, 'scan', self._on_scan, qos_profile_sensor_data)
+            self.create_subscription(LaserScan, 'scan', self._on_scan, QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))      # the newest, not those that waited
 
         def _now(self):
             return self.get_clock().now().nanoseconds * 1e-9
@@ -341,7 +341,7 @@ def main():
                 self.get_logger().warn('no scan fits what was seen before: position unknown', throttle_duration_sec=2.0)
                 return
             o = Odometry()
-            o.header.stamp = m.header.stamp
+            o.header.stamp = Time(nanoseconds=Time.from_msg(m.header.stamp).nanoseconds + 37_000_000).to_msg()      # like the heading: the middle of the scan
             o.header.frame_id, o.child_frame_id = 'odom_gyro', 'base_link'
             o.pose.pose.position.x, o.pose.pose.position.y = float(x), float(yy)
             o.pose.covariance[0] = float(self.odo.lost_s)          # 0 = measured, else guessed from the power for so many seconds

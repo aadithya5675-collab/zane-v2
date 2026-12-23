@@ -1,4 +1,4 @@
-# Sand arena: why it got confused on 2026-12-22, and what was changed (2026-12-23)
+# Sand arena: why it got confused on 2026-12-22, and what was changed (2026-12-24)
 
 Everything here is switched on by `run.launch.py arena:=true` (`packages/zane_drive/config/forward_avoid_arena.yaml`). Without it the driver gives the
 same command as before in every one of 11,120 replayed steps (floor, floor with camera, floor route, sand with yesterday's settings).
@@ -21,25 +21,26 @@ same command as before in every one of 11,120 replayed steps (floor, floor with 
 
 | New | What it does | Setting |
 |---|---|---|
-| `gyro_odom.py` | position from the gyro's heading and matching scans, without yalio, EKF or SLAM; says when it is lost | launch file |
+| `gyro_odom.py` | position from the gyro's heading, matching scans and the middles of rocks, heaps and posts as landmarks (`use_marks`), without yalio, EKF or SLAM; says when it is lost | launch file |
 | tight-spot check | tight is only where the body cannot swing round | `open_ground` |
 | waypoints | driving past within 0.5 m counts; 0.8 m if something stands on it. Never at an excavate or dump waypoint | `goal_pass_m`, `goal_give_m` |
-| route planner (`goal.py plan_way`) | the quickest free way to the waypoint round everything it remembers; one detour, then straight | `route_plan` |
-| memory | what was there for 1 s stays an obstacle, sand seen for a moment does not become one; it looks round 1.5 s before it moves | `world_memory`, `wm_*` |
-| not moving | one stronger push; if that fails, it backs out and keeps the place as an obstacle for a minute. The same for a turn that is blocked | `push_first`, `bump_keep_s` |
+| route planner (`goal.py plan_grid`) | the quickest free way to the waypoint round everything it remembers, on a grid; it keeps its way unless another is clearly quicker | `route_plan` |
+| memory | what was there for 1 s, seen from two places 25 cm apart, stays an obstacle for a minute; sand seen for a moment or from one place only does not; it looks round 1.5 s before it moves | `world_memory`, `wm_*` |
+| not moving | two stronger pushes (240, then 290 us); if they fail, it backs out (beside a rock straight back) and keeps the place as an obstacle for a minute. The same for a turn that is blocked | `push_first`, `stuck_steps`, `bump_keep_s` |
+| waypoint inside a heap | given up when it gets no nearer for 8 s, it goes to the next | `goal_give_m` |
 | clearance | 15 cm to the side, 9 cm when turning; it turns round a point 12 cm behind base_link | `side_margin`, `body_margin`, `pivot_x` |
 | power | at least 180 us | `min_us` |
 | safety | the lidar sees nothing at all: it stands still. A turn before digging that was blocked or not reported: it does not dig | - |
 
-Tried and dropped: four corrections of the position, a filter for the tilted scan plane, planning while curving, three small pushes instead of one, backing out
-without a push. None was better on new arenas.
+Tried and dropped, because none was better on new arenas: a filter for the tilted scan plane, planning while curving, three small pushes, backing out without a push, wider rings
+round what the camera sees, a price per turn, driving slower, a wider least width for craters. The full list: `docs/research/arena_round2_2026-12-23.md`.
 
 ## On the 15 real arena recordings
-- `gyro_odom` in halves (odd against even beams): 3.9 cm apart after 5 s (90 %: 15), 4.8 cm after 10 s (90 %: 18). Without the arena walls at most 0.66 m off
-  at the end of a run, except 1.6 m in the worst (171051).
-- Decisions with the final settings (`bench/arena_replay.py`, 3.5 min of driving): **0 stops for nothing**, 0 curves for nothing. Something real stood in the stop
-  zone for 0.6 s in all; it missed 12 % of that.
-- Route planner: no way found in 0.9 % of the scans.
+- `gyro_odom` against the arena walls (a yardstick for the check only): after 10 s of driving 5 cm off (median), 16 cm (90 %); before the landmarks 9 and 52 cm.
+- Decisions with the final settings (`bench/arena_replay.py`, 3.5 min of driving): **1 stop for nothing** (170619; 0-2 from one replay to the next), 0 curves for nothing. Something
+  real stood in the stop zone for 0.6 s in all; for a quarter of that it did not stop yet.
+- Route planner, a waypoint 3.5 m ahead every 4 s: 679 plans in 208 s of driving, always a way, its mind changed by more than 20 deg 4 times. 9 ms a plan on the laptop (worst 22);
+  on the Pi not measured yet, it warns above 120 ms.
 - The committed package ran through 174203 in ROS without an error, an earlier state of it through 171238 and 174038 too.
 
 ## In simulated arenas (`bench/arena_sim.py`)
@@ -113,3 +114,13 @@ plane, so **the camera has to be on**. Final settings on this mount, 96 routes e
 | camera on, six low rocks and craters more | 79 | 0.62 | 93 | 106 s |
 
 Simulated camera, not driven. Nothing in the lidar's view; a bracket at most 3 cm wide. Measure its angle, position and height again after the rebuild.
+
+## Before and at the first drive
+1. Motors off, after the rebuild: measure the lidar's angle, position and height (four sides against a wall) and the camera's position and tilt. Nothing of the new mechanism may stand
+   in the lidar's view outside x -0.535 to 0.325 m, y +-0.245 m. A changed outline goes into the settings.
+2. Motors off, everything running: `/odom_gyro` at 12 a second or more, `/camera/status` ok, no "route planner took" warning, processor and voltage with the camera on.
+3. Motors off, camera: about 30 pictures of two to four dug holes (20 cm wide and 8 deep, 40 and 15, 15 and 5), of footprints and of a 10 cm stone at 0.5, 1.0 and 1.4 m by tape measure.
+   This is the only thing that can tell how well it sees real craters.
+4. First drive: 4 m straight on over open sand, somebody at the transmitter, nobody else near. Passed: no `stuck_push` or `escape` in the log while it moves, `/odom_gyro` within 10 % of the
+   tape measure. Then stones without waypoints, then a route.
+5. Whoever walks beside it takes its position along: nobody in the arena while it drives by itself.
