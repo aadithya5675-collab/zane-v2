@@ -198,6 +198,7 @@ class Camera:
         self.H, self.map = hazard_map, hazard_map.HazardMap(bare=CAM_BARE, side=CAM_SIDE, sure=CAM_SURE)
         self.rng, self.next, self.wait, self.luck, self.met = rng, 100.0, [], np.exp(CAM_LUCK * rng.normal(size=200)), {}
         self.reads = rng.normal(size=200)                         # how deep each hollow reads
+        self.part = np.random.default_rng(7).uniform(*CAM_PART, 200)                      # how much of each crater's width it ever finds
         self.ghosts = [(*rng.uniform((0, 0), (W, H)), rng.uniform(0.08, 0.15), -0.05) for _ in range(rng.poisson(GHOSTS * W * H))]
         for a, b, r, h in obs:                                    # and some beside a stone
             if h > 0 and rng.random() < BESIDE:
@@ -219,7 +220,7 @@ class Camera:
                 if self.rng.random() > np.interp(near, *CAM_SEES['crater' if h < 0 else 'rock' if h < 0.2 else 'boulder' if r < 0.5 else 'heap']) ** self.luck[k]:
                     continue
                 q = self.view - (fx + self.rng.normal(0.02, 0.07), fy + self.rng.normal(0, 0.04))
-                on = np.hypot(*q.T) < (max(r * np.interp(near, (0.4, 0.6, 1.0, 1.45), (0.95, 0.87, 0.77, 0.5)) * self.rng.uniform(0.85, 1.15), 0.08) if r < 0.3 else r + self.rng.normal(0, 0.05))
+                on = np.hypot(*q.T) < (max(r * np.interp(near, (0.4, 0.6, 1.0, 1.45), (0.95, 0.87, 0.77, 0.5)) * self.rng.uniform(0.85, 1.15) * (self.part[k] if h < 0 else 1), 0.08) if r < 0.3 else r + self.rng.normal(0, 0.05))
                 if r >= 0.3:                                      # of a heap its front (hazard_map.whole)
                     on &= self.view[:, 0] < max(near, CAM_NEAR) + 0.55
                 if on.any():                                      # ROCK_FULL=0: of a rock only the foot in front
@@ -463,6 +464,7 @@ CAM_SEES = {'boulder': ((0.38, 0.52, 0.67, 1.2, 1.45), (0.82, 0.93, 1.0, 0.97, 0
             'crater': ((0.07, 0.22, 0.38, 0.52, 0.67, 0.82, 1.0, 1.2, 1.45), (0.0, 0.4, 0.61, 0.74, 0.77, 0.63, 0.43, 0.22, 0.08))}
 CAM_BARE = [float(v) for v in os.environ.get('CAM_BARE', '0.3,0.25,0.15,0.05,0.0').split(',')]          # camera_hazards bare_votes, bare_side
 CAM_SIDE = float(os.environ.get('CAM_SIDE', 0.62))
+CAM_PART = [float(v) for v in os.environ.get('CAM_PART', '1,1').split(',')]                      # least and most of a crater's width it finds
 CAM_SURE = float(os.environ.get('CAM_SURE', 0.035))                  # camera_hazards pit_sure
 TURN_ERR = tuple(map(float, os.environ.get('TURN_ERR', '0,0').split(',')))         # deg a turn ends beyond what was asked, and spread: 3.4,3.1 on a floor; the two in the arena's sand -0.3
 CAM_LUCK = float(os.environ.get('CAM_LUCK', 0.7))                  # how unlike the things are: a share p becomes p ** exp(CAM_LUCK * N(0, 1)); 0.7 fits the rendered drives

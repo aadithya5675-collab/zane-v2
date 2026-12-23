@@ -124,5 +124,5 @@ Simulated camera, not driven. Nothing in the lidar's view; a bracket at most 3 c
 4. First drive: 4 m straight on over open sand, somebody at the transmitter, nobody else near. Passed: no `stuck_push` or `escape` in the log while it moves, `/odom_gyro` within 10 % of the
    tape measure. Then stones without waypoints, then a route.
 5. Whoever walks beside it takes its position along: nobody in the arena while it drives by itself.
-6. The new mechanisms move the weight back, and with it the point it turns round (now taken as 12 cm behind base_link; the front corners then swing 49 cm). After a few runs with turns:
-   `python bench/turn_centre.py bags/run_...` and put the result into `pivot_x`.
+6. The new mechanisms move the weight back, and with it the point it turns round (now taken as 12 cm behind base_link; the front corners then swing 49 cm). After some 20 turns,
+   best in a room: `python bench/turn_centre.py bags/run_...` and put the first number into `pivot_x` (the room runs from before: -0.12, twice, from 88 turns).

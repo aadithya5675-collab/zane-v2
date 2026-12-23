@@ -157,6 +157,22 @@ single cause left to remove. Tried without gain: more room for turns, slower dri
   than 1.1 deg off. Motor feedback that stops while the gyro goes on: both come in the same message. The smaller outline in the last resort of the escape is wanted (cells of 5 cm).
 - Curving round a bend or stopping to turn there: 92 against 97 % clean, 68 against 67 s (36 routes, 7 curves). No difference, not changed.
 
+## Checks on the simulator itself
+- **The arena of the rulebook** (9x5 m, three boulders, the column, three craters, three low stones): 24 routes had come out at 71 % clean with landmarks and 92 % without. On 72 new
+  routes each it is 83 and 81 %, 86 s both, all arrive. The first result was chance: 24 routes say nothing about 10 %. The position is better with landmarks there too (more than
+  10 cm off after 10 s: 11 instead of 17 %), so they stay.
+- **Does the simulated camera put things where the real network puts them?** Drawn drives straight at a thing, exact position; how much further away than it is the map has its rim:
+
+| median / worst 10 % | in front | 45-60 deg beside | 90 deg beside |
+|---|---|---|---|
+| network, low stones (37) | -3 / +4 cm | -4 / +2 | -1 / +2 |
+| simulator, low stones | -2 / +2 | -2 / +3 | 0 / +4 |
+| network, craters (73) | 0 / +12 | 0 / +9 | 0 / +8 |
+| simulator, craters | -3 / +5 | -3 / +4 | 0 / +6 |
+
+  Stones agree. Of craters the network sometimes finds a part only, so there is a row "only part of a crater on the map" in the final table (`CAM_PART=.4,1`).
+- **The turning centre** (12 cm behind base_link) was measured before the rebuild. `bench/turn_centre.py` measures it again from any recordings with turns.
+
 ## Sources
 - Slip checks on Mars after the Purgatory dune: Biesiadecki and Maimone, 2006, https://robotics.jpl.nasa.gov/media/documents/biesiadecki_maimone06.pdf
 - Grid planner of the Mars rovers (GESTALT): https://www-robotics.jpl.nasa.gov/media/documents/MER_ISER2004.pdf
