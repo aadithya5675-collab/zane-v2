@@ -3,7 +3,7 @@ never saw (train/sand_scenes.py, split val), through the rover's own camera prog
 0.6 s delay, rocking as measured on sand.
 The sand keeps its place, so the hint from an earlier picture can be tested too (the program itself picks that one). A fine network (export_da3.SIZES) gets
 the same drives rendered as fine.
-  train/.venv/Scripts/python bench/cam_approach.py train/out/depth_opt/x_mm.onnx train/out/craters/x.pt [drives=80] [what=crater|rock|boulder|mound|none] [tilt=1.0]
+  train/.venv/Scripts/python bench/cam_approach.py train/out/depth_opt/x_mm.onnx train/out/craters/x.pt [drives=80] [what=crater|deep|rock|boulder|mound|none] [tilt=1.0]
       [seed=1] [v=0.42] [pit_deep=0.035 ...]           settings of cam_detect.CFG; the drives are kept in train/out/approach.
       [net=onnx]: the exported network itself answers (slow, no graphics card); [first=20]: only the first drives; [hint=none]: the hint is left out;
       [hz=1.9]: pictures/s, 2.4 if not given (working out the hint takes the Pi about 0.12 s more; its answer comes later by as much)
@@ -19,18 +19,21 @@ from types import SimpleNamespace as NS
 sys.path.insert(0, str(R.ROOT / 'train'))
 STEP, FRONT, CAM = 0.0875, 0.31, 0.23          # STEP m between the rendered pictures: at 0.21 m/s it gets every one, at 0.42 every second
 OUT = R.ROOT / 'train' / 'out' / 'approach'
+HOLES = 'crater', 'deep'
 SIZES = {'rock': ((.10, .30), (.06, .18), 2), 'boulder': ((.30, .40), (.15, .40), 2), 'mound': ((.8, 1.4), (.4, .6), 6)}          # width, height, material
 
 
 def scene(S, what):
     """One crater 20-50 cm wide or one rock 6-18 cm high, 2.2-2.6 m ahead and up to 25 cm beside the middle; heights, material, (x, y, width, height).
-    boulder: as the rulebook has them, 30-40 cm wide, 15-40 cm high; mound: a heap of sand 0.8-1.4 m wide, 40-60 cm high."""
+    boulder, deep: as the rulebook has them, 30-40 cm wide and 15-40 cm high, craters 35-50 cm wide and 20-40 cm deep;
+    mound: a heap of sand 0.8-1.4 m wide, 40-60 cm high."""
     import torch
     G, m = S._ground(), dict(craters=[])
     Z, M = G.clone(), torch.zeros_like(G)
     x, y, w, h = S.u(2.2, 2.6), S.u(-.25, .25), S.u(.20, .50), 0.
-    if what == 'crater':
-        S._carve(G, Z, M, m, x, y, w)
+    if what in HOLES:
+        w = w if what == 'crater' else S.u(.35, .50)
+        S._carve(G, Z, M, m, x, y, w, S.u(.20, .40) if what == 'deep' else None)
         h = -m['craters'][0][3]
     if what in SIZES:
         (w0, w1), (h0, h1), code = SIZES[what]
@@ -116,7 +119,7 @@ def main():
             done = n._step(n.cfg, mean, std, done)
             n._publish()
             now = k * STEP + v * late + FRONT                                  # where the bumper is when the answer is there
-            q, all_ = (np.array(R.said.get('camera/' + s, []), float).reshape(-1, 2) - (CAM, 0) for s in ('craters' if what == 'crater' else 'hazards', 'hazards'))
+            q, all_ = (np.array(R.said.get('camera/' + s, []), float).reshape(-1, 2) - (CAM, 0) for s in ('craters' if what in HOLES else 'hazards', 'hazards'))
             q, gap = q[np.hypot(q[:, 0] - tx, q[:, 1] - ty) < w / 2 + .15], tx + CAM - w / 2 - now
             away = all_[np.hypot(all_[:, 0] - tx, all_[:, 1] - ty) > (w / 2 + .25 if what != 'none' else 0)] + (CAM, 0)
             bad = ((np.abs(away[:, 1]) < .39) & (away[:, 0] > now) & (away[:, 0] < now + .6)).sum() >= 3

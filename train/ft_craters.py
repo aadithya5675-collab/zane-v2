@@ -120,7 +120,7 @@ class Material:
                 rgb, z, mask = (v[:, v.shape[1] - self.rows:] for v in (rgb, z, mask))
                 kind, hints = np.full(n, MADE if p[:4] in ('trai', 'pair') else PHOTO), np.stack([self.none] * n)
                 if hint:
-                    use = self.rng.random(n) > .15
+                    use = self.rng.random(n) > .3                    # at dusk the two pictures often cannot be laid on each other
                     hints[use] = hint[0][use]
                     if p == 'real':
                         kind[hints.any((1, 2, 3))] = FOLLOW

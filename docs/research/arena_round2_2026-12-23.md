@@ -37,6 +37,7 @@ Points per plan on the 15 arena recordings (real / not there; "not there" = a la
 | each turn costs the planner extra | GPT | no gain |
 | slower beside things, 14 / 15 / 20 cm ring instead of 8 | agy, own | fewer touches, but more routes run out of time; not better together |
 | a ring that gets dearer towards the thing | GPT | no gain |
+| turning through the ring costs 1 or 3 m of driving | own | nothing that was on the map was touched any more, but other things were on the longer way: 81 and 83 against 89 % clean (36 routes each), 4-6 s longer |
 | camera looks round before each turn | own | the picture shows +-38 deg, the corners swing 49 cm: most of what it touches was in view before |
 
 What still touches: of 37 low things, 31 had been in view in three pictures or more, and 60 % were not on the camera's map. So the depth network that misses hard
@@ -52,9 +53,13 @@ measured. This is **not** a second detector: the shift is given to the depth net
 - With it the picture is 504x280 instead of 336x182, but only its rows from 168 on: 288 instead of 312 patches, so the same computing time and 1.5 times as fine.
 - Measured: rendered pairs, open ground +-1.6-2.3 cm; own yard photos +-0.5-1.4 cm. Craters cut into real photos (true 3-4.5 cm deep) read 0.5-0.7 of their depth up to
   0.9 m, 0.4-0.5 at 1.2 m, 0.2 at 1.5 m; no worse for wide ones (50-80 cm) than for narrow ones. In shade or dusk less. Pictures nearer than 3 cm to each other are useless.
-- In the dusk of the arena pictures the two agree badly (0.55 instead of 0.9), so there the hint is often missing. The network has to do without: 15 % and more of its training
+- In the dusk of the arena pictures the two agree badly (0.55 instead of 0.9), so there the hint is often missing. The network has to do without: 30 % and more of its training
   pictures have none.
 - Two photos of a real hole taken from two places do not exist yet. Until they do, the hint is proven on rendered and cut-in craters only.
+
+Inside the craters of the training pairs (their true depth is known) the hint says, 0.5-0.8 m ahead: 2 cm where it is 4 cm deep, 3 where it is 6-8, and nothing useful below 9 cm, where only
+the steep far wall is in view; four of five pixels within -8 to +7 cm. So it can help with the shallow craters, which are the ones the camera misses, and does little for the deep ones,
+which it sees by their looks.
 
 ## Bumps that are none: pushing in soft sand
 With the camera on, the one stronger push was only 240 us. 21 of 27 "blocked, taken for a wall" in 36 routes were open sand, and each cost a detour of 20-30 s for a wall that was

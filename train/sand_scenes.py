@@ -130,11 +130,11 @@ class SandScenes:
                 G -= deep*cleat*(1-(d/width)**4).clamp_min(0)
         return G
 
-    def _carve(self, G, Z, M, meta, x, y, w):
+    def _carve(self, G, Z, M, meta, x, y, w, depth=None):
         """One crater, w m wide, at (x, y): changes Z and M in place."""
         u = self.u
         families = ('flat', 'double') if self.split == 'val' else ('bowl', 'cone', 'asymmetric')
-        depth = u(.04, min(.20, .42*w))
+        depth = depth or u(.04, min(.20, .42*w))
         rim = u(.005, .06) if u() < .5 else 0.
         meta['craters'].append((x, y, w, depth, rim))
         q, a, b = self._window(x, y, w)
