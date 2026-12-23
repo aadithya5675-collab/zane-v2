@@ -92,6 +92,15 @@ def test_search_never_returns_a_colliding_sequence():
     assert corridor_clear(g.occupied(), g.ox, g.oy, g.res, p[0], p[1], p[2], 0.9, 0.26)
 
 
+def test_more_clearance_is_tried_first_and_dropped_where_it_does_not_fit():
+    wall = grid_with(line(0.55, -1.0, 0.55, 0.35))
+    assert plan_escape(wall, (0.0, 0.0, 0.0), 0, stuck_tabu(), 0.0)[1] == 0.03                 # indoors: as before
+    assert plan_escape(wall, (0.0, 0.0, 0.0), 0, stuck_tabu(), 0.0, clear=0.09)[1] == 0.09
+    pocket = grid_with(np.vstack([line(0.42, -0.4, 0.42, 0.4), line(-0.5, 0.32, 0.42, 0.32), line(-0.5, -0.32, 0.42, -0.32)]))
+    moves, margin = plan_escape(pocket, (0.0, 0.0, 0.0), 0, stuck_tabu(), 0.0, clear=0.09)
+    assert moves is not None and margin <= 0.03
+
+
 def test_tabu_blocks_a_heading_until_timeout_or_moving_away():
     t = HeadingTabu(hold_s=15.0, clear_dist=0.8)
     t.mark(0.0, 0.0, (0.0, 0.0))
@@ -140,3 +149,14 @@ def test_controller_escapes_and_hands_back():
             pose[0] += s * act[1] * math.cos(pose[2])
             pose[1] += s * act[1] * math.sin(pose[2])
     assert act[0] == 'exit' and pose[2] > math.radians(20)
+
+
+def test_giving_up_is_forgotten_at_the_next_place():
+    from zane_drive.escape import EscapeController
+    for retry in (False, True):
+        e = EscapeController()
+        e.retry, e.cooldown_until, e.attempts, e.since_pos = retry, 110.0, 21, (0.0, 0.0)      # it gave up here at t = 100
+        e.drove_on((0.3, 0.0))
+        assert not e.check_turn(102.0, (0.3, 0.0), 1, False, 0.4)                              # still the same place
+        e.drove_on((0.8, 0.0))
+        assert e.check_turn(104.0, (0.8, 0.0), 1, False, 0.4) == retry                         # was: swinging to and fro until 110 s

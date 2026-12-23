@@ -66,7 +66,8 @@ class SpeedPlanner:
             self.stuck_since, self.boost_steps = None, 0
         if self.boost_steps:
             self.state = f'stuck_push_{self.boost_steps}'
-            target = max(target, self.speed_us) + self.boost_steps * c['stuck_step_us']
+            # push_first (sand arena): on top of the speed allowed here, so it still slows down in front of an obstacle
+            target = (target if c.get('push_first') else max(target, self.speed_us)) + self.boost_steps * c['stuck_step_us']
         return min(target, c['stuck_max_us'] if self.boost_steps else c['cap_us'])
 
 

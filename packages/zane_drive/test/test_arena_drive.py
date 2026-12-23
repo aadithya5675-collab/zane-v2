@@ -1,0 +1,379 @@
+"""forward_avoid with forward_avoid_arena.yaml: getting out of soft sand (needs rclpy: runs on the Pi / in WSL)."""
+import math
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+
+rclpy = pytest.importorskip('rclpy')
+from sensor_msgs.msg import LaserScan  # noqa: E402
+from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray  # noqa: E402
+
+CONF = Path(__file__).parent.parent / 'config'
+DT = 0.077
+
+
+class Rover:
+    """The node with a made-up clock, a post 1.5 m ahead on the left (so it steers) and wheels that turn without moving it."""
+    def __init__(self, *extra):
+        from zane_drive.forward_avoid import US_PER_MPS, ForwardAvoid
+        args = ['--ros-args', '--log-level', 'fatal']
+        for f in ('forward_avoid.yaml', 'forward_avoid_arena.yaml'):
+            args += ['--params-file', str(CONF / f)]
+        rclpy.init(args=args + ['-p', 'speed_file:=/nonexistent'] + [a for e in extra for a in ('-p', e)])
+        self.n, self.t, self.x, self.y, self.us, self.scale = ForwardAvoid(), 100.0, 0.0, 0.0, 0.0, US_PER_MPS
+        self.log, self.guess, self.post, self.blind = [], False, (1.5, 0.2), False
+        self.n._now = lambda: self.t
+        self.n.pub = NS(publish=lambda m: self.log.append((self.t, m.linear.x * US_PER_MPS)))
+        self.n.turn_pub = NS(publish=lambda m: None)
+        t = NS(transform=NS(translation=NS(x=0.0, y=0.0, z=0.27), rotation=NS(x=0.0, y=0.0, z=0.0, w=1.0)))
+        self.n.tf = NS(lookup_transform=lambda *a, **k: t)
+        self.n.stm_mode = 'A'
+        self._position()                                      # it has been coming long before AUTO: the memory has looked round
+        self.n.odom_first_t = 0.0
+        self.push = self.n.cfg['min_us'] + self.n.cfg['stuck_step_us'] - 1
+
+    def _position(self):
+        self.n._on_odom(NS(pose=NS(pose=NS(position=NS(x=self.x, y=self.y), orientation=NS(x=0.0, y=0.0, z=0.0, w=1.0)), covariance=[0.1 * self.guess])))
+
+    def step(self, position=True, v=0.0, creep=0.0):
+        n = self.n
+        self.t += DT
+        self.x += v * DT
+        self.y += creep * DT
+        n._on_yaw(Float32(data=0.0))
+        us = self.log[-1][1] if self.log else 0.0
+        n._on_pulses(Int32MultiArray(data=[int(1500 - us)] * 2))
+        if position:
+            self._position()
+        if n.cfg['use_camera']:
+            n._on_cam_status(NS(data='ok 0.50 '))
+        a = np.radians(np.arange(-180.0, 180.0))
+        r = np.full(360, 2.9)
+        r[np.abs(a - math.atan2(self.post[1], self.post[0])) < 0.03] = math.hypot(*self.post)
+        m = LaserScan()
+        m.header.stamp.sec, m.header.stamp.nanosec = int(self.t), int(self.t % 1 * 1e9)
+        m.angle_min, m.angle_increment, m.scan_time = -math.pi, math.radians(1.0), DT
+        m.range_min, m.range_max = 0.1, 12.0
+        m.ranges = (r * math.inf if self.blind else r).tolist()
+        n._scan(m)
+
+    def close(self):
+        self.n.destroy_node()
+        rclpy.shutdown()
+
+
+@pytest.fixture(params=[(), ('use_camera:=true',)], ids=['lidar', 'camera'])
+def rover(request):
+    r = Rover(*request.param)
+    yield r
+    r.close()
+
+
+def test_a_push_reaches_the_wheels_and_then_it_escapes(rover):
+    for _ in range(int(8 / DT)):
+        rover.step()
+        if rover.n.esc.active:
+            break
+    us = [u for _, u in rover.log]
+    assert us[3] >= rover.n.cfg['min_us'] - 1                 # it steers, but never under what moves it in sand
+    assert max(us) >= rover.push                               # the push arrived, past the steer factor and the camera's speed cap
+    assert rover.n.esc.active and rover.t < 106               # still there after pushing: escape, not the same again
+
+
+def test_a_push_that_works_is_kept_for_a_while(rover):
+    while not (rover.log and rover.log[-1][1] >= rover.push):
+        rover.step()
+        assert rover.t < 105
+    x0 = rover.x
+    while rover.log[-1][1] >= rover.push:                            # free: 0.5 m/s
+        rover.step(v=0.5)
+        assert rover.t < 110
+    assert 0.25 < rover.x - x0 < 0.8 and not rover.n.esc.active
+
+
+def test_an_escape_move_that_does_not_move_is_pushed_once_and_then_dropped(rover):
+    rover.step(v=0.4)
+    n = rover.n
+    n.esc.enter(rover.t, 0.0, tuple(n.pose))
+    for v in (n.cfg['escape_speed'], -n.cfg['escape_speed']):
+        n._reset_stuck()
+        n.move, t0, k = (tuple(n.pose), 1.0, rover.t + 9.0, v, 0.0), rover.t, len(rover.log)
+        while n.move is not None and n.move[3] * v > 0 and n.turn_pending_since is None:
+            rover.step()
+            assert rover.t < t0 + 2.0                          # was: 9 s, then the same move again
+        assert max(abs(u) for _, u in rover.log[k:]) >= rover.push
+        n.turn_pending_since = None
+
+
+def test_where_a_push_failed_is_an_obstacle_for_a_while(rover):
+    n = rover.n
+    while not n.esc.active:                                    # nothing to be seen ahead, it pushes and does not move
+        rover.step()
+        assert rover.t < 106
+    n.esc.active, n.move, n.turn_pending_since = False, None, None
+    body = (n.cfg['back_x'], n.cfg['front_x'], n.cfg['half_width'], 0.05)
+
+    def ahead(t):
+        p = n.wm.update(t, (rover.x - 0.3, rover.y, 0.0), np.zeros((0, 2)), body)          # seen from 30 cm further back
+        return ((p[:, 0] > n.cfg['front_x']) & (p[:, 0] < n.cfg['front_x'] + 0.5) & (np.abs(p[:, 1]) < 0.25)).sum()
+    assert ahead(rover.t + 1) >= 8 and ahead(rover.t + n.cfg['bump_keep_s'] - 2) >= 8 and ahead(rover.t + n.cfg['bump_keep_s'] + 1) == 0
+
+
+def test_a_blocked_turn_is_not_just_asked_again(rover):
+    n, asked = rover.n, []
+    n.turn_pub = NS(publish=lambda m: asked.append(m.data))
+    rover.step(v=0.4)
+
+    def over(turned, ok, after):
+        n.turn_pending_since = rover.t - after
+        n._on_turn_done(Float32MultiArray(data=[-0.3, turned, ok]))
+    over(-0.28, 1.0, 1.0)
+    over(-0.02, 0.0, 1.0)                                             # called off early: the operator took over, nothing is in the way
+    assert not n.esc.active and not n.wm.bumps
+    for after in (1.0, 2.6):                                          # taken over, or blocked
+        n.bucket_state = 'turned'
+        over(-0.02, 0.0, after)
+        assert n.bucket_state == 'failed' and not n.esc.active          # no digging the wrong way round
+    n.bucket_state = None
+    over(-0.02, 0.0, 2.6)                                             # the STM32's time was up: something beside the rover
+    assert n.esc.active and n.wm.bumps
+    k = len(rover.log)
+    rover.step()
+    assert all(a > 0 for a in asked) and (asked or rover.log[k][1] != 0.0)      # the other way round, or away from there first
+    n.esc.enter(rover.t, 0.0, tuple(n.pose))
+    n.esc.next_action = lambda now, *a: (n.esc.__dict__.update(active=False, cooldown_until=now + 10.0), ('exit',))[1]
+    n.move = n.turn_pending_since = None
+    rover.step()
+    assert not n.wm.bumps                                             # it found no way at all: it may have shut itself in
+
+
+def test_taken_over_by_hand_an_escape_move_is_over(rover):
+    rover.step(v=0.4)
+    n = rover.n
+    n.esc.enter(rover.t, 0.0, tuple(n.pose))
+    n.move, n.stm_mode = (tuple(n.pose), 1.0, rover.t + 9.0, -0.18, 0.0), 'M'
+    rover.step()
+    assert n.move is None and not n.esc.active
+
+
+def test_held_by_the_collision_monitor_while_pushing_it_escapes(rover):
+    while not (rover.log and rover.log[-1][1] >= rover.push):
+        rover.step()
+    t0 = rover.t
+    while not rover.n.esc.active:
+        rover.n._on_cm(NS(action_type=3))
+        rover.step()
+        assert rover.t < t0 + 4
+
+
+def test_a_post_on_open_ground_is_no_tight_spot(rover):
+    turns = []
+    rover.n.turn_pub = NS(publish=lambda m: turns.append((m.data, rover.n.esc.active)))
+    for _ in range(3):
+        rover.step(v=0.4)
+    rover.post = (0.85, 0.30)
+    while not turns:
+        rover.step(v=0.4)
+        assert rover.t < 105
+    assert 0.0 < abs(turns[0][0]) < 1.0 and not turns[0][1]          # a normal turn past it, no escape move
+
+
+def test_after_an_escape_the_route_waits_too():
+    r = Rover("route:='5.0,3.0'")                                      # 31 deg to the left
+    try:
+        turns, r.post = [], (2.9, 0.0)
+        r.n.turn_pub = NS(publish=lambda m: turns.append(m.data))
+        r.step()
+        r.n.esc.enter(r.t, 0.5, tuple(r.n.pose))                        # stuck facing another way: here it is free, so the escape ends
+        while r.n.esc.active:
+            r.step()
+            assert r.t < 102
+        x0 = r.x
+        while not turns:
+            r.step(v=0.4)
+            assert r.t < 110
+        assert r.x - x0 > 0.95 * r.n.cfg['goal_commit_m']
+    finally:
+        r.close()
+
+
+def test_a_waypoint_with_something_on_it_counts_when_it_is_near(monkeypatch):
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='2.5,0.0;2.5,-3.0'", 'route_plan:=true', 'goal_give_m:=1.2')
+    try:
+        monkeypatch.setattr(fa, 'plan_way', lambda *a: None)             # there is no way to it
+        r.post = (2.9, 0.0)
+        while r.n.leg == 0:
+            r.step(v=0.4)
+            assert r.x < 1.8
+        assert r.x > 1.3 and r.n.no_way == 0
+    finally:
+        r.close()
+
+
+def test_something_right_behind_the_waypoint_is_no_reason_to_go_round_it():
+    r = Rover("route:='2.5,0.0;2.5,-3.0'", 'route_plan:=true')
+    try:
+        while r.n.leg == 0:
+            r.post = (2.95 - r.x, 0.0)                                   # it stops 91 cm before it
+            r.step(v=0.4)
+            assert r.x < 2.2
+        assert r.x > 1.9
+    finally:
+        r.close()
+
+
+def test_but_the_bucket_does_not_dig_in_front_of_it():
+    r = Rover("route:='2.5,0.0,E;2.5,-3.0'", 'route_plan:=true')
+    try:
+        while r.n.turn_pending_since is None:
+            r.post = (2.95 - r.x, 0.0)
+            r.step(v=0.4)
+            assert r.x < 2.2
+        assert r.x > 1.9 and not r.n.arrived and r.n.bucket_state is None
+    finally:
+        r.close()
+
+
+def test_without_a_report_of_the_turn_there_is_no_digging():
+    r = Rover("route:='1.0,0.0,E180'")
+    try:
+        asked, r.post = [], (9.0, 9.0)
+        r.n.bucket_pub = NS(publish=lambda m: asked.append(m.data))
+        while r.n.bucket_state is None:
+            r.step(v=0.4 if r.n.last_v > 0.0 else 0.0)
+            assert r.t < 112
+        for _ in range(int(14.0 / DT)):
+            r.step(v=0.0)
+        assert r.n.bucket_state == 'failed' and r.n.goal_done and not asked
+    finally:
+        r.close()
+
+
+def test_after_the_first_turn_of_a_detour_it_drives_a_while(monkeypatch):
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='6.0,0.0'", 'route_plan:=true')
+    try:
+        turns, r.post = [], (2.9, 0.0)
+        r.n.turn_pub = NS(publish=lambda m: turns.append(r.x))
+        monkeypatch.setattr(fa, 'plan_way', lambda *a: 1.0)              # the next plan always wants another turn
+        while len(turns) < 2:
+            r.step(v=0.4)
+            if r.n.turn_pending_since is not None:
+                r.n._on_turn_done(Float32MultiArray(data=[1.0, 1.0, 1.0]))
+            assert r.t < 110
+        assert turns[1] - turns[0] > 0.95 * r.n.cfg['goal_commit_m']
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize('side', (1, -1))
+def test_something_in_the_way_is_passed_on_the_planners_side(monkeypatch, side):
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='6.0,0.0'", 'route_plan:=true')
+    try:
+        turns, r.post = [], (0.85, 0.0)
+        r.n.turn_pub = NS(publish=lambda m: turns.append(m.data))
+        monkeypatch.setattr(fa, 'plan_way', lambda *a: side * 1.2)
+        while not turns:
+            r.step()
+            assert r.t < 105
+        assert 0.2 < side * turns[0] < 1.1 and not r.n.esc.active         # as far as the avoider needs, not as far as the plan
+    finally:
+        r.close()
+
+
+def test_the_bucket_never_works_beside_its_waypoint(monkeypatch):
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='2.5,0.0,E;2.5,-3.0'", 'route_plan:=true', 'goal_give_m:=1.2')
+    try:
+        monkeypatch.setattr(fa, 'plan_way', lambda *a: None)
+        r.post = (2.9, 0.0)
+        for _ in range(400):
+            r.step(v=0.4)
+            if r.x > 2.0:
+                break
+        assert r.n.no_way >= 10 and not r.n.arrived and r.n.bucket_state is None
+    finally:
+        r.close()
+
+
+def test_guessed_steps_are_no_movement(rover):
+    while not (rover.log and rover.log[-1][1] >= rover.push):         # standing; every third position is a guess, 4 cm further on
+        rover.guess = not rover.guess and len(rover.log) % 3 == 0
+        rover.step(v=0.5 if rover.guess else 0.0)
+        assert rover.t < 103
+
+
+def test_route_without_a_position_stands_still():
+    r = Rover("route:='3,0'")
+    try:
+        for _ in range(20):
+            r.step(v=0.4)
+        assert r.log[-1][1] > 150
+        for _ in range(25):
+            r.step(position=False, v=0.4)
+        assert r.log[-1][1] == 0.0
+    finally:
+        r.close()
+
+
+def test_with_a_covered_lidar_it_stands_still(rover):
+    for _ in range(5):
+        rover.step(v=0.4)
+    assert rover.log[-1][1] > 150
+    rover.blind = True
+    rover.step(v=0.4)
+    assert rover.log[-1][1] == 0.0
+    rover.blind = False
+    rover.step(v=0.1)
+    assert rover.log[-1][1] > 150
+
+
+def test_creeping_sideways_is_not_driving(rover):
+    """Run 173944: 1.6 s at a standstill under 181-200 us, the position crept 5 cm sideways per window, no push came."""
+    while not (rover.log and rover.log[-1][1] >= rover.push):
+        rover.step(creep=0.12)
+        assert rover.t < 103
+
+
+def test_standing_in_manual_is_no_reason_to_push(rover):
+    rover.n.stm_mode = 'M'
+    for _ in range(int(3 / DT)):
+        rover.step()
+    rover.n.stm_mode, k = 'A', len(rover.log)
+    for _ in range(int(1 / DT)):                               # (the post is remembered where it was: not further)
+        rover.step(v=0.45)
+    us = [u for _, u in rover.log[k:]]
+    assert max(us) < rover.push and min(us) >= rover.n.cfg['min_us'] - 1 and not rover.n.esc.active
+
+
+def test_a_push_near_an_obstacle_starts_from_the_slow_speed():
+    from zane_drive.speed_plan import SpeedPlanner
+    c = dict(min_us=180.0, cap_us=230.0, ramp_up_us_per_s=10.0, free_distance=2.0, slow_distance=1.6, stop_distance=0.6, min_valid_ratio=0.3,
+             push_lockout=0.6, stuck_window_s=0.3, stuck_steps=1, stuck_step_us=60.0, stuck_max_us=290.0, give_up_s=2.0, start_us=230.0)
+    top = {}
+    for push_first in (True, False):
+        p = SpeedPlanner(dict(c, push_first=push_first), 230.0)
+        top[push_first] = max(p.step(k * DT, True, 0.65, 1.0, False) for k in range(8))
+    assert top[True] < 245 and top[False] == 290                # was 290 us at 0.65 m in front of something
+
+
+def test_it_keeps_further_from_what_the_camera_mapped_and_plans_round_it():
+    r = Rover('use_camera:=true', "route:='4.0,0.0'", 'route_plan:=true', 'camera_grow_m:=0.15')
+    try:
+        r.post = (2.9, 1.5)
+        r.step()
+        r.n._on_cam_pts(NS(data=[2.0, 0.0, 2.0, 0.1, 0.25, 0.30]))         # a crater 2 m ahead that the lidar cannot see, a rock right beside it
+        p = r.n._camera_points(r.t)
+        assert abs(p[:, 0].max() - 2.15) < 1e-6 and abs(p[:, 1].max() - 0.45) < 1e-6
+        assert not ((p[:, 0] > -0.54) & (p[:, 0] < 0.31) & (np.abs(p[:, 1]) < 0.24)).any()          # nothing under itself
+        assert p[(p[:, 0] < 1) & (np.abs(p[:, 1]) < 0.12)].size == 0 and len(p[p[:, 0] < 1]) > 9    # what is beside it does not get in front of it
+        r.n._on_cam_pts(NS(data=[2.0, 0.0, 2.0, 0.1]))
+        r.step()
+        way = r.n._way(np.zeros((0, 2)))
+        assert way is not None and abs(way) > 0.1                          # not straight through it, though it is more than 1.2 m away
+    finally:
+        r.close()

@@ -163,12 +163,18 @@ def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol=(20.0, 14.0), rng=None):
             break
         p = new
     m = np.abs(q - P @ p) < cam['tol'] * np.abs(P @ p)
-    p0 = np.radians(pitch0)
-    s = np.cos(p0) / (cam['h'] * np.hypot(p[0], p[1]))
-    res.update(ok=bool(m.mean() >= cam['min_ground']), s=float(s), t=float(-np.sin(p0) / cam['h'] - s * p[2]), inliers=float(m.mean()),
+    s, t = lay(p, cam['h'], pitch0)
+    res.update(ok=bool(m.mean() >= cam['min_ground']), s=s, t=t, inliers=float(m.mean()),
                plane=tuple(float(v) for v in p), seen=float(np.degrees(np.arcsin(-p[2] / np.linalg.norm(p)))),
                roll=float(np.degrees(np.arctan2(p[0], p[1]))))
     return res
+
+
+def lay(plane, h, pitch0):
+    """Scale and shift that put this plane (fit_level()['plane']) h m below a camera tilted by pitch0 (deg, + = nose up)."""
+    p0 = np.radians(pitch0)
+    s = np.cos(p0) / (h * np.hypot(plane[0], plane[1]))
+    return float(s), float(-np.sin(p0) / h - s * plane[2])
 
 
 def _fit_prior(q, P, cam, rng, p0, prior, res):

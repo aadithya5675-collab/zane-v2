@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, leg_heading, to_odom
+from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, leg_heading, plan_way, to_odom
 
 CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54, 'body_margin': 0.0,
        'pivot_margin': 0.03, 'stop_distance': 0.60, 'steer_distance': 0.60, 'step_deg': 5.0,
@@ -52,6 +52,10 @@ def test_arrival_within_tolerance_or_past_the_line():
     assert at_goal((5.9, 0.6), A, B, CFG)                    # past the goal line, off to the side
     assert not at_goal((5.6, 0.0), A, B, CFG)
     assert not at_goal((5.77, 0.2), A, B, CFG)               # beside the goal, not past it
+    near = dict(CFG, goal_pass_m=0.5)                        # sand arena: going past beside it is enough
+    assert at_goal((5.5, 0.3, -1.5), A, B, near) is False    # still ahead of it, to the left
+    assert at_goal((5.5, -0.1, -1.5), A, B, near) and not at_goal((5.5, -0.1, -1.5), A, B, CFG)
+    assert not at_goal((5.2, -0.1, -1.5), A, B, near)        # too far to the side
 
 
 def test_no_turn_near_the_goal():
@@ -174,3 +178,84 @@ def test_route_bucket_actions_parse():
     assert actions == {0: ('EXCAVATE', 180.0), 1: ('DUMP', 180.0)}
     route, actions = ForwardAvoid._parse_route('5.5,0;5.5,-4.5,5;back')
     assert route[1] == (5.5, -4.5, 5.0) and actions == {}
+
+
+def test_a_pivot_turns_round_the_real_centre():
+    """Rooms 2026-12-21/22, 82 turns: the rover turns round a point 12 cm behind base_link, so its front corners swing 10 cm wider."""
+    from zane_drive.escape import apply_move
+    x, y, th = apply_move((1.0, 2.0, 0.0), ('P', math.pi / 2), 6, -0.12)[-1]
+    assert abs(x - 0.88) < 1e-9 and abs(y - 2.12) < 1e-9 and abs(th - math.pi / 2) < 1e-9
+    assert apply_move((1.0, 2.0, 0.3), ('P', 0.5), 2)[-1][:2] == (1.0, 2.0)                    # 0 = base_link, as before
+    post = [[0.24, 0.365]]
+    assert heading_clear(post, CFG, math.pi / 2, 0.0) and not heading_clear(post, dict(CFG, pivot_x=-0.12), math.pi / 2, 0.0)
+
+
+SAND = dict({k: v for k, v in CFG.items() if k != 'pivot_margin'}, side_margin=0.15, body_margin=0.09, pivot_x=-0.12, goal_pass_m=0.5, route_plan=True)
+
+
+def rock(x, y, r=0.2):
+    a = np.radians(np.arange(0, 360, 8))
+    return np.column_stack((x + r * np.cos(a), y + r * np.sin(a)))
+
+
+def seen_after(pts, turn, ahead):
+    """The same things after turning (round the turning centre) and driving on."""
+    c, s = math.cos(turn), math.sin(turn)
+    q = (pts - (-0.12, 0.0)) @ np.array([[c, -s], [s, c]])
+    return q + (-0.12 - ahead, 0.0)
+
+
+def test_the_way_is_straight_where_nothing_stands_in_it():
+    assert abs(plan_way(np.zeros((0, 2)), (4.0, 1.0), SAND) - math.atan2(1.0, 4.12)) < 1e-6
+    assert abs(plan_way(rock(2.0, 0.75), (5.0, 0.0), SAND)) < 1e-6
+    assert abs(plan_way(np.vstack((rock(2.0, 0.75), rock(2.0, -0.75))), (5.0, 0.0), SAND)) < 1e-6      # between two rocks 1.1 m apart
+
+
+def test_it_goes_round_a_rock_early_and_keeps_to_that_side():
+    pts, g = rock(2.2, 0.0), np.array([[5.0, 0.0]])
+    way = plan_way(pts, g[0], SAND)
+    assert math.radians(10) <= abs(way) <= math.radians(35)
+    for _ in range(4):                                                # on along it: never back across the front of the rock
+        pts, g = seen_after(pts, way, 0.3), seen_after(g, way, 0.3)
+        before, way = way, plan_way(pts, g[0], SAND)
+        assert way * math.copysign(1.0, before) > -math.radians(30) and heading_clear(pts, SAND, way, 0.3)
+
+
+def test_no_way_to_a_point_inside_something():
+    assert plan_way(rock(3.0, 0.0, 0.7), (3.0, 0.0), SAND) is None
+
+
+def test_the_way_ends_where_the_rover_can_stop():
+    g = (2.6, 0.0)                                                    # it stops 91 cm before a rock; up to 50 cm before the waypoint counts
+    way = plan_way(rock(3.1, 0.0), g, SAND)                           # the rock begins 30 cm behind the waypoint
+    assert way is None or abs(way) > math.radians(5)
+    assert abs(plan_way(rock(3.3, 0.0), g, SAND)) < 1e-6
+
+
+def test_the_way_never_begins_with_a_turn_into_something():
+    corner = np.array([[-0.47, -0.45]])                               # beside the rear corner: +15 deg passes it, +20 deg does not (GPT-6.3)
+    g = (3.0 * math.cos(math.radians(20)) - 0.12, 3.0 * math.sin(math.radians(20)))
+    way = plan_way(corner, g, SAND)
+    assert way is not None and way < math.radians(16)
+
+
+def test_the_way_starts_with_a_turn_it_can_make():
+    beside = np.column_stack((np.linspace(-0.5, 0.3, 17), np.full(17, 0.36)))        # a wall 12 cm to the left: no turning on the spot
+    way = plan_way(np.vstack((beside, rock(1.8, 0.0))), (5.0, 0.0), SAND)
+    assert way is None or not way or not np.any(np.abs(seen_after(beside, way, 0.0)[:, 1]) < 0.24)
+
+
+def test_goal_step_follows_the_way():
+    pose = (1.0, 0.0, 0.0)
+    assert goal_step(pose, B, NONE, SAND, way=0.6) == ('turn', 0.6)
+    assert goal_step(pose, B, NONE, SAND, way=0.1) == ('steer', 0.35)
+    assert goal_step((5.1, 0.1, 0.0), B, NONE, SAND, way=0.6)[0] == 'steer'           # it passes near enough as it is
+    assert goal_step((5.1, 0.6, 0.0), B, NONE, SAND, way=-0.7) == ('turn', -0.7)      # it would not
+
+
+def test_no_turning_between_two_headings_just_as_near_the_goal():
+    goal = (3.0, 3.0)                                                 # at 45 deg, and something stands there: free at about 5 and 85 deg
+    pts = rock(1.0 * math.cos(math.radians(43)), 1.0 * math.sin(math.radians(43)), 0.25)
+    kind, ang = goal_step((0.0, 0.0, 0.0), goal, pts, dict(SAND, route_plan=False))
+    assert kind == 'turn' and ang > math.radians(75)                  # and from there back again: +90, -87, +84 ... (2 min in bench/arena_sim.py)
+    assert goal_step((0.0, 0.0, 0.0), goal, pts, SAND) == ('steer', 0.0)

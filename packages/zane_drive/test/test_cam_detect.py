@@ -1,4 +1,4 @@
-"""cam_detect on ray-traced depth maps: flat sand, a low rock, a crater; with the model's far-floor bias + noise."""
+"""cam_detect on ray-traced depth maps: flat sand, a low rock; with the model's far-floor bias + noise."""
 import numpy as np
 
 from zane_drive.cam_detect import CFG, Geometry, detect
@@ -45,20 +45,6 @@ def test_low_rock_found_at_its_foot():
     assert np.abs(pts[:, 1]).max() <= 0.15
 
 
-def test_crater_patch_starts_before_the_near_rim():
-    # 45 cm wide, 15 cm deep, near rim 0.90 m ahead of the camera; dark inside (shadow)
-    pit = lambda x, y: np.where((x >= 0.9) & (x <= 1.35) & (np.abs(y) <= 0.225), -0.15, 0.0)
-    Z, g = render(pit)
-    img = sand()
-    inside = (g.Xg >= 0.9) & (g.Xg <= 1.35) & (np.abs(-g.a * g.Xg / g.forward) <= 0.2)
-    img[inside] = 70
-    pts, kinds, st, _ = detect(Z, img, g)
-    assert st['ok'] and st['craters'] >= 1, st
-    xs = pts[np.array(kinds) == 'crater', 0] - CFG['cam_x']
-    assert xs.min() <= 0.9, xs.min()                     # patch starts at or before the true near rim
-    assert xs.max() >= 1.2
-
-
 def test_bad_scale_frame_rejected():
     Z, g = render(lambda x, y: np.zeros_like(x))
     pts, kinds, st, _ = detect(Z * 0.5, sand(), g)        # a rejected-fit frame: everything at half distance
@@ -85,9 +71,9 @@ def test_tuning_file(tmp_path=None):
     from zane_drive.cam_detect import load_cfg
     p = os.path.join(tempfile.mkdtemp(), 't.json')
     assert load_cfg(p) == (dict(CFG), {})
-    json.dump({'rock_h': 0.06, 'crater_x': [0.35, 1.5]}, open(p, 'w'))
+    json.dump({'rock_h': 0.06, 'map_x': [0.35, 1.5]}, open(p, 'w'))
     c, over = load_cfg(p)
-    assert c['rock_h'] == 0.06 and c['crater_x'] == (0.35, 1.5) and len(over) == 2
+    assert c['rock_h'] == 0.06 and c['map_x'] == (0.35, 1.5) and len(over) == 2
     json.dump({'rock_hh': 0.06}, open(p, 'w'))
     try:
         load_cfg(p)
@@ -142,7 +128,7 @@ def test_tilted_camera_sees_level_ground_and_the_rock():
             M = cv2.getRotationMatrix2D(c, tilt, 1.0)            # the camera leans: the picture turns the other way
             Z = 1.0 / np.maximum(cv2.warpAffine(1.0 / Z, M, (W, H), borderMode=cv2.BORDER_REPLICATE), 1e-3)
             _, _, st, _ = detect(Z.astype(np.float32), sand(), g, roll_deg=tilt)
-            assert st['ok'] and st['rocks'] == n and st['craters'] == 0, (tilt, n, st)
+            assert st['ok'] and st['rocks'] == n, (tilt, n, st)
 
 
 def test_front_kind_is_acted_on_at_once():

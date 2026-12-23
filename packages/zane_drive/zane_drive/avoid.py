@@ -14,10 +14,11 @@ would touch something it curves less, goes straight, or falls back to the stop-z
 import numpy as np
 
 
-def _rotate(pts, phi):
-    """Points seen from the rover after it has turned by phi (rad, + = left)."""
+def _rotate(pts, phi, cx=0.0):
+    """Points seen from the rover after it has turned by phi (rad, + = left) round the point (cx, 0) of its own frame."""
     c, s = np.cos(phi), np.sin(phi)
-    return np.column_stack((c * pts[:, 0] + s * pts[:, 1], -s * pts[:, 0] + c * pts[:, 1]))
+    x, y = pts[:, 0] - cx, pts[:, 1]
+    return np.column_stack((c * x + s * y + cx, -s * x + c * y))
 
 
 def _body_hit(pts, cfg):
@@ -26,26 +27,41 @@ def _body_hit(pts, cfg):
                   & (np.abs(pts[:, 1]) < cfg['half_width'] + m))
 
 
+def outline(pts, grow=0.0, cell=0.05):
+    """The edge of everything within `grow` m of these points, on a grid of `cell`: all that matters to something that comes from outside, with
+    a fraction of the points."""
+    ij, k = np.round(pts / cell).astype(int), int(round(grow / cell))
+    lo = ij.min(0) - k - 1
+    full = np.zeros(ij.max(0) - lo + k + 2, bool)
+    for a, b in np.argwhere(np.hypot(*np.mgrid[-k:k + 1, -k:k + 1]) < k + 0.3) - k:
+        full[ij[:, 0] - lo[0] + a, ij[:, 1] - lo[1] + b] = True
+    edge = full.copy()
+    edge[1:-1, 1:-1] &= ~(full[2:, 1:-1] & full[:-2, 1:-1] & full[1:-1, 2:] & full[1:-1, :-2])
+    return (np.argwhere(edge) + lo) * cell
+
+
 def _strip(pts, cfg, x1):
     half = cfg['half_width'] + cfg['side_margin']
     return (pts[:, 0] > cfg['front_x'] - 0.02) & (pts[:, 0] < x1) & (np.abs(pts[:, 1]) < half)
 
 
-def find_gap(pts, cfg):
-    """Per direction (+1 left, -1 right): (smallest clear angle or None, furthest reachable angle) in rad."""
+def find_gap(pts, cfg, full=False):
+    """Per direction (+1 left, -1 right): (smallest clear angle or None, furthest reachable angle) in rad. The sweep ends at the gap
+    unless `full`: only then is the second one really how far the body can turn."""
     clear_x = cfg['front_x'] + cfg['stop_distance'] + cfg['clear_margin']
     step = np.radians(cfg['step_deg'])
     out = {}
     for d in (1, -1):
         gap, reach = None, 0.0
         for k in range(1, int(cfg['max_turn_deg'] / cfg['step_deg']) + 1):
-            rp = _rotate(pts, d * k * step)
+            rp = _rotate(pts, d * k * step, cfg.get('pivot_x', 0.0))
             if _body_hit(rp, cfg):
                 break                      # the body would touch something turning this far
             reach = k * step
             if gap is None and not _strip(rp, cfg, clear_x).any():
                 gap = k * step
-                break
+                if not full:
+                    break
         out[d] = (gap, reach)
     return out
 
@@ -53,9 +69,12 @@ def find_gap(pts, cfg):
 def arc_hits(pts, cfg, v, w, horizon_s=1.0, dt=0.1):
     """True if driving at real speed v (m/s) and yaw rate w (rad/s, + left) for horizon_s would bring the outline
     (+ body_margin) onto any point. Points stay put; the rover moves along the arc (2026-12-19, item E: on a 1.2 m
-    curve the outer rear corner swings ~9 cm wider than the side, which the strip check does not see)."""
+    curve the outer rear corner swings ~9 cm wider than the side, which the strip check does not see). It is the turning centre
+    (pivot_x) that runs along the arc."""
     if len(pts) == 0:
         return False
+    cx = cfg.get('pivot_x', 0.0)
+    pts = pts - (cx, 0.0)
     t = np.arange(dt, horizon_s + 1e-9, dt)[:, None]               # (K, 1)
     if abs(w) < 1e-6:
         x, y, th = v * t, np.zeros_like(t), np.zeros_like(t)
@@ -68,7 +87,7 @@ def arc_hits(pts, cfg, v, w, horizon_s=1.0, dt=0.1):
     c, s = np.cos(th), np.sin(th)
     px, py = c * dx + s * dy, -s * dx + c * dy                        # points in the predicted body frame
     m = cfg['body_margin']
-    return bool(np.any((px > cfg['back_x'] - m) & (px < cfg['front_x'] + m) & (np.abs(py) < cfg['half_width'] + m)))
+    return bool(np.any((px > cfg['back_x'] - cx - m) & (px < cfg['front_x'] - cx + m) & (np.abs(py) < cfg['half_width'] + m)))
 
 
 def plan_reverse(pts, cfg):
@@ -139,7 +158,7 @@ def turn_angle(pts, cfg, d):
     step, end = np.radians(cfg['step_deg']), gap
     k = int(round(gap / step)) + 1
     while k * step <= np.radians(cfg['max_turn_deg']):
-        rp = _rotate(pts, d * k * step)
+        rp = _rotate(pts, d * k * step, cfg.get('pivot_x', 0.0))
         if _body_hit(rp, cfg) or _strip(rp, cfg, clear_x).any():
             break
         end = k * step

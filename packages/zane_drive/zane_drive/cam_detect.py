@@ -2,7 +2,7 @@
 docs/research/*camera_hazards_2026-12-22*). Pure numpy + OpenCV, no ROS: tested on the laptop.
 
 Input: Z = optical-axis depth (m) from bench/ground_align.py ('affine' mode at the known pitch), the BGR frame resized to
-the same size. Output: hazard points in base_link (x ahead, y left; m), each tagged rock | crater, plus a status dict.
+the same size. Output: rock points in base_link (x ahead, y left; m), plus a status dict.
 
 Steps (all thresholds in CFG, tuned run by run like the lidar was):
  1. Geometry: each pixel's ray, where it would meet flat ground (Zground, Xground) at camera height h, pitch p down.
@@ -11,8 +11,7 @@ Steps (all thresholds in CFG, tuned run by run like the lidar was):
  3. Height above ground H = h - Z*down; local height = H minus the row-sector median (the ground beside it).
  4. Rocks: local height >= rock_h, components, followed down to their foot (= their distance); real if the face is steep
     (slope >= face_slope) or the depth leaps by top_jump just above the top (the camera sees past it; sand bumps don't).
- 5. Craters: local height <= -crater_h, components, confirmed by a depth jump or a dark interior; placed as a no-go
-    patch from the near rim -0.15 m to +0.55 m, width +-0.10 m (the bottom is often hidden).
+ 5. Craters: hazard_map.craters reads them off the same heights (depth only, operator 2026-12-23).
 """
 import json
 
@@ -31,10 +30,9 @@ CFG = {
     'nearest': 0.15, 'rock_p90_jump': 0.05, 'foot_h': 0.012, 'foot_rows': 30, 'face_dh': 0.04, 'face_slope': 0.5, 'face_cols': 4, 'face_share': 0.25,
     'jump_rows': 5, 'top_jump': 0.15, 'flat_h': 0.02,
     # craters
-    'crater_h': 0.04, 'crater_x': (0.35, 1.3), 'crater_area': 45, 'crater_w_px': 12, 'crater_deep_px': 10,
-    'crater_deep_h': 0.06, 'crater_w_m': (0.15, 0.85), 'jump_m': 0.12, 'jump_cols': 6,
-    'dark_rel': 0.18, 'dark_abs': 0.055, 'dark_support': 0.2,
-    'crater_near': 0.15, 'crater_far': 0.55, 'crater_side': 0.10, 'step': 0.05,
+    'crater_h': 0.04,                                    # lower than this beside the rover = not plain near ground (frame check)
+    # hollows as the fine-tuned network shows them: about a third of their true depth. Chosen on rendered drives (bench/cam_approach.py)
+    'map_x': (0.30, 1.6), 'pit_deep': 0.025, 'pit_core': 40, 'pit_edge': 0.012, 'pit_area': 60, 'pit_width': 0.12,
 }
 
 
@@ -71,6 +69,15 @@ class Geometry:
         self.Zg = zg.astype(np.float32)
         self.Xg = (zg * self.forward).astype(np.float32)          # ahead of the camera
         self.H, self.W = H, W
+
+
+def brighten(bgr, want=80.0, most=10.0):
+    """A dark picture brought to the light the depth network knows: median grey level of its lower 40 % (the ground) to `want`. In the
+    arena at dusk the sky sets the exposure and the sand is left at 5-17 of 255. Daytime pictures come back unchanged. Call it on
+    the full-size picture: averaging down afterwards smooths the few grey levels there are."""
+    ground = float(np.median(bgr[int(bgr.shape[0] * 0.6)::8, ::8].mean(axis=2)))
+    k = min(max(want / max(ground, 1.0), 1.0), most)
+    return cv2.convertScaleAbs(bgr, alpha=k) if k > 1.02 else bgr
 
 
 def row_profile(Z, g, cfg=CFG, trusted=False):
@@ -132,11 +139,15 @@ def _side_ground(Hm, valid, cfg):
     return out
 
 
+def turn(g, roll_deg, cfg=CFG):
+    return cv2.getRotationMatrix2D((cfg['cx'] * g.W / cfg['full_w'], cfg['cy'] * g.H / cfg['full_h']), -roll_deg, 1.0)
+
+
 def level(Z, bgr, g, roll_deg, cfg=CFG):
     """Turn depth map and picture about the lens axis until the ground is level across the picture (roll_deg from the ground
     fit). Without it 2 deg of sideways tilt raises one side of the ground by 3 cm at 1 m and sinks the other: a false rock on
     the left and a false crater on the right (old-rover frames 2026-12-22). -> (Z, bgr, inside mask)"""
-    M = cv2.getRotationMatrix2D((cfg['cx'] * g.W / cfg['full_w'], cfg['cy'] * g.H / cfg['full_h']), -roll_deg, 1.0)
+    M = turn(g, roll_deg, cfg)
     q = cv2.warpAffine(1.0 / np.maximum(Z, 1e-3), M, (g.W, g.H))
     inside = cv2.warpAffine(np.ones((g.H, g.W), np.float32), M, (g.W, g.H)) > 0.999
     Z = np.where(inside, 1.0 / np.maximum(q, 1e-3), np.minimum(g.Zg, 20.0)).astype(np.float32)
@@ -181,7 +192,7 @@ def detect(Z, bgr, g, cfg=CFG, roll_deg=0.0, trusted=False):
     pos = cv2.morphologyEx(cv2.morphologyEx(pos.astype(np.uint8), cv2.MORPH_OPEN, k3), cv2.MORPH_CLOSE,
                            np.ones((3, 5), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(pos, connectivity=8)
-    rocks = 0
+    tall = []                                                # each rock: its points, its height
     for i in range(1, n):
         x0, y0, w, h, area = stats[i]
         if area < cfg['rock_area'] or w < cfg['rock_wh'] or h < cfg['rock_wh']:
@@ -207,7 +218,6 @@ def detect(Z, bgr, g, cfg=CFG, roll_deg=0.0, trusted=False):
         need = max(cfg['face_cols'], cfg['face_share'] * len(cols))
         if not ((peak >= cfg['rock_p90'] and steep >= need) or (peak >= cfg['rock_p90_jump'] and jump >= need)):
             continue
-        rocks += 1
         x_depth = float(np.percentile(X[m], 15))
         if wide_rows[y0:y0 + h].mean() > 0.3:               # spans the view: the row correction pushed it away, use the raw
             x_depth = min(x_depth, float(np.percentile((Z * g.forward)[m], 15)))      # depth (reads short = safe side)
@@ -215,45 +225,10 @@ def detect(Z, bgr, g, cfg=CFG, roll_deg=0.0, trusted=False):
             xc = max(min(float(g.Xg[vb, u]), x_depth), cfg['nearest'])       # never under the rover: it would be ignored there
             pts.append((xc + cfg['cam_x'], -g.a[vb, u] * xc / max(float(g.forward[vb, u]), 1e-3)))
             kinds.append('rock')
-    # ---- craters
-    neg = (Hl <= -cfg['crater_h']) & (g.Xg >= cfg['crater_x'][0]) & (g.Xg <= cfg['crater_x'][1]) & valid
-    neg = cv2.morphologyEx(cv2.morphologyEx(neg.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 5), np.uint8)),
-                           cv2.MORPH_OPEN, k3)
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-    bg = cv2.GaussianBlur(gray, (0, 0), 18)
-    dark = ((bg - gray) / (bg + 0.05) > cfg['dark_rel']) & ((bg - gray) > cfg['dark_abs'])
-    E = Zc - g.Zg
-    n, lab, stats, _ = cv2.connectedComponentsWithStats(neg, connectivity=8)
-    craters = 0
-    for i in range(1, n):
-        x0, y0, w, h, area = stats[i]
-        if area < cfg['crater_area'] or w < cfg['crater_w_px']:
-            continue
-        m = lab == i
-        if (Hl[m] <= -cfg['crater_deep_h']).sum() < cfg['crater_deep_px']:
-            continue
-        cols = [u for u in range(x0, x0 + w) if m[:, u].any()]
-        near_rows = {u: int(np.where(m[:, u])[0].max()) for u in cols}
-        xr = np.array([g.Xg[near_rows[u], u] for u in cols])
-        yr = np.array([-g.a[near_rows[u], u] * g.Xg[near_rows[u], u] / max(float(g.forward[near_rows[u], u]), 1e-3)
-                       for u in cols])
-        width = float(yr.max() - yr.min())
-        if not (cfg['crater_w_m'][0] <= width <= cfg['crater_w_m'][1]):
-            continue
-        jumps = sum(1 for u in cols if near_rows[u] - 4 >= 0 and
-                    E[near_rows[u] - 4, u] - E[min(near_rows[u] + 2, g.H - 1), u] >= cfg['jump_m'])
-        dark_frac = float(dark[m].mean())
-        if jumps < cfg['jump_cols'] and dark_frac < cfg['dark_support']:
-            continue                                         # a negative residual alone: not trusted (furrows)
-        craters += 1
-        rim = float(np.min(xr))
-        for xx in np.arange(rim - cfg['crater_near'], rim + cfg['crater_far'] + 1e-6, cfg['step']):
-            for yy in np.arange(yr.min() - cfg['crater_side'], yr.max() + cfg['crater_side'] + 1e-6, cfg['step']):
-                pts.append((xx + cfg['cam_x'], yy))
-                kinds.append('crater')
-    st.update(ok=True, rocks=rocks, craters=craters)
+        tall.append((np.array(pts[-len(cols):]), peak))
+    st.update(ok=True, rocks=len(tall), craters=0)
     return (np.asarray(pts, np.float64).reshape(-1, 2), kinds, st,
-            {'bgr': bgr, 'inside': inside, 'Hl': Hl, 'pos': pos, 'neg': neg, 'dark': dark})
+            {'bgr': bgr, 'inside': inside, 'Hl': Hl, 'pos': pos, 'rocks': tall})
 
 
 def remember(mem, prev, pts_odom, kinds, ahead, t, cell=0.05, tol=2, near=0.75):
@@ -295,13 +270,13 @@ def forget_flat(mem, Hl, g, pose, t, cfg=CFG, cell=0.05, misses=2, inside=None):
 
 
 def overlay(bgr, dbg, st):
-    """Debug picture: red = rock candidates, blue = depression candidates, yellow = dark, status text."""
+    """Debug picture: red = rock candidates, blue = craters, status text."""
     img = (dbg['bgr'] if dbg else bgr).copy()
     if st.get('blocked'):
         cv2.putText(img, 'BLOCKED: no ground in view', (4, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
     if dbg:
-        img[dbg['dark'].astype(bool)] = (0.5 * img[dbg['dark'].astype(bool)] + (0, 110, 110)).astype(np.uint8)
-        img[dbg['neg'].astype(bool)] = (255, 80, 0)
+        if 'pits' in dbg:
+            img[dbg['pits']] = (255, 80, 0)
         img[dbg['pos'].astype(bool)] = (0, 0, 255)
     txt = (f"ok rocks {st.get('rocks', 0)} craters {st.get('craters', 0)} near {st.get('near_ratio', 0):.2f} "
            f"mad {st.get('near_mad_h', 0) * 100:.1f}cm" + (f" wide {st['wide_at']:.1f}m" if st.get('wide_at') else '')) if st.get('ok') else f"INVALID: {st.get('reason')}"

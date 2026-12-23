@@ -1,5 +1,6 @@
 """Depth Anything 3 SMALL made lean for the rover: same weights, same result, no training (operator 2026-12-22: "optimizing and calibrating it").
     python train/export_da3.py 336x182 [half]     -> train/out/depth_opt/da3s_336x182.onnx (float) and da3s_336x182_mm.onnx (Pi)
+    python train/export_da3.py 336x182 half train/out/craters/x.pt      a fine-tuned one (train/ft_craters.py), as ..._half_x_mm.onnx (marked 'tuned')
 
 What changes against the package's network, for ONE picture from ONE fixed camera:
  - the camera token is computed once from the true lens (cam_enc: field of view, no pose) and baked in. Without it DA3 guesses a lens 1.1-1.9x too long
@@ -104,7 +105,7 @@ def load():
     return DepthAnything3.from_pretrained('depth-anything/DA3-SMALL').model.eval().float()
 
 
-def main(size, half):
+def main(size, half, ckpt=None):
     import onnx
     from onnxruntime.quantization import QuantType, quantize_dynamic
     from onnxruntime.transformers import optimizer
@@ -117,18 +118,25 @@ def main(size, half):
         K = torch.tensor([[FX / FULL_W * W, 0, W / 2], [0, FY / FULL_H * H, H / 2], [0, 0, 1]])[None, None]
         ref = net(x[None], extrinsics=torch.eye(4)[None, None], intrinsics=K)['depth'].squeeze()
         out = m(x)[0]
-    if not half:
+    if ckpt:
+        m.load_state_dict({k: v for k, v in torch.load(ckpt, map_location='cpu', weights_only=True).items() if k != 'uvo'} | {'uvo': m.uvo})
+    elif not half:
         print(f'{size}: lean against the original network: largest relative difference {float(((out - ref) / ref).abs().max()):.1e}')
-    stem = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out', 'depth_opt', f'da3s_{size}' + ('_half' if half else ''))
+    stem = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out', 'depth_opt', f'da3s_{size}' + ('_half' if half else '')
+                        + ('_' + os.path.splitext(os.path.basename(ckpt))[0] if ckpt else ''))
     torch.onnx.export(m, x, stem + '_raw.onnx', input_names=['pixel_values'], output_names=['predicted_depth'], opset_version=17, dynamo=False)
     o = optimizer.optimize_model(stem + '_raw.onnx', model_type='vit', num_heads=6, hidden_size=384, opt_level=0)
     o.save_model_to_file(stem + '.onnx')
     os.remove(stem + '_raw.onnx')
     quantize_dynamic(stem + '.onnx', stem + '_mm.onnx', weight_type=QuantType.QUInt8, op_types_to_quantize=['MatMul'],
                      extra_options={'DefaultTensorType': onnx.TensorProto.FLOAT, 'MatMulConstBOnly': True})
+    if ckpt:                                                    # camera_hazards maps craters only with such a file
+        net = onnx.load(stem + '_mm.onnx')
+        net.metadata_props.add(key='tuned', value=os.path.basename(ckpt))
+        onnx.save(net, stem + '_mm.onnx')
     import collections
     print(stem.split(os.sep)[-1], dict(collections.Counter(n.op_type for n in onnx.load(stem + '.onnx').graph.node).most_common(14)))
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], 'half' in sys.argv[2:])
+    main(sys.argv[1], 'half' in sys.argv[2:], next((a for a in sys.argv[2:] if a.endswith('.pt')), None))

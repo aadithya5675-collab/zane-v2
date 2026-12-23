@@ -14,8 +14,8 @@ forward_avoid:
     steer_rate: 0.3         # rad/s for that curve
     steer_speed_factor: 0.7 # drive at 70 % speed while curving away
     back_x: -0.54           # back of the bucket behind base_link (wall test 2026-12-19: -0.532; was -0.52 from the STL)
-    body_margin: 0.0        # 0 (operator 2026-12-19); turning on the spot keeps pivot_margin
-    pivot_margin: 0.03      # clearance for turning on the spot (5 cm made it rock left/right beside an obstacle, run 23:44)
+    body_margin: 0.0        # 0 (operator 2026-12-19): curves and, since pivot_margin is not read, turning on the spot too
+    pivot_margin: 0.03      # NOT READ by the node (found 2026-12-23): every run since a7b0cf9 turned with body_margin (5 cm made it rock, run 23:44)
     step_deg: 5.0           # gap search: rotate the outline in 5 deg steps
     max_turn_deg: 120.0     # look for a gap up to this far each way
     max_range: 3.0
@@ -41,7 +41,7 @@ forward_avoid:
     scan_change_m: 0.02       # median range change above this = moved
     # 2026-12-19 enhancements (docs/PLAN_avoid_enhance_2026-12-19.md, research docs/research/agy_*_2026-12-19.md)
     real_speed_scale: 2.33    # real m/s per planner m/s: bag run 23:05 drove 0.35 m/s at 178 us (nominal 0.15)
-    arc_check: false          # OFF (operator 2026-12-19): curves are taken as before, without the 1.5 s simulation
+    arc_check: false          # NOT READ by the node (found 2026-12-23): the check of the curve has been on in every run since
     arc_horizon_s: 1.5        # steer-zone curve simulated this far ahead with the real outline (item E)
     arc_dt: 0.05
     age_correct: false        # OFF 2026-12-19: STM32 yaw read 2x the real rotation (bag 23:18), see PI_SETUP_LOG 36
@@ -55,7 +55,7 @@ forward_avoid:
     # with commit_s so it cannot flip left/right every scan.
     turn_mode: angle
     turn_extra_deg: 0.0       # 0 since 2026-12-19: turns now aim into the middle of the gap (gap_aim_max_deg)
-    gap_aim_max_deg: 20.0     # at most this far past the first clear angle
+    gap_aim_max_deg: 20.0     # at most this far past the first clear angle (not read by the node; the code uses the same 20)
     turn_wait_s: 6.0          # no done report this long -> plan again
     commit_s: 1.5             # continuous mode only
     # planned reverse when wedged (operator 2026-12-19): no gap either way and the left+right swing window is under

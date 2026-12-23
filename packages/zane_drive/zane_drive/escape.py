@@ -25,6 +25,8 @@ def wrap(a):
 
 
 class LocalGrid:
+    pivot_x = 0.0                       # turning centre ahead of base_link, m
+
     def __init__(self, size_m=4.0, res=0.05, half_life_s=5.0, hit=0.45, miss=0.15):
         self.res, self.n = res, int(round(size_m / res))
         self.occ = np.zeros((self.n, self.n), np.float32)
@@ -167,11 +169,12 @@ PRIMITIVES = ([('P', math.radians(a)) for a in (15, -15, 30, -30, 45, -45, 60, -
               + [('R', d, math.radians(t)) for d in (0.25, 0.4) for t in (0, 20, -20)])
 
 
-def apply_move(pose, m, n_sub):
-    """Poses along a move (sub-samples), last one = end pose."""
+def apply_move(pose, m, n_sub, cx=0.0):
+    """Poses along a move (sub-samples), last one = end pose. The rover turns round the point (cx, 0) of its own frame, in curves too."""
     x, y, th = pose
     if m[0] == 'P':
-        return [(x, y, th + m[1] * k / n_sub) for k in range(1, n_sub + 1)]
+        return [(x + cx * (math.cos(th) - math.cos(a)), y + cx * (math.sin(th) - math.sin(a)), a)
+                for a in (th + m[1] * k / n_sub for k in range(1, n_sub + 1))]
     if m[0] == 'F':
         return [(x + math.cos(th) * m[1] * k / n_sub, y + math.sin(th) * m[1] * k / n_sub, th) for k in range(1, n_sub + 1)]
     d, dt = m[1], m[2]
@@ -183,7 +186,8 @@ def apply_move(pose, m, n_sub):
         else:                                                # reverse along an arc of length d, heading change dt
             r = d / dt
             a = dt * f
-            out.append((x - r * (math.sin(th + a) - math.sin(th)), y + r * (math.cos(th + a) - math.cos(th)), th + a))
+            out.append((x - r * (math.sin(th + a) - math.sin(th)) + cx * (math.cos(th) - math.cos(th + a)),
+                        y + r * (math.cos(th + a) - math.cos(th)) + cx * (math.sin(th) - math.sin(th + a)), th + a))
     return out
 
 
@@ -191,7 +195,7 @@ def move_ok(grid, pose, m, margin, cm_room=0.08):
     """Is move m from pose still collision-free on the (updated) grid? Same checks as search."""
     occ, fp = grid.occupied(), footprint(grid.res, margin)
     n = max(1, int(abs(m[1]) / math.radians(5))) if m[0] == 'P' else max(2, int(m[1] / 0.05))
-    path = apply_move(pose, m, n)
+    path = apply_move(pose, m, n, grid.pivot_x)
     if any(fp.hits(occ, q[0], q[1], q[2], grid.ox, grid.oy) for q in path):
         return False
     q = path[-1]
@@ -232,7 +236,7 @@ def search(grid, pose, last_dir, tabu, now, margin=0.03, max_depth=5, max_expans
                 n_sub = max(1, int(abs(m[1]) / math.radians(5)))
             else:
                 n_sub = max(2, int(m[1] / 0.05))
-            path = apply_move(p, m, n_sub)
+            path = apply_move(p, m, n_sub, grid.pivot_x)
             if any(fp.hits(occ, q[0], q[1], q[2], ox, oy) for q in path):
                 continue
             q = path[-1]
@@ -260,12 +264,12 @@ def search(grid, pose, last_dir, tabu, now, margin=0.03, max_depth=5, max_expans
     return None
 
 
-def plan_escape(grid, pose, last_dir, tabu, now, attempts=0, max_expansions=1500):
+def plan_escape(grid, pose, last_dir, tabu, now, attempts=0, max_expansions=1500, clear=0.0):
     """search() with escalation (never stuck forever): margin 3 cm, then 1.5 cm, then 0 cm with a longer reverse
     allowed. A margin whose start pose already touches something is skipped (when trapped the rover is often closer
-    than the margin). Returns (moves, margin) or (None, None)."""
-    margins = [0.03, 0.015, 0.0][min(attempts, 2):]
-    for i, m in enumerate(margins):
+    than the margin). clear: more than that tried first (sand arena). Returns (moves, margin) or (None, None)."""
+    margins = ([clear] if clear > 0.03 else []) + [0.03, 0.015, 0.0]
+    for m in margins[min(attempts, len(margins) - 1):]:
         fp = footprint(grid.res, m)
         if fp.hits(grid.occupied(), pose[0], pose[1], pose[2], grid.ox, grid.oy):
             continue
@@ -307,8 +311,10 @@ class EscapeController:
         self.waits = 0
         self.fb_turned, self.fb_pose, self.fb_dir, self.fb_last, self.fb_count = 0.0, None, 0, None, 0
         self.cooldown_until = 0.0
+        self.retry = False                  # escape_retry (sand arena): driven on = a new place, giving up elsewhere no longer counts
         self.hold = None
         self.margin = 0.0
+        self.clear = 0.0                    # clearance the plans try first (body_margin of the sand arena)
 
     # ---- Part 1 ----
     def drove_on(self, pos, need=0.5):
@@ -316,6 +322,8 @@ class EscapeController:
         history. Driving a few cm and stopping again is still the same tight spot."""
         if self.since_pos is None or math.hypot(pos[0] - self.since_pos[0], pos[1] - self.since_pos[1]) >= need:
             self.turns, self.since_pos, self.last_dir = [], pos, 0
+            if self.retry:
+                self.cooldown_until, self.attempts = 0.0, 0
 
     def check_turn(self, now, pos, direction, gap_exists, window):
         """A reactive turn is about to be made. True = go to escape mode instead."""
@@ -372,7 +380,7 @@ class EscapeController:
         if self.moves and move_ok(grid, pose, self.moves[0], self.margin):
             moves = self.moves                            # stick to the plan while its next move still fits
         else:
-            moves, self.margin = plan_escape(grid, pose, self.last_dir, self.tabu, now, self.attempts)
+            moves, self.margin = plan_escape(grid, pose, self.last_dir, self.tabu, now, self.attempts, clear=self.clear)
         if moves:
             m, self.moves = moves[0], moves[1:]           # re-planning every move made it shuffle 10 cm back and forth
         else:
@@ -400,6 +408,8 @@ class EscapeController:
                 if self.waits > 20:                       # ~1.5 s of scans and still nothing fits: give it back
                     self.active, self.waits, self.fb_turned = False, 0, 0.0
                     self.cooldown_until = now + 10.0      # to the normal planner for a while, not straight back
+                    if self.retry:
+                        self.since_pos = tuple(pose[:2])
                     return ('exit',)
                 return ('wait',)
         self.waits = 0
@@ -438,6 +448,6 @@ def fallback_move(grid, pose, last_dir, skip=()):
         n = max(1, int(abs(m[1]) / math.radians(5))) if m[0] == 'P' else 5
         if m[0] in skip:
             continue
-        if not any(fp.hits(occ, q[0], q[1], q[2], g.ox, g.oy) for q in apply_move(pose, m, n)):
+        if not any(fp.hits(occ, q[0], q[1], q[2], g.ox, g.oy) for q in apply_move(pose, m, n, g.pivot_x)):
             return m
     return None

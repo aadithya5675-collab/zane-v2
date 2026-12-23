@@ -6,18 +6,20 @@ points are only ADDED to the lidar points before its unchanged decide().
             frame only, stamped on arrival
   depth     Depth Anything 3 Small at 336x182 (train/export_da3.py: lens baked in, ~2 frames/s), 2 threads (the Pi browns out with
             4). Against DAv2 Metric Small at 448x252 (1.2 frames/s; model file dav2...) on 135 hand-labelled frames: obstacles 75
-            against 73 of 77, false alarms 0 against 12 of 47, but it reads craters as flat ground (0 of 11): those need the ToF
+            against 73 of 77, false alarms 0 against 12 of 47, but as it comes it reads craters as flat ground (0 of 11): fine-tuned for those
   align     bench/ground_align.py: fit_level (DA3) or fit with the known scale (DAv2); no ground in view = something fills it: a
             hazard right ahead ('front'), for blocked_max_s at most, then the frame counts as invalid
-  detect    zane_drive/cam_detect.py (rocks: height + steep face; craters: depression + depth jump / dark interior)
+  detect    zane_drive/cam_detect.py: rocks (height + steep face)
+  map       only with the network fine-tuned for it (train/ft_craters.py, 2026-12-23; its file says so): zane_drive/hazard_map.py reads
+            the craters off the depth, lays them on the ground and votes over the frames. The list of craters and rocks goes to
+            /camera/map (String, JSON) and with a picture into the run's folder (map.json, map.png)
   memory    hazard points moved into the yalio odometry frame with the pose AT CAPTURE TIME (a 1 s old frame is 0.35 m
             behind at cruise), kept rock_ttl / crater_ttl s, and while within keep_near_m of the rover
 Publishes at 10 Hz:
   /camera/hazards (Float32MultiArray [x0, y0, x1, y1, ...], odom frame): rocks, and craters while crater_act is true,
   both only after two frames in a row saw them (cam_detect.remember), and rocks forgotten when the
-  camera sees flat ground there twice (forget_flat); /camera/craters: every suspected crater point, same
-  format, for the ToF that will confirm or dismiss them (operator 2026-12-22; then set crater_act false); and /camera/status (String
-  'ok|invalid|nodata <s since last valid frame> <reason>'). forward_avoid turns them into rover-frame points.
+  camera sees flat ground there twice (forget_flat); /camera/craters: the crater points alone, also while crater_act is false; and
+  /camera/status (String 'ok|invalid|nodata <s since last valid frame> <reason>'). forward_avoid turns them into rover-frame points.
 Every processed frame (camera picture + overlay) is saved under ~/bags/<session>/camera/ for tuning between runs;
 the live overlay is on http://<pi>:8080/ (overlay_port 0 = off).
 """
@@ -41,11 +43,12 @@ from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from std_msgs.msg import Float32MultiArray, String  # noqa: E402
 
-from zane_drive import cam_detect  # noqa: E402
+from zane_drive import cam_detect, hazard_map  # noqa: E402
 
 cv2.setNumThreads(1)
 DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the real tilt DA3's
 #   ground plane reads on a level floor at this input size (336x182: 5.1 +- 0.8, tilt checked against lidar walls 2026-12-22)
+DA3_SEEN_TUNED = 0.0           # the same for the fine-tuned model: it was trained to show the ground as it is
 DAV2_PRIOR = (13.8, 0.02)      # DAv2 Metric Small, this camera and pose: scale and shift on a bare floor (13.4-14.5)
 STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
 
@@ -71,13 +74,14 @@ def cap20_tuning(path):
 class CameraHazards(Node):
     def __init__(self):
         super().__init__('camera_hazards')
-        p = {'model': os.path.expanduser('~/models/da3s_336x182_half_mm.onnx'), 'width': 448, 'height': 252,
+        p = {'model': os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx'), 'width': 448, 'height': 252,
              'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
              'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'),
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
              'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'front_ttl': 1.5, 'blocked_max_s': 3.0,
-             'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True}
+             'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True,
+             'own_tilt': True, 'map_ttl': 60.0}               # only with the fine-tuned model: tilt read from every picture; s a crater or rock stays
         for k, v in p.items():
             self.declare_parameter(k, v)
         c = self.cfg = {k: self.get_parameter(k).value for k in p}
@@ -103,7 +107,13 @@ class CameraHazards(Node):
             raise SystemExit(f"{c['model']}: input {self.net_hw}, output {out}: need a fixed-size export")   # (an old file gave 252x252)
         self.ga_cam = dict(ga.CAM, h=c['cam_h'])
         self.da3 = os.path.basename(c['model']).startswith('da3')
-        self.seen0 = self.det_cfg['seen_pitch'] or -c['pitch_deg'] + DA3_SEEN.get((self.net_hw[1], self.net_hw[0]), -3.0)
+        self.map = hazard_map.HazardMap(c['cell_m']) if 'tuned' in self.sess.get_modelmeta().custom_metadata_map else None
+        self.steeper = DA3_SEEN.get((self.net_hw[1], self.net_hw[0]), -3.0) if self.map is None else DA3_SEEN_TUNED
+        if self.map is None and c['crater_act']:
+            raise SystemExit(f"{c['model']} is not the fine-tuned network: it cannot see craters (crater_act:=false: rocks only)")
+        self.seen0, self.tol = self.det_cfg['seen_pitch'] or -c['pitch_deg'] + self.steeper, (20.0, 14.0)
+        if self.map is not None and c['own_tilt']:              # it reads the tilt off every picture: 34 deg down to 13 up, whatever the mount is
+            self.seen0, self.tol = -10.0, (24.0, 23.0)          # (14 deg down as the middle left out every picture taken nose up, 2026-12-23)
         self.rng, self.fit, self.blocked_since = np.random.default_rng(0), {}, None
         self.lock = threading.Lock()
         self.frame = None                     # (jpeg bytes, arrival time)
@@ -120,7 +130,11 @@ class CameraHazards(Node):
         self.pub = self.create_publisher(Float32MultiArray, 'camera/hazards', 10)
         self.crater_pub = self.create_publisher(Float32MultiArray, 'camera/craters', 10)
         self.status_pub = self.create_publisher(String, 'camera/status', 10)
+        self.map_pub = self.create_publisher(String, 'camera/map', 10)
+        self.track = []
         self.create_timer(0.1, self._publish)
+        if self.map is not None:
+            self.create_timer(2.0, self._publish_map)
         cmd = ['rpicam-vid', '-n', '-t', '0', '--codec', 'mjpeg', '--width', '1536', '--height', '864',
                '--framerate', '5', '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '12',
                '--flush', '--tuning-file', cap20_tuning(c['tuning_file']), '-o', '-']
@@ -199,21 +213,31 @@ class CameraHazards(Node):
         img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
         if img is None or img.shape[:2] != (864, 1536):
             return done
-        small = cv2.resize(img, (c['width'], c['height']))
-        net = small if self.net_hw == [c['height'], c['width']] else cv2.resize(img, (self.net_hw[1], self.net_hw[0]))
+        img = cam_detect.brighten(img)                          # as in training
+        small = cv2.resize(img, (c['width'], c['height']), interpolation=cv2.INTER_AREA)
+        net = small if self.net_hw == [c['height'], c['width']] else cv2.resize(img, (self.net_hw[1], self.net_hw[0]), interpolation=cv2.INTER_AREA)
         x = (net[:, :, ::-1].astype(np.float32) / 255.0 - mean) / std       # resize first: no full-size floats
         raw = self.sess.run(None, {self.inp: x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
         t1 = time.time()
         if raw.shape != (c['height'], c['width']):
             raw = 1.0 / cv2.resize(1.0 / raw, (c['width'], c['height']))      # inverse depth is what is linear on the ground
         if self.da3:                                            # ground_align: + pitch = nose up
-            f = self.ga.fit_level(raw, self.ga_cam, -c['pitch_deg'], self.seen0, rng=self.rng)
+            f = self.ga.fit_level(raw, self.ga_cam, -c['pitch_deg'], self.seen0, self.tol, self.rng)
         else:
             f = self.ga.fit(raw, 'metric', 'affine', self.ga_cam, self.rng, -c['pitch_deg'], DAV2_PRIOR)
-        self.fit, Z = f, None
+        self.fit, Z, cfg, geo, placed = f, None, self.det_cfg, self.geo, None
         if f['ok']:
+            if self.map is not None and c['own_tilt']:           # the rover rocks and the mount may have moved: the picture knows
+                cfg = dict(cfg, pitch_deg=self.steeper - f['seen'])
+                f['s'], f['t'] = self.ga.lay(f['plane'], c['cam_h'], -cfg['pitch_deg'])
+                geo = cam_detect.Geometry(c['height'], c['width'], cfg)
             Z = self.ga.apply(raw, 'metric', f['s'], f['t'], self.ga_cam).astype(np.float32)
-            pts, kinds, st, dbg = cam_detect.detect(Z, small, self.geo, self.det_cfg, f['roll'], True)
+            pts, kinds, st, dbg = cam_detect.detect(Z, small, geo, cfg, f['roll'], True)
+            if self.map is not None and dbg:
+                off = np.array([c['cam_x'], 0.0])
+                found, bare, dbg['pits'] = hazard_map.craters(dbg['Hl'], geo, cfg, dbg['inside'])
+                st['craters'] = len(found)
+                placed = [(kind, q + off, h) for kind, q, h in found] + [(hazard_map.ROCK, hazard_map.whole(q, c['cam_x']), h) for q, h in dbg['rocks']], bare + off
         else:                                                   # hardly any ground in view: something stands right in front
             self.blocked_since = self.blocked_since or t_cap
             y = np.arange(-0.3, 0.31, c['cell_m'])
@@ -243,12 +267,16 @@ class CameraHazards(Node):
                 self.prev = {}, t_cap
             if dbg:
                 with self.lock:
-                    cam_detect.forget_flat(self.memory, dbg['Hl'], self.geo, pose, t_cap, self.det_cfg, c['cell_m'], inside=dbg['inside'])
+                    cam_detect.forget_flat(self.memory, dbg['Hl'], geo, pose, t_cap, cfg, c['cell_m'], inside=dbg['inside'])
+            if placed is not None:
+                with self.lock:
+                    self.map.add(t_cap, pose, *placed, c['act_near_m'])
             if not getattr(self, 'cam_dead', False):
                 self.last_valid, self.state, self.reason = t_cap, 'ok', ''
             if st.get('rocks') or st.get('craters'):
+                ahead = [*pts[:, 0], *(q[:, 0].min() for _, q, _ in (placed or [[]])[0])]
                 self.get_logger().info(f"camera: {st.get('rocks', 0)} rock(s), {st.get('craters', 0)} crater(s), "
-                                       f"nearest {pts[:, 0].min():.2f} m ahead, frame age {age:.2f} s")
+                                       f"nearest {min(ahead):.2f} m ahead, frame age {age:.2f} s")
         else:
             self.state, self.reason = 'invalid', st.get('reason', '?')
             self.get_logger().warn(f"camera frame not used: {self.reason}", throttle_duration_sec=2.0)
@@ -257,6 +285,8 @@ class CameraHazards(Node):
         if self.save_dir:
             meta = {'wait_ms': 1e3 * (t0 - t_cap), 'net_ms': 1e3 * (t1 - t0), 'post_ms': 1e3 * (time.time() - t1), 't_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(), 'kinds': list(kinds),
                     'fit': {k: f.get(k) for k in ('ok', 's', 't', 'roll', 'inliers', 'seen', 'guess')}}
+            if placed is not None:
+                meta.update(pitch=cfg['pitch_deg'], placed=[(kind, *np.round(q.min(0), 2), *np.round(q.max(0), 2), round(h, 3)) for kind, q, h in placed[0]])
             try:
                 self.save_q.put_nowait((t_cap, jpg, self.overlay_jpg, Z, meta))
             except queue.Full:
@@ -296,11 +326,27 @@ class CameraHazards(Node):
             self.memory = keep
             act = [(i, j) for (i, j, kind), (_, ok, _) in keep.items() if ok and (kind != 'crater' or c['crater_act'])]
             sus = [(i, j) for i, j, kind in keep if kind == 'crater']
-        allp, craters = (np.array(q, np.float64).reshape(-1, 2) * c['cell_m'] for q in (act, sus))
+            allp, craters = (np.array(q, np.float64).reshape(-1, 2) * c['cell_m'] for q in (act, sus))
+            if self.map is not None:                       # rocks: the memory above shows them sooner, the map longer and whole
+                craters, rocks = (self.map.points(kind, now, c['map_ttl'], od and od[1:3], c['keep_near_m']) for kind in (hazard_map.CRATER, hazard_map.ROCK))
+                allp = np.vstack((allp, rocks, craters) if c['crater_act'] else (allp, rocks))
         self.crater_pub.publish(Float32MultiArray(data=craters.astype(np.float32).ravel().tolist()))
         self.pub.publish(Float32MultiArray(data=allp.astype(np.float32).ravel().tolist()))
         since = now - self.last_valid if self.last_valid else -1.0
         self.status_pub.publish(String(data=f'{self.state} {since:.2f} {self.reason}'))
+
+    def _publish_map(self):
+        with self.lock:
+            if self.odom:
+                self.track.append(self.odom[-1][1:3])
+            things = self.map.things()
+            img = self.map.picture(self.track) if self.save_dir else None
+        s = json.dumps(things)
+        self.map_pub.publish(String(data=s))
+        if self.save_dir:
+            cv2.imwrite(os.path.join(self.save_dir, 'map.png'), img)
+            with open(os.path.join(self.save_dir, 'map.json'), 'w') as f:
+                f.write(s)
 
     def _serve(self):
         node = self

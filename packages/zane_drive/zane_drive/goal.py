@@ -32,10 +32,13 @@ def goal_distance(pose, b):
 
 
 def at_goal(pose, a, b, cfg):
-    """Within goal_tol of waypoint b, or past the line through b square to the leg a -> b."""
+    """Within goal_tol of waypoint b, past the line through b square to the leg a -> b, or just passing b within goal_pass_m: after a detour
+    it can go past beside b without crossing that line, turn round and pass it again, for minutes (bench/arena_sim.py)."""
     dx, dy = b[0] - pose[0], b[1] - pose[1]
-    h = leg_heading(a, b)
-    return math.hypot(dx, dy) <= cfg['goal_tol'] or dx * math.cos(h) + dy * math.sin(h) <= 0.0
+    h, d = leg_heading(a, b), math.hypot(dx, dy)
+    if d <= cfg.get('goal_pass_m', 0.0) and dx * math.cos(pose[2]) + dy * math.sin(pose[2]) <= 0.0:
+        return True
+    return d <= cfg['goal_tol'] or dx * math.cos(h) + dy * math.sin(h) <= 0.0
 
 
 def heading_clear(pts, cfg, ang, length):
@@ -44,9 +47,9 @@ def heading_clear(pts, cfg, ang, length):
     pts = np.asarray(pts, float).reshape(-1, 2)
     step = math.radians(cfg['step_deg'])
     for k in range(1, int(abs(ang) / step) + 1):
-        if _body_hit(_rotate(pts, math.copysign(k * step, ang)), cfg):
+        if _body_hit(_rotate(pts, math.copysign(k * step, ang), cfg.get('pivot_x', 0.0)), cfg):
             return False
-    rp = _rotate(pts, ang)
+    rp = _rotate(pts, ang, cfg.get('pivot_x', 0.0))
     return not _body_hit(rp, cfg) and not _strip(rp, cfg, cfg['front_x'] + length).any()
 
 
@@ -71,7 +74,49 @@ def best_heading(pts, cfg, e, look):
     return None
 
 
-def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False):
+def plan_way(pts, g, cfg, spare=0.06):
+    """The turn (rad, + left) that begins the quickest free way to g (rover frame, m) round everything in pts: straight there, or straight on
+    to some point and from there straight to g. None if there is no such way. Without it the rover looked 1.2 m ahead, so it turned back
+    to the rock it had just avoided (bench/arena_sim.py: 1190 deg of turns on a route that needs 360)."""
+    cx, n = cfg.get('pivot_x', 0.0), int(180 / cfg['step_deg'])
+    half, front, m = cfg['half_width'] + cfg['side_margin'] + spare, cfg['front_x'] - cx, cfg.get('pivot_margin', cfg['body_margin'])
+    p = np.unique(np.round((np.asarray(pts, float).reshape(-1, 2) - (cx, 0.0)) / 0.05), axis=0) * 0.05          # seen from the turning centre
+    g = np.asarray(g, float) - (cx, 0.0)
+    a = np.radians(cfg['step_deg']) * np.arange(-n, n + 1)
+    x, y = np.outer(np.cos(a), p[:, 0]) + np.outer(np.sin(a), p[:, 1]), np.outer(np.cos(a), p[:, 1]) - np.outer(np.sin(a), p[:, 0])
+    hit = ((x > cfg['back_x'] - cx - m) & (x < front + m) & (np.abs(y) < cfg['half_width'] + m)).any(1)
+    hit[n] = False                                                 # how it stands now
+    lo, hi = max(np.flatnonzero(hit[:n]), default=-1) + 1, min(np.flatnonzero(hit[n:]) + n, default=2 * n + 1)          # how far it can swing round
+    a, free = a[lo:hi], np.where((np.abs(y) < half) & (x > front - 0.02), x, np.inf).min(1, initial=np.inf)[lo:hi] - front
+    stop = lambda t: 0.8 * np.abs(t) + 0.5 * (np.abs(t) > math.radians(cfg['goal_turn_deg']))          # what a turn costs, in metres of driving
+
+    # it stops this far before something behind g (forward_avoid), and nearer than goal_pass_m that counts
+    behind = cfg['front_x'] + cfg['stop_distance'] - cfg.get('goal_pass_m', 0.0)
+
+    def blocked(v):                                                # is the straight way from there to g closed?
+        u, q = g - v, p - v[:, None, :]
+        far = np.maximum(np.hypot(u[:, 0], u[:, 1]), 1e-6)[:, None]
+        t, side = (q * u[:, None, :]).sum(-1) / far, np.abs(q[..., 0] * u[:, None, 1] - q[..., 1] * u[:, None, 0]) / far
+        return ((side < half) & (t > 0.0) & (t < far + behind)).any(1)
+
+    e = math.atan2(g[1], g[0])
+    if a[0] <= e <= a[-1] and not blocked(np.zeros((1, 2)))[0]:
+        return e
+    d = np.array([0.3, 0.6, 0.9, 1.2, 1.6, 2.0, 2.5, 3.0, 4.0])
+    i, j = np.nonzero(d + cfg['stop_distance'] <= free[:, None])
+    a, d = a[i], d[j]
+    v = np.column_stack((d * np.cos(a), d * np.sin(a)))            # where it would turn towards g
+    u = g - v
+    cost = d + np.hypot(u[:, 0], u[:, 1]) + stop(a) + stop((np.arctan2(u[:, 1], u[:, 0]) - a + math.pi) % (2 * math.pi) - math.pi)
+    for k in np.array_split(np.argsort(cost), max(len(cost) // 40, 1)):          # the cheapest first: mostly one of the first few is free
+        k = k[((p[:, 0] - v[k, 0, None]) ** 2 + (p[:, 1] - v[k, 1, None]) ** 2 >= 0.25).all(1)]          # room to turn there; the cheap question first
+        ok = ~blocked(v[k])
+        if ok.any():
+            return float(a[k[np.argmax(ok)]])
+    return None
+
+
+def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False, way=None):
     """One decision while the way ahead is clear and the rover is not at the goal (check at_goal first). Returns:
       ('turn', ang)   the goal is more than goal_turn_deg off and further than goal_near_m: turn on the spot toward it if
                       that way is clear, else to the clear heading nearest it (best_heading) if that is a real turn
@@ -90,12 +135,18 @@ def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False):
     gx, gy = b
     dist = math.hypot(gx - x, gy - y)
     e = wrap(math.atan2(gy - y, gx - x) - th)
-    if abs(e) > math.radians(cfg['goal_turn_deg']) and dist > cfg['goal_near_m']:
+    if way is not None:                              # plan_way: where to begin, instead of straight at it
+        misses = dist * (1.0 if abs(e) > math.pi / 2 else abs(math.sin(e))) > 0.8 * cfg.get('goal_pass_m', 0.0)
+        if abs(way) > math.radians(cfg['goal_turn_deg']) and (dist > cfg['goal_near_m'] or misses):
+            return 'turn', way
+        e = way
+    elif abs(e) > math.radians(cfg['goal_turn_deg']) and dist > cfg['goal_near_m']:
         look = min(dist, cfg['stop_distance'] + cfg['steer_distance'])
         if clear_with_margin(pts, cfg, e, look):
             return 'turn', e
         ang = best_heading(pts, cfg, e, cfg['stop_distance'] + cfg['steer_distance'])
-        if ang is not None and abs(ang) > math.radians(cfg['goal_turn_deg']) and abs(wrap(e - ang)) < abs(e):
+        gain = math.radians(cfg['goal_turn_deg']) if cfg.get('route_plan') else 0.0       # else +90, -87, +84, ... between two just as near it
+        if ang is not None and abs(ang) > math.radians(cfg['goal_turn_deg']) and abs(wrap(e - ang)) < abs(e) - gain:
             return 'turn', ang                       # the clear heading nearest the goal: round the obstacle's end
         return 'steer', 0.0
     on = math.radians(cfg['goal_corr_off_deg'] if correcting else cfg['goal_corr_on_deg'])

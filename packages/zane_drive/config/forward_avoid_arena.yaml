@@ -1,0 +1,43 @@
+# Sand arena (2026-12-23): on top of forward_avoid.yaml with run.launch.py arena:=true. Indoors nothing changes without it.
+# Measured in 15 arena bags of 2026-12-22, chosen in bench/arena_sim.py (docs/ANALYSIS_arena_2026-12-22.md).
+forward_avoid:
+  ros__parameters:
+    min_us: 180.0             # sand, share of the time it stood under power: 62 % at 80-130 us, 8 % at 130-180, 1 % from 212 (then see below)
+    speed_file: ~/.zane/last_speed_arena.json       # indoors goes on from its own last speed
+    measured_pose: true       # travel, stall check, escape moves and memory from gyro_odom instead of the motor power
+    # a post the rocking scan plane passes over stays an obstacle, sand seen for a moment does not become one: only what was there for 1 s
+    # is kept (recordings, 3.5 min of driving: 1 stop for nothing, the short memory 4)
+    memory: false
+    world_memory: true
+    wm_confirm_s: 1.0
+    wm_warmup_s: 1.5          # and it looks round that long before it moves off
+    wm_close_m: 0.35          # this near the bumper it counts at once: a rock seen late, over the crest of a wave
+    snap: false               # its start scan contains the arena walls: not allowed
+    # clearance: rocks are wider on the ground than where the scan plane cuts them, and the turning centre wanders by 4 cm from turn to turn
+    side_margin: 0.15
+    body_margin: 0.09         # curves, turning on the spot, and tried first by the escape moves
+    pivot_x: -0.12            # it turns round a point 12 cm behind base_link (82 turns in the room, 17 in the arena)
+    open_ground: true          # a tight spot is where it cannot swing round, not where a small turn is enough; the route waits after an escape turn too
+    goal_pass_m: 0.5          # driving past a waypoint this near counts as reached: its own position is not known better than that here
+    route_plan: true          # the way to the waypoint round everything it remembers (goal.py plan_way), not only what stands within 1.2 m:
+                              # without it, it turned back to the rock it had just avoided, 1189 deg in all for a route that needs 360
+    goal_give_m: 0.8          # no way to a waypoint this near (a rock on it): near enough, on to the next one. Never at a bucket waypoint
+    escape_retry: true        # giving up in one corner no longer lets it swing left and right in the next one
+    escape_speed: 0.18        # 214 us; the 142 us of the floor do not move it reliably here
+    # not moving with nothing in the way: one push, and if that fails escape mode (backs out along its own tracks)
+    push_first: true
+    motion_window_s: 0.5      # gyro_odom shows it quickly: really driving (190 us and more) it went over 3 cm in 0.5 s in 99.4 % of the scans
+    stuck_travel_m: 0.03
+    stuck_window_s: 0.3
+    stuck_steps: 1
+    stuck_step_us: 60.0
+    bump_keep_s: 60.0         # and where even that failed is an obstacle for a minute: a boulder lower than the scan plane, or a soft hole.
+                              # The same for a turn the STM32 gives up (it was asked for again and again)
+    turn_wait_s: 13.0         # the STM32 gives a blocked turn up after 1.5 s + 1 s per 17 deg: wait for that report (6 s: over before it came)
+    push_keep_m: 0.4          # a push that works is kept this far: soft patches are bigger than the first 5 cm
+    # floor figure = 180 us, 0.28 m/s in sand, the slowest that moves reliably. A crater is on the map 20 cm before the bumper in 75-85 % of rendered
+    # drives, at 0.42 m/s in 62 % (bench/cam_approach.py). The 0.25 of the floor is 127 us and stands still here
+    camera_max_speed: 0.355
+    camera_grow_m: 0.08       # kept this much further (10 cm on the 5 cm grid) from what the camera has mapped: the position wanders until it turns
+                              # beside it. 0.15 boxed the rover in: 74 of 95 simulated routes arrived instead of 90 of 96
+    camera_stale_s: 2.0       # no good picture for so long: stand still. In the camera runs of 2026-12-22 the last one was never more than 1.7 s old

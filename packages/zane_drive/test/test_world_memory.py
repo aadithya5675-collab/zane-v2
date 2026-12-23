@@ -106,3 +106,11 @@ def test_far_flicker_is_still_not_kept():
     for i in range(3):
         wm.update(i * DT, (0.0, 0.0, 0.0), blob(1.5, 0.0), BODY)
     assert len(wm.update(1.0, (0.0, 0.0, 0.0), np.zeros((0, 2)), BODY)) == 0
+
+
+def test_known_leaves_out_what_would_be_under_the_rover():
+    wm = WorldMemory()
+    for i in range(12):
+        wm.update(i * DT, (0.0, 0.0, 0.0), blob(1.0, 0.0), BODY)
+    assert len(wm.known((0.0, 0.0, 0.0), BODY))
+    assert len(wm.known((1.0, 0.0, 0.0), BODY)) == 0

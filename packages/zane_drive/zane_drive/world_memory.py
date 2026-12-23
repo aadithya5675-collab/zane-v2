@@ -27,9 +27,37 @@ class WorldMemory:
         self.gap_s, self.keep_s, self.see_through, self.beam = gap_s, keep_s, see_through, math.radians(beam_deg)
         self.close_m = close_m
         self.cells = {}               # (i, j) -> [first_seen, last_seen, hits, nearest range seen, touched]
+        self.bumps = {}               # (i, j) -> remembered until
 
     def confirmed(self, e):
         return e[2] >= self.confirm_hits and e[1] - e[0] >= self.confirm_s
+
+    def bump(self, t, pose, pts, keep_s):
+        """The rover pushed against pts (rover frame) and did not move, whatever the lidar sees there: obstacles for keep_s."""
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        for x, y in pts:
+            k = math.floor((pose[0] + c * x - s * y) / self.cell), math.floor((pose[1] + s * x + c * y) / self.cell)
+            self.cells[k] = [t - self.confirm_s, t + keep_s - self.keep_s, self.confirm_hits, 0.0, True]
+            self.bumps[k] = t + keep_s
+
+    def unbump(self):
+        for k in self.bumps:
+            self.cells.pop(k, None)
+        self.bumps = {}
+
+    def bumped(self, t, pose):
+        """The bumps still remembered, rover frame (N, 2)."""
+        self.bumps = {k: end for k, end in self.bumps.items() if end > t}
+        d = (np.array(list(self.bumps), float).reshape(-1, 2) + 0.5) * self.cell - pose[:2]
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        return d @ np.array([[c, -s], [s, c]])
+
+    def known(self, pose, body):
+        """Everything it holds for real, rover frame (N, 2), but nothing under the rover (as in update)."""
+        d = (np.array([k for k, e in self.cells.items() if self.confirmed(e)], float).reshape(-1, 2) + 0.5) * self.cell - pose[:2]
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        p, (back_x, front_x, half_w, m) = d @ np.array([[c, -s], [s, c]]), body
+        return p[(p[:, 0] <= back_x - m) | (p[:, 0] >= front_x + m) | (np.abs(p[:, 1]) >= half_w + m)]
 
     def update(self, t, pose, pts, body):
         """t s, pose (x, y, yaw) in the odometry frame, pts (N, 2) this scan in the rover frame, body (back_x, front_x,
@@ -57,7 +85,7 @@ class WorldMemory:
             elif e is None or (t - e[1] > self.gap_s and not self.confirmed(e)):
                 self.cells[k] = [t, t, 1, r, False]   # new, or back after a gap before it was static: start again
             else:
-                e[1], e[2], e[3] = t, e[2] + 1, min(e[3], r)
+                e[1], e[2], e[3] = max(e[1], t), e[2] + 1, min(e[3], r)
         ang = np.arctan2(pts[:, 1], pts[:, 0])
         out = []
         for k, e in list(self.cells.items()):

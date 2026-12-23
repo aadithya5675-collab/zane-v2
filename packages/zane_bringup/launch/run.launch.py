@@ -5,14 +5,15 @@
       # the simple lidar run through the STM32: moves only while the transmitter CH6 is at AUTO
   ... simple:=true stm:=true goal:=5.8   # simple run that stops at the point 5.8 m ahead of where AUTO started
   ... simple:=true stm:=true route:='5.8,0;5.8,-4,5;0,0'   # waypoints (x ahead, y left of the start, hold s)
+  ... simple:=true stm:=true arena:=true   # sand: position from gyro_odom, forward_avoid_arena.yaml over all other drive settings
 Start order is staggered so each layer finds the TF/topics it needs."""
 import os
 import sys
 import time
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, TimerAction
-from launch.conditions import IfCondition
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -21,8 +22,8 @@ from launch_ros.substitutions import FindPackageShare
 sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
-BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/status', '/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
-              '/odom_yalio', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
+BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/map', '/camera/status', '/stm/yaw', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+              '/odom_yalio', '/odom_gyro', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
 def inc(pkg, name, args=None, cond=None):
@@ -35,6 +36,26 @@ def on_nav_cores(launch_file, cond=None):
     """Start a layer as its own `ros2 launch` under taskset, so all of its nodes inherit cores 2-3."""
     return ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'launch', 'zane_bringup', launch_file],
                           output='screen', condition=cond)
+
+
+def planner(context):
+    """forward_avoid. In the arena its position comes from gyro_odom, and the arena file goes last, so it wins over run_args."""
+    arena = LaunchConfiguration('arena').perform(context) == 'true'
+    conf = [PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', f]) for f in ('forward_avoid.yaml', 'forward_avoid_arena.yaml')]
+
+    def arg(name, kind):
+        return ParameterValue(LaunchConfiguration(name), value_type=kind)
+    given = {'goal_m': arg('goal', float), 'seq_m': arg('seq', float), 'route': arg('route', str), 'world_memory': arg('memory', bool),
+             'use_camera': arg('camera', bool), 'camera_max_speed': arg('camera_speed', float), 'min_us': arg('min_us', float),
+             'escape': arg('escape', bool), 'snap': arg('snap', bool)}
+    on = IfCondition(LaunchConfiguration('simple'))
+    nodes = [Node(package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
+                  parameters=[conf[0], given] + conf[1:] * arena,
+                  remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))]
+                  + [('odom_yalio', 'odom_gyro')] * arena, prefix=RT_PREFIX, condition=on)]
+    if arena:
+        nodes.insert(0, Node(package='zane_drive', executable='gyro_odom', name='gyro_odom', output='screen', prefix=RT_PREFIX, condition=on))
+    return nodes
 
 
 def generate_launch_description():
@@ -53,8 +74,9 @@ def generate_launch_description():
         DeclareLaunchArgument('camera', default_value='false'),   # simple run: camera low rocks / craters (camera_hazards)
         # field tuning (~/.zane/run_args), defaults = forward_avoid.yaml; detector thresholds are in ~/.zane/cam_tune.json
         DeclareLaunchArgument('camera_speed', default_value='0.25'),   # m/s cap while the camera is on (floor figure 0.00197 m/s per us)
-        DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/da3s_336x182_half_mm.onnx')),
-        DeclareLaunchArgument('min_us', default_value='110.0'),
+        DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx')),
+        DeclareLaunchArgument('min_us', default_value='110.0'),        # arena:=true has its own
+        DeclareLaunchArgument('arena', default_value='false'),
         DeclareLaunchArgument('escape', default_value='true'),
         DeclareLaunchArgument('snap', default_value='false'),   # route: align to the start scan on the last leg
         DeclareLaunchArgument('goal', default_value='0.0'),
@@ -71,25 +93,13 @@ def generate_launch_description():
                                                 'drive': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'gpio'"])}),
         Node(package='zane_viz', executable='map_view', name='map_view', prefix=f'taskset -c {NAV_CPUS}',
              condition=IfCondition(LaunchConfiguration('view'))),
-        TimerAction(period=8.0, actions=[Node(
-            package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
-            parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid.yaml']),
-                        {'goal_m': ParameterValue(LaunchConfiguration('goal'), value_type=float),
-                         'seq_m': ParameterValue(LaunchConfiguration('seq'), value_type=float),
-                         'route': ParameterValue(LaunchConfiguration('route'), value_type=str),
-                         'world_memory': ParameterValue(LaunchConfiguration('memory'), value_type=bool),
-                         'use_camera': ParameterValue(LaunchConfiguration('camera'), value_type=bool),
-                         'camera_max_speed': ParameterValue(LaunchConfiguration('camera_speed'), value_type=float),
-                         'min_us': ParameterValue(LaunchConfiguration('min_us'), value_type=float),
-                         'escape': ParameterValue(LaunchConfiguration('escape'), value_type=bool),
-                         'snap': ParameterValue(LaunchConfiguration('snap'), value_type=bool)}],
-            remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))],
-            prefix=RT_PREFIX, condition=IfCondition(LaunchConfiguration('simple')))]),
+        TimerAction(period=8.0, actions=[OpaqueFunction(function=planner)]),
         # camera hazards on the nav cores (2 ONNX threads; the lidar chain keeps cores 0-1); frames go beside the bag
         TimerAction(period=5.0, actions=[Node(
             package='zane_drive', executable='camera_hazards', name='camera_hazards', output='screen',
             parameters=[{'session': session, 'model': ParameterValue(LaunchConfiguration('camera_model'), value_type=str)}],
             prefix='taskset -c 1,2,3',   # still 2 threads; core 1 is free beside the lidar chain (which has RT priority)
+            remappings=[('odom_yalio', PythonExpression(["'odom_gyro' if '", LaunchConfiguration('arena'), "' == 'true' else 'odom_yalio'"]))],
             condition=IfCondition(LaunchConfiguration('camera')))]),
         # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; lifecycle-managed (autostart)
         TimerAction(period=6.0, actions=[
@@ -107,8 +117,9 @@ def generate_launch_description():
                        condition=IfCondition(LaunchConfiguration('record'))),
         ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'python3', os.path.expanduser('~/zane-v2/bench/record_frames.py'),
                             session], output='screen', condition=IfCondition(LaunchConfiguration('frames'))),
-        TimerAction(period=4.0, actions=[inc('zane_bringup', 'localization.launch.py')]),
-        TimerAction(period=7.0, actions=[on_nav_cores('slam.launch.py')]),
+        # not in the arena: they work with its walls (not allowed), nothing there uses them, and the processor has other things to do
+        TimerAction(period=4.0, actions=[inc('zane_bringup', 'localization.launch.py', cond=UnlessCondition(LaunchConfiguration('arena')))]),
+        TimerAction(period=7.0, actions=[on_nav_cores('slam.launch.py', UnlessCondition(LaunchConfiguration('arena')))]),
         TimerAction(period=12.0, actions=[on_nav_cores('navigation.launch.py',
                                                        IfCondition(LaunchConfiguration('nav')))]),
         TimerAction(period=25.0, actions=[on_nav_cores('explore.launch.py',

@@ -1,6 +1,6 @@
 import numpy as np
 
-from zane_drive.avoid import arc_hits, decide, find_gap, plan_reverse, turn_angle
+from zane_drive.avoid import arc_hits, decide, find_gap, outline, plan_reverse, turn_angle
 
 CFG = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.23, 'side_margin': 0.05, 'front_x': 0.31,
        'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60, 'steer_rate': 0.3,
@@ -139,3 +139,13 @@ def test_reverse_arc_prefers_the_side_that_opens_a_gap():
     cfg = dict(CFG, reverse_speed=0.12, reverse_s=0.4, reverse_turn_rate=0.5, pivot_margin=0.03)
     w = plan_reverse(pts, cfg)
     assert w is not None
+
+
+def test_outline_keeps_the_edge_and_grows_it():
+    p = np.stack(np.meshgrid(np.arange(9), np.arange(9)), -1).reshape(-1, 2) * 0.05 + (1.0, -0.2)          # a crater of 40 cm, 81 cells
+    q = outline(p)
+    assert len(q) == 32 and np.allclose(sorted(map(tuple, q)), sorted(tuple(v) for v in p if (np.abs(v - (1.2, 0.0)) > 0.17).any()))
+    g = outline(p, 0.15)
+    assert len(g) < 60 and np.allclose(g.min(0), (0.85, -0.35)) and np.allclose(g.max(0), (1.55, 0.35))
+    assert all(0.10 < np.hypot(*(p - v).T).min() < 0.17 for v in g)
+    assert np.allclose(outline(p[:1]), p[:1]) and len(outline(p[:1], 0.15)) == 16
