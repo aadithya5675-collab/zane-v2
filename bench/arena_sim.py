@@ -15,7 +15,8 @@ From the arena bags of 2026-12-22 (15 runs, 186 s of driving forward):
     0.23 s (median) for the first 3 cm after standing
 Guessed, not measured: obstacle sizes and heights (rocks and mounds are half ellipsoids: at the scan plane narrower than on the ground), the few very soft places, curves needing 20 us more.
 Contacts are counted on the true outline, so an obstacle the lidar cannot see still counts ('low' = rocks and blocks under the scan
-plane and craters, LOW of them: only the camera can prevent those). The camera (use_camera=true) is a stand-in with the real
+plane and craters, LOW of them: only the camera can prevent those). A crater stops nothing: it counts once a wheel is 3 cm past its rim (the
+bucket hangs over it). What a wheel in a crater does to the drive after that is not simulated. The camera (use_camera=true) is a stand-in with the real
 node's delay, view and map (hazard_map.HazardMap); how often it sees something comes from CAM_SEES.
 """
 import argparse
@@ -38,6 +39,7 @@ MOUNT = math.radians(float(os.environ.get('MOUNT', 0)))              # deg the l
 ROCK = [float(v) for v in os.environ.get('ROCK', '0.1,0.2,0.30,0.45').split(',')]        # rocks: radius from, to, height from, to (rulebook: 0.15,0.2 and 'random heights')
 SAND_K, SAND_DEAD = [float(v) for v in os.environ.get('LAW', '0.0037,104').split(',')]        # m/s = K * (us - DEAD) once it moves; hard floor: 0.0034,63
 X0, X1, HW = -0.54, 0.31, 0.24                      # rover outline
+WHEELS = -0.32                                      # end of the rear tyres; behind them the bucket, above the ground
 W, H = [float(v) for v in os.environ.get('SIZE', '10,7').split(',')]        # arena
 MANY = [int(v) for v in os.environ.get('MANY', '5,2').split(',')]           # rocks, mounds
 COLUMN, ANYWHERE = int(os.environ.get('COLUMN', 0)), int(os.environ.get('ANYWHERE', 0))        # column in the middle; start anywhere, facing anywhere
@@ -82,21 +84,60 @@ def need_at(field, x, y):
     return (1 - a) * ((1 - b) * field[i, j] + b * field[i, j + 1]) + a * ((1 - b) * field[i + 1, j] + b * field[i + 1, j + 1])
 
 
-def room(obs, x, y, th):
+def room(obs, x, y, th, back=X0):
     """m between the rover's outline and each obstacle, and the nearest wall (negative: inside)."""
     dx, dy = obs[:, 0] - x, obs[:, 1] - y
     c, s = math.cos(th), math.sin(th)
     bx, by = c * dx + s * dy, -s * dx + c * dy
     corners = np.array([(x + a * c - b * s, y + a * s + b * c) for a in (X0, X1) for b in (-HW, HW)])
-    return np.hypot(np.maximum(np.maximum(X0 - bx, bx - X1), 0), np.maximum(np.abs(by) - HW, 0)) - obs[:, 2], min(corners.min(), (np.array([W, H]) - corners).min())
+    return np.hypot(np.maximum(np.maximum(back - bx, bx - X1), 0), np.maximum(np.abs(by) - HW, 0)) - obs[:, 2], min(corners.min(), (np.array([W, H]) - corners).min())
 
 
 def touches(obs, x, y, th, old):
     """Does the move from the pose old to (x, y, th) run into something? Along or away from what it touches already is free: a turn that ended
     1 deg further, against a rock, held it there to the end of the run."""
     (gap, wall), (gap0, wall0) = room(obs, x, y, th), room(obs, *old)
-    hit, wall = (gap < 0) & (gap < gap0 - 1e-3), wall < 0 and wall < wall0 - 1e-3
-    return 'low' if (hit & (obs[:, 3] < 0.2)).any() and not (hit & (obs[:, 3] >= 0.2)).any() and not wall else bool(hit.any() or wall)
+    hit, wall = (gap < 0) & (gap < gap0 - 1e-3) & (obs[:, 3] > 0), wall < 0 and wall < wall0 - 1e-3
+    return 'low' if (hit & (obs[:, 3] < LZ)).any() and not (hit & (obs[:, 3] >= LZ)).any() and not wall else bool(hit.any() or wall)
+
+
+class Faults:
+    """What the real rover may do to it (asked GPT-6.3 and agy, 2026-12-24): FAULT="stall=.4/10,jump=.2/60", each <size>[/<s it lasts>]/<s between them, on average>.
+      stall  s the driver's program stands still (busy Pi, no scans); the wheels go on for 0.5 s, then the bridge stops them
+      slow   it gets every n-th scan only (all the time)
+      jump   m the position jumps (scans matched wrongly)                        bias   deg/s the gyro drifts; the STM32 holds that heading
+      blind  deg without an echo (sun)          noise  share of beams with a wrong echo          sag    share of the speed that is missing (battery)
+      mute   share of turns whose end is not reported     deaf   share of turn commands lost     laser, lens   deg it looks further left than it believes"""
+    def __init__(self, rng):
+        self.rng, self.set, self.until = rng, {k: [float(q) for q in v.split('/')] for k, v in (p.split('=') for p in os.environ.get('FAULT', '').split(',') if p)}, {}
+        self.n, self.yaw, self.off, self.way, self.last = 0, 0.0, np.zeros(2), 0.0, 0.0
+
+    def on(self, k, t):
+        """Its size while it lasts, else 0; starts by chance."""
+        v = self.set.get(k)
+        if v is None or len(v) == 1:
+            return v[0] if v else 0.0
+        if t >= self.until.get(k, 0.0) and self.rng.random() < DT / v[-1]:
+            self.until[k] = t + (v[1] if len(v) == 3 else v[0] if k == 'stall' else DT)
+            self.way = self.rng.uniform(-math.pi, math.pi)
+        return v[0] if t < self.until.get(k, 0.0) else 0.0
+
+    def echoes(self, t, r):
+        wide, share = self.on('blind', t), self.on('noise', t)
+        r = np.where(np.abs(np.remainder(BEAMS - self.way + math.pi, 2 * math.pi) - math.pi) < math.radians(wide) / 2, np.inf, r) if wide else r
+        return np.where(self.rng.random(len(r)) < share, self.rng.uniform(0.2, 6.0, len(r)), r) if share else r
+
+    def asleep(self, t):
+        self.n += 1
+        if self.on('stall', t) > 0.0 or self.n % max(int(self.on('slow', t)), 1) > 0:
+            return True
+        self.last = t
+        return False
+
+
+def crossed(obs, x, y, th):
+    """The craters a wheel is in."""
+    return set(np.flatnonzero((obs[:, 3] < 0) & (room(obs, x, y, th, WHEELS)[0] < -0.03)))
 
 
 def dunes(rng):
@@ -149,46 +190,52 @@ def scan(obs, x, y, th, pitch, roll, rng, drop, sand=None):
 
 
 class Camera:
-    """camera_hazards.py seen from outside: a frame every 0.42 s, its result 0.6 s later, craters and low rocks voted onto the real HazardMap.
-    What it misses it takes for bare ground. A thing it is bad at stays hard: mostly missed or mostly seen (luck), not a new throw per frame."""
-    def __init__(self, rng):
+    """camera_hazards.py seen from outside: a frame every CAM_DT s, its result CAM_LATE s later, craters and rocks voted onto the real HazardMap.
+    What it misses it takes for bare ground, also the part of a thing that is still in the picture. One thing is harder than another (luck).
+    It sees high rocks and heaps too, on the ground, where they are wider than at the scan plane; and natural hollows it takes for craters (GHOSTS)."""
+    def __init__(self, rng, obs):
         from zane_drive import hazard_map
-        self.H, self.map = hazard_map, hazard_map.HazardMap()
-        self.rng, self.next, self.wait, self.luck, self.met = rng, 100.0, [], rng.random(100), {}
-        x, y = np.meshgrid(np.arange(0.35, 1.6, 0.04), np.arange(-1.2, 1.2, 0.04))
-        self.view = np.column_stack((x.ravel(), y.ravel()))[np.abs(y.ravel()) < 0.75 * x.ravel()]          # ahead and left of the camera
+        self.H, self.map = hazard_map, hazard_map.HazardMap(bare=CAM_BARE, side=CAM_SIDE, sure=CAM_SURE)
+        self.rng, self.next, self.wait, self.luck, self.met = rng, 100.0, [], np.exp(CAM_LUCK * rng.normal(size=200)), {}
+        self.reads = rng.normal(size=200)                         # how deep each hollow reads
+        self.ghosts = [(*rng.uniform((0, 0), (W, H)), rng.uniform(0.08, 0.15), -0.05) for _ in range(rng.poisson(GHOSTS * W * H))]
+        for a, b, r, h in obs:                                    # and some beside a stone
+            if h > 0 and rng.random() < BESIDE:
+                e = rng.uniform(0, 2 * math.pi)
+                self.ghosts.append((a + (r + 0.08) * math.cos(e), b + (r + 0.08) * math.sin(e), 0.12, -0.05))
+        x, y = np.meshgrid(np.arange(CAM_NEAR, 1.6, 0.04), np.arange(-1.2, 1.2, 0.04))
+        self.view = np.column_stack((x.ravel(), y.ravel()))[np.abs(y.ravel()) < 0.75 * x.ravel()]          # ahead and left of the lens
 
-    def step(self, t, obs, x, y, th, odo):
+    def step(self, t, obs, x, y, th, odo, _):
         if t >= self.next:
-            self.next, found, bare = t + 0.42, [], np.ones(len(self.view), bool)
-            things = [(a, b, r, h, k) for k, (a, b, r, h) in enumerate(obs) if h < 0.27]
-            if self.rng.random() < CAM_FALSE:
-                f = self.rng.uniform((0.6, -0.5), (1.4, 0.5))
-                things.append((x + math.cos(th) * (f[0] + 0.23) - math.sin(th) * f[1], y + math.sin(th) * (f[0] + 0.23) + math.cos(th) * f[1], 0.12, -0.1, None))
-            for a, b, r, h, k in things:
-                fx, fy = math.cos(th) * (a - x) + math.sin(th) * (b - y) - 0.23, -math.sin(th) * (a - x) + math.cos(th) * (b - y)
-                near = fx - r
-                if not (0.4 < near < 1.5 and abs(fy) < 0.75 * near):
+            self.next, found, bare = t + CAM_DT, [], np.ones(len(self.view), bool)
+            for k, (a, b, r, h) in enumerate([*obs, *self.ghosts]):
+                fx, fy = math.cos(th) * (a - x) + math.sin(th) * (b - y) - CAM_LENS, -math.sin(th) * (a - x) + math.cos(th) * (b - y)
+                near = math.hypot(fx, fy) - r                     # its near rim; that may lie below the picture
+                if near > 1.5 or (np.hypot(self.view[:, 0] - fx, self.view[:, 1] - fy) < r).sum() < 6:
                     continue
-                if k is not None and near < 1.1:
+                if near < 1.1:
                     self.met[k] = self.met.get(k, 0) + 1
-                if k is not None and self.rng.random() > (0.9 if self.luck[k] < np.interp(near, *CAM_SEES['crater' if h < 0 else 'rock']) else 0.1):
+                if self.rng.random() > np.interp(near, *CAM_SEES['crater' if h < 0 else 'rock' if h < 0.2 else 'boulder' if r < 0.5 else 'heap']) ** self.luck[k]:
                     continue
-                q = self.view - (fx + self.rng.normal(0.02, 0.07), fy + self.rng.normal(0, 0.05))
-                on = np.hypot(*q.T) < max(r, 0.08) * self.rng.uniform(0.8, 1.15)
+                q = self.view - (fx + self.rng.normal(0.02, 0.07), fy + self.rng.normal(0, 0.04))
+                on = np.hypot(*q.T) < (max(r * np.interp(near, (0.4, 0.6, 1.0, 1.45), (0.95, 0.87, 0.77, 0.5)) * self.rng.uniform(0.85, 1.15), 0.08) if r < 0.3 else r + self.rng.normal(0, 0.05))
+                if r >= 0.3:                                      # of a heap its front (hazard_map.whole)
+                    on &= self.view[:, 0] < max(near, CAM_NEAR) + 0.55
                 if on.any():                                      # ROCK_FULL=0: of a rock only the foot in front
                     p = self.view[on]
-                    found.append((self.H.CRATER, p, h) if h < 0 else (self.H.ROCK, p if ROCK_FULL else p[p[:, 0] < p[:, 0].min() + 0.06], h))
+                    deep = -0.043 - 0.010 * self.reads[k] - 0.008 * self.rng.normal() if k < len(obs) else -0.031 - 0.004 * self.reads[k] - 0.004 * self.rng.normal()
+                    found.append((self.H.CRATER, p, deep) if h < 0 else (self.H.ROCK, p if ROCK_FULL else p[p[:, 0] < p[:, 0].min() + 0.06], h))
                     bare &= ~on
-            self.wait.append((t, odo, [(kind, p + (0.23, 0.0), h) for kind, p, h in found], self.view[bare] + (0.23, 0.0)))
-        while self.wait and t - self.wait[0][0] > 0.6:
+            self.wait.append((t, odo, [(kind, p + (0.23, 0.0), h) for kind, p, h in found], self.view[bare] + (0.23, 0.0)))          # the node's cam_x
+        while self.wait and t - self.wait[0][0] > CAM_LATE:
             self.map.add(*self.wait.pop(0))
         return np.vstack((self.map.points(self.H.CRATER, t, CAM_KEEP, odo), self.map.points(self.H.ROCK, t, ROCK_KEEP, odo))).ravel().tolist()
 
     def check(self, obs, x0, y0):
         """The finished map against the arena: craters met (3 frames nearer than 1.1 m), found, cm off, width error, craters that are none."""
         got = [q for q in self.map.things() if q['kind'] == 'crater']
-        met = [obs[k] for k, n in self.met.items() if n >= 3 and obs[k][3] < 0]
+        met = [obs[k] for k, n in self.met.items() if n >= 3 and k < len(obs) and obs[k][3] < 0]
         off, wide, true = [], [], set()
         for a, b, r, _ in met:
             d = [math.hypot(q['x'] + x0 - a, q['y'] + y0 - b) for q in got]
@@ -202,7 +249,12 @@ class Camera:
 
 def run(args):
     params, seed, secs, route = args
-    import rclpy
+    try:
+        import rclpy
+    except ImportError:                                           # Windows
+        import no_ros
+        no_ros.install()
+        import rclpy
     from builtin_interfaces.msg import Time
     from std_msgs.msg import Float32, Float32MultiArray, Int32MultiArray
     from zane_drive import forward_avoid as fa
@@ -219,7 +271,7 @@ def run(args):
         rng = np.random.default_rng(seed)
         obs, soft, field = arena(rng)
         odo, scale, drift = GyroOdom(walls=ODO_WALLS, **ODO), rng.normal(1, 0.005), rng.normal(0, 0.0005)      # gyro: 0.5 % scale, 0.03 deg/s drift
-        cam = Camera(np.random.default_rng(seed + 10 ** 6))
+        cam = Camera(np.random.default_rng(seed + 10 ** 6), obs)
         x, y, th, t = 1.2, H / 2, 0.0 if route else rng.uniform(-0.6, 0.6), 100.0
         while ANYWHERE:
             x, y, th = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6), rng.uniform(-math.pi, math.pi)
@@ -229,7 +281,11 @@ def run(args):
         x0, y0, th0, moving = x, y, th, False
         wob, tilt, drop = 0.0, 0.0, rng.uniform(*DROP)
         srng = np.random.default_rng(seed + 3 * 10 ** 6)
-        lean, sand = 0.0, dunes(srng) if WAVES[0] else None
+        lean, sand = 0.0, dunes(srng) if WAVES[0] or os.environ.get('EYES') else None
+        if os.environ.get('EYES'):                                # pictures instead of a model of the camera
+            from arena_eyes import Eyes
+            cam = Eyes(np.random.default_rng(seed + 10 ** 6), obs, sand)
+            sand = cam.sand
         clock, vel, pivot, prng = NS(t=t), 0.0, (0.0, 0.0), np.random.default_rng(seed + 2 * 10 ** 6)
         out, turn = NS(v=0.0, w=0.0), NS(left=0.0, asked=0.0, t=0.0, on=False)
         n._now = lambda: clock.t
@@ -240,6 +296,7 @@ def run(args):
         tf = NS(transform=NS(translation=NS(x=0.0, y=LY, z=LZ), rotation=NS(x=0.0, y=math.sin(MOUNT / 2), z=0.0, w=math.cos(MOUNT / 2))))
         n.tf = NS(lookup_transform=lambda *a, **k: tf)
         n.stm_mode = 'A'
+        pits, bad = set(), Faults(np.random.default_rng(seed + 2 * 10 ** 6))
         S = dict(void=0, flips=0, held=0, dist=0.0, contacts=0, low=0, stuck=0.0, turns=0, near=0, vanish=0, rush=0.0, touching=False, push=0.0, power=0.0, silent=0.0, slow_t=0.0, slow_still=0.0, fast_t=0.0, fast_still=0.0, odo=0.0, goal=0, end=np.nan, time=secs, spot=0.0, close=0.0)
         here = x, y, clock.t                                    # since when within 0.3 m of this place
         us, braking = 0.0, False
@@ -250,14 +307,14 @@ def run(args):
                 here = x, y, clock.t
             S['spot'] = max(S['spot'], clock.t - here[2])
             gap, wall = room(obs, x, y, th)
-            S['close'] += DT * (min(gap[obs[:, 3] >= 0.2].min(), wall) < 0.03)
+            S['close'] += DT * (min(gap[obs[:, 3] >= LZ].min(initial=9.0), wall) < 0.03)
             # the sand rocks the rover only while it moves
             if last_real > 0.02 or turn.on:
                 wob += -wob * DT / 0.5 + math.radians(PITCH_SD) * math.sqrt(2 * DT / 0.5) * rng.normal()
                 tilt += -tilt * DT / 4.0 + math.radians(PITCH_SD) * math.sqrt(2 * DT / 4.0) * rng.normal()
                 lean += -lean * DT / 0.5 + math.radians(PITCH_SD) * math.sqrt(2 * DT / 0.5) * srng.normal() if WAVES[0] else 0.0             # and to the side
             lying = np.add(stand(sand, x, y, th)[1:] if sand is not None else (tilt, 0.0), (wob, lean))         # uneven sand itself makes the slow part
-            r = scan(obs, x, y, th, *lying, rng, drop, sand)
+            r = bad.echoes(clock.t, scan(obs, x, y, th + math.radians(bad.on('laser', clock.t)), *lying, rng, drop, sand))
             c, s = math.cos(th), math.sin(th)
             bx, by = c * (obs[:, 0] - x) + s * (obs[:, 1] - y), -s * (obs[:, 0] - x) + c * (obs[:, 1] - y)
             rf = np.where(np.isfinite(r), r, 99.0)
@@ -273,23 +330,33 @@ def run(args):
             m = NS(header=NS(stamp=Time(sec=int(clock.t), nanosec=int((clock.t % 1) * 1e9)), frame_id='laser'), ranges=r.tolist(),
                    angle_min=0.0, angle_increment=float(BEAMS[1]), range_min=0.15, range_max=8.0, scan_time=DT, time_increment=0.0,
                    intensities=[])
-            yaw = th * scale + drift * (clock.t - 100)
+            slip = math.radians(bad.on('bias', clock.t)) * DT
+            bad.yaw += slip
+            th -= slip if last_real > 0.02 and not turn.on else 0.0
+            yaw = th * scale + drift * (clock.t - 100) + bad.yaw
+            sleeps = bad.asleep(clock.t)
             n._on_yaw(Float32(data=float(math.remainder(yaw, 2 * math.pi))))
             p = [int(1500 - us)] * 2 if not turn.on else [1264, 1736]
             n._on_pulses(Int32MultiArray(data=p))
             near = np.isfinite(r) & (r > 0.3)
             q = np.column_stack((r[near] * np.cos(BEAMS[near]), LY + r[near] * np.sin(BEAMS[near])))
             ox, oy, oh = odo.update(q, yaw, us, DT)
+            if bad.on('jump', clock.t):
+                bad.off += bad.on('jump', clock.t) * np.array((math.cos(bad.way), math.sin(bad.way)))
+            ox, oy = (ox, oy) + bad.off
             if odo.lost_s <= odo.max_lost_s and not odo.fault:
                 n._on_odom(NS(pose=NS(pose=NS(position=NS(x=ox, y=oy), orientation=NS(x=0.0, y=0.0, z=math.sin(oh / 2), w=math.cos(oh / 2))), covariance=[odo.lost_s])))
             else:
                 S['silent'] += DT
             if n.cfg['use_camera']:
-                n._on_cam_pts(NS(data=cam.step(clock.t, obs, x, y, th, (ox, oy, oh))))
-                n._on_cam_status(NS(data='ok 0.60 '))
+                n._on_cam_pts(NS(data=cam.step(clock.t, obs, x, y, th, (ox, oy, oh + math.radians(bad.on('lens', clock.t))), lying)))
+                n._on_cam_status(NS(data=getattr(cam, 'status', f'ok {CAM_LATE:.2f} ')))
             gx, gy = math.cos(th0) * (x - x0) + math.sin(th0) * (y - y0), -math.sin(th0) * (x - x0) + math.cos(th0) * (y - y0)
             S['odo'] = max(S['odo'], math.hypot(gx - (math.cos(th0) * ox + math.sin(th0) * oy), gy - (-math.sin(th0) * ox + math.cos(th0) * oy)))
-            n._scan(m)
+            if not sleeps:
+                n._scan(m)
+            if turn.on and turn.t == clock.t and bad.rng.random() < bad.on('deaf', clock.t):
+                turn.on = False
             if turn.on and turn.t == clock.t:                             # a turn begins: back the other way without having gone anywhere?
                 S['flips'] += swung[0] * turn.asked < 0 and math.hypot(x - swung[1], y - swung[2]) < 0.3
                 swung = turn.asked, x, y
@@ -311,6 +378,8 @@ def run(args):
                 if not hit:
                     x, y, th = x + e[0], y + e[1], th + step
                     turn.left -= step
+                    pits, was = crossed(obs, x, y, th), pits
+                    S['low'] += len(pits - was)
                 else:
                     S['push'] += DT
                     S['low' if hit == 'low' else 'contacts'] += not S['touching']
@@ -321,11 +390,12 @@ def run(args):
                     S['turns'] += 1
                     S['held'] += over
                     out.v = out.w = 0.0
-                    th += 0.0 if over else turn.asked * rng.normal(0, 0.02)
-                    n._on_turn_done(Float32MultiArray(data=[float(turn.asked), float(turn.asked - turn.left), float(not over)]))
+                    th += 0.0 if over else turn.asked * rng.normal(0, 0.02) + math.radians(TURN_ERR[0] + TURN_ERR[1] * prng.normal()) * math.copysign(1.0, turn.asked)
+                    if bad.rng.random() >= bad.on('mute', clock.t):
+                        n._on_turn_done(Float32MultiArray(data=[float(turn.asked), float(turn.asked - turn.left), float(not over)]))
                 continue
             # collision monitor (approach): slow so that contact with a point it sees now is at least 0.8 s away
-            us = out.v * US_PER_MPS
+            us = out.v * US_PER_MPS * (clock.t - bad.last < 0.5)                   # (stm_bridge, cmd_timeout_s)
             brake = min(1.0, max(d, 0.0) / 0.8 / max(out.v, 1e-6)) if us > 0 and np.isfinite(d) else 1.0       # it believes /cmd_vel: planner units, 205 us = 0.17 m/s
             us *= brake
             if (brake < 1.0) != braking:                          # it reports only when that changes
@@ -336,7 +406,7 @@ def run(args):
                 if math.hypot(x + 0.1 * c - sx, y + 0.1 * s - sy) < sr:
                     need = max(need, su)
             moving = us > need - (15.0 if moving else 0.0) or us < -need + BACK      # rolling needs less; guess: backing out of its own tracks is easier
-            v = math.copysign(SAND_K * max(abs(us) - SAND_DEAD, 5.0), us) * rng.uniform(0.85, 1.1) if moving else 0.0
+            v = math.copysign(SAND_K * max(abs(us) - SAND_DEAD, 5.0), us) * rng.uniform(0.85, 1.1) * (1.0 - bad.on('sag', clock.t)) if moving else 0.0
             v = vel = v if abs(v) < abs(vel) or v * vel < 0 else vel + (v - vel) * min(DT / LAG, 1.0)
             w = out.w * 0.8 if moving else 0.0
             S['stuck'] += DT if us > 80 and not moving else 0.0
@@ -347,7 +417,7 @@ def run(args):
             # a real obstacle < 0.6 m ahead in the strip while driving at more than 0.3 m/s (the post of run 173904)
             S['rush'] += DT * bool(v > 0.3 and ((bx - obs[:, 2] < X1 + 0.6) & (bx > X1) & (np.abs(by) < HW + obs[:, 2])).any())
             if TRACE:
-                k = np.flatnonzero(obs[:, 3] < 0.2)
+                k = np.flatnonzero(obs[:, 3] < LZ)
                 k = k[np.argmin(np.hypot(bx[k], by[k]))] if len(k) else 0
                 print(f'{clock.t - 100:5.1f} ({x:.2f},{y:.2f},{math.degrees(th):4.0f}) us {us:4.0f} w {out.w:+.2f} need {need:3.0f} seen {d:5.2f} '
                       f'{n.planner.state} esc {n.esc.active} wob {math.degrees(wob + tilt):+.1f} odo {ox + x0:.2f},{oy + y0:.2f} '
@@ -365,6 +435,8 @@ def run(args):
                 S['touching'] = False
                 S['dist'] += max(v, 0.0) * DT
                 x, y, th, last_real = nx, ny, nth, abs(v)
+                pits, was = crossed(obs, x, y, th), pits
+                S['low'] += len(pits - was)
         S['fault'] = odo.fault
         if n.cfg['use_camera']:
             S['met'], S['off'], S['wide'], S['ghosts'] = cam.check(obs, x0, y0)
@@ -386,9 +458,18 @@ GAP = float(os.environ.get('GAP', 0.9))                          # m between two
 DOME = float(os.environ.get('DOME', 0.06))                       # obstacles wider than this are domes (9 = none)
 LAG = float(os.environ.get('LAG', 0.3))                           # s to pick up speed
 NEED = [float(v) for v in os.environ.get('NEED', '104,28').split(',')]                     # us: mean, SD
-CAM_SEES = {'rock': ((0.4, 0.5, 0.8, 1.2, 1.45), (0.81, 0.97, 0.94, 0.81, 0.5)),      # share of frames, by m ahead of the camera: rendered drives, bench/cam_approach.py
-            'crater': ((0.4, 0.5, 0.7, 0.82, 1.0, 1.2, 1.45), (0.61, 0.76, 0.78, 0.63, 0.44, 0.23, 0.07))}
-CAM_FALSE = float(os.environ.get('CAM_FALSE', 0.02))              # false craters per frame
+CAM_SEES = {'boulder': ((0.38, 0.52, 0.67, 1.2, 1.45), (0.82, 0.93, 1.0, 0.97, 0.68)), 'heap': ((0.38, 0.52, 0.67, 1.2, 1.45), (0.93, 0.61, 0.96, 0.87, 0.74)),
+            'rock': ((0.4, 0.5, 0.8, 1.2, 1.45), (0.9, 0.97, 0.94, 0.84, 0.5)),      # share of frames, by m from the lens to its near rim: rendered drives, bench/cam_approach.py
+            'crater': ((0.07, 0.22, 0.38, 0.52, 0.67, 0.82, 1.0, 1.2, 1.45), (0.0, 0.4, 0.61, 0.74, 0.77, 0.63, 0.43, 0.22, 0.08))}
+CAM_BARE = [float(v) for v in os.environ.get('CAM_BARE', '0.3,0.25,0.15,0.05,0.0').split(',')]          # camera_hazards bare_votes, bare_side
+CAM_SIDE = float(os.environ.get('CAM_SIDE', 0.62))
+CAM_SURE = float(os.environ.get('CAM_SURE', 0.035))                  # camera_hazards pit_sure
+TURN_ERR = tuple(map(float, os.environ.get('TURN_ERR', '0,0').split(',')))         # deg a turn ends beyond what was asked, and spread: 3.4,3.1 on a floor; the two in the arena's sand -0.3
+CAM_LUCK = float(os.environ.get('CAM_LUCK', 0.7))                  # how unlike the things are: a share p becomes p ** exp(CAM_LUCK * N(0, 1)); 0.7 fits the rendered drives
+CAM_LENS, CAM_NEAR = 0.269, float(os.environ.get('CAM_NEAR', 0.55))        # m ahead of base_link; the nearest ground in the picture (24 cm up, level), from there
+GHOSTS = float(os.environ.get('GHOSTS', 0.015))                    # natural hollows per m2 taken for craters: what the arena pictures show (rendered sand: 0.1)
+BESIDE = float(os.environ.get('BESIDE', 0.25))                    # share of the stones with one beside them
+CAM_DT, CAM_LATE = float(os.environ.get('CAM_DT', 0.42)), float(os.environ.get('CAM_LATE', 0.6))      # s from picture to picture, and until its answer is there
 CAM_KEEP = float(os.environ.get('CAM_KEEP', 60.0))                # s a crater stays on the map (camera_hazards map_ttl)
 ROCK_KEEP, ROCK_FULL = float(os.environ.get('ROCK_KEEP', 60.0)), int(os.environ.get('ROCK_FULL', 1))      # the same for low rocks (map_ttl); all of it (hazard_map.whole), not only its front
 

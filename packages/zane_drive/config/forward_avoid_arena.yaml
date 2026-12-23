@@ -12,6 +12,10 @@ forward_avoid:
     wm_confirm_s: 1.0
     wm_warmup_s: 1.5          # and it looks round that long before it moves off
     wm_close_m: 0.35          # this near the bumper it counts at once: a rock seen late, over the crest of a wave
+    wm_keep_s: 60.0           # and what it saw it still knows on the way back, up to 3 m off (floor: 10 s, 2.5 m): route_plan goes by it
+    wm_range: 3.0             # the scan itself ends there (max_range)
+    wm_moved_m: 0.25          # further than 1 m off it is only kept when seen from two places this far apart: the lines the scan plane draws on the sand
+                              # move along with the rover (recordings: false points per plan 15 -> 5, true ones 57 -> 40)
     snap: false               # its start scan contains the arena walls: not allowed
     # clearance: rocks are wider on the ground than where the scan plane cuts them, and the turning centre wanders by 4 cm from turn to turn
     side_margin: 0.15
@@ -19,17 +23,20 @@ forward_avoid:
     pivot_x: -0.12            # it turns round a point 12 cm behind base_link (82 turns in the room, 17 in the arena)
     open_ground: true          # a tight spot is where it cannot swing round, not where a small turn is enough; the route waits after an escape turn too
     goal_pass_m: 0.5          # driving past a waypoint this near counts as reached: its own position is not known better than that here
-    route_plan: true          # the way to the waypoint round everything it remembers (goal.py plan_way), not only what stands within 1.2 m:
-                              # without it, it turned back to the rock it had just avoided, 1189 deg in all for a route that needs 360
+    route_plan: true          # the way to the waypoint round everything it remembers (goal.py plan_grid), not only what stands within 1.2 m: without it, it
+                              # turned back to the rock it had just avoided, 1189 deg in all for a route that needs 360. With as many corners as it takes, and
+                              # it keeps to a way it has begun: a plan of one corner flipped between two ways (36 routes with 6 low things more: 138 s, now 99)
+    route_narrow_m: 0.06      # where there is no wider way: this much on each side, slowly, instead of side_margin
     goal_give_m: 0.8          # no way to a waypoint this near (a rock on it): near enough, on to the next one. Never at a bucket waypoint
     escape_retry: true        # giving up in one corner no longer lets it swing left and right in the next one
     escape_speed: 0.18        # 214 us; the 142 us of the floor do not move it reliably here
-    # not moving with nothing in the way: one push, and if that fails escape mode (backs out along its own tracks)
+    # not moving with nothing in the way: a push of 240 us, then one of 290, and if both fail escape mode (backs out along its own tracks). With 240 alone
+    # 21 of 27 give-ups in 36 simulated routes were in open sand, each marked as an obstacle: a detour of 20-30 s
     push_first: true
     motion_window_s: 0.5      # gyro_odom shows it quickly: really driving (190 us and more) it went over 3 cm in 0.5 s in 99.4 % of the scans
     stuck_travel_m: 0.03
     stuck_window_s: 0.3
-    stuck_steps: 1
+    stuck_steps: 2
     stuck_step_us: 60.0
     bump_keep_s: 60.0         # and where even that failed is an obstacle for a minute: a boulder lower than the scan plane, or a soft hole.
                               # The same for a turn the STM32 gives up (it was asked for again and again)

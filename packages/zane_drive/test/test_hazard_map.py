@@ -101,3 +101,22 @@ def test_the_map_goes_where_the_rover_goes():
     m.add(61.0, (59.1, -50.0, 0.0), [], none)                      # the map moves on: what lies ahead stays where it is
     assert (m.mid != mid).any() and len(before) > 20 and np.allclose(before[before[:, 0] > 55], m.points(CRATER)[-len(before[before[:, 0] > 55]):])
     assert abs(m.things()[-1]['x'] - 59.59) < 0.05 and abs(m.things()[-1]['height'] + .1) < 0.01
+
+
+def test_a_miss_counts_less_where_it_often_misses_one():
+    light = (0.25, 0.2, 0.1, 0.05, 0.0)
+    for bare, there, stays in (((0.7,) * 5, (1.13, 0.0), False), (light, (1.13, 0.0), True), (light, (0.65, 0.4), True), ((0.7,) * 5, (0.65, 0.4), True)):
+        m, q = HazardMap(bare=bare, side=0.62), np.array([there])                      # the last two: at the side of the picture, no votes at all
+        for t in range(6):
+            m.add(t, (0.0, 0.0, 0.0), [(CRATER, q, -0.1)] if t < 2 else [], q[:0] if t < 2 else q)
+        assert bool(len(m.points(CRATER, 6, 60, (0.0, 0.0)))) == stays, (bare, there)
+
+
+def test_a_deep_hollow_counts_at_once():
+    spot = np.array([[1.5, 0.0], [1.55, 0.0]])
+    for deep, seen in ((-0.05, 2), (-0.03, 0)):
+        m = HazardMap(sure=0.035)
+        m.add(0.0, (0.0, 0.0, 0.0), [(CRATER, spot, deep)], np.zeros((0, 2)))
+        assert len(m.points(CRATER)) == seen
+        m.add(0.4, (0.0, 0.0, 0.0), [(CRATER, spot, deep)], np.zeros((0, 2)))
+        assert len(m.points(CRATER)) == 2

@@ -23,7 +23,7 @@ CFG = {
     'h': 0.24, 'pitch_deg': 14.0, 'cam_x': 0.23,         # camera in base_link: x, height; pitch nose DOWN (+)
     'fx': 982.0, 'cx': 768.0, 'cy': 452.0, 'full_w': 1536, 'full_h': 864,
     # row profile + frame gates
-    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_smooth': 15, 'prof_lo_x': (0.6, 1.1, 1.8), 'prof_lo': (0.92, 0.84, 0.62), 'prof_hi': (1.10, 1.18, 1.35), 'side_max': 0.03, 'min_sectors': 5,
+    'prof_x': (0.35, 1.8), 'sectors': 9, 'strip_px': 16, 'side_strips': (2, 12), 'prof_same': 0.10, 'prof_smooth': 15, 'prof_lo_x': (0.6, 1.1, 1.8), 'prof_lo': (0.92, 0.84, 0.62), 'prof_hi': (1.10, 1.18, 1.35), 'side_max': 0.03, 'side_up': 0.01, 'side_top': 0.03, 'min_sectors': 5,
     'near_x': (0.35, 0.8), 'near_ratio_ok': (0.80, 1.20), 'near_mad_h': 0.02, 'near_plain': 0.25,   # GPT-6.3 review gates
     # rocks
     'rock_h': 0.045, 'rock_x': (0.30, 1.6), 'rock_area': 35, 'rock_wh': 5, 'rock_p90': 0.06,
@@ -92,8 +92,10 @@ def row_profile(Z, g, cfg=CFG, trusted=False):
     med = np.stack([np.median(ratio[rows, edges[k]:edges[k + 1]], axis=1) for k in range(cfg['sectors'])], axis=1)
     med[~(np.isfinite(med) & (med > 0))] = np.nan
     enough = np.isfinite(med).sum(axis=1) >= cfg['min_sectors']
-    if enough.any():
-        prof[rows[enough]] = np.nanmedian(med[enough], axis=1)
+    if enough.any():                                        # only the sectors that agree with the one nearest to the plane: a heap over half the view took
+        m = med[enough]                                     # part, and the flat sand beside it came out as a crater (2026-12-24)
+        nearest = np.take_along_axis(m, np.nanargmin(np.abs(m - 1.0), axis=1)[:, None], 1)
+        prof[rows[enough]] = np.nanmedian(np.where(np.abs(m - nearest) <= cfg['prof_same'], m, np.nan), axis=1)
     ok_rows = np.isfinite(prof)
     if ok_rows.sum() < 10:
         return None, {'reason': 'no ground rows'}, None
@@ -121,20 +123,31 @@ def row_profile(Z, g, cfg=CFG, trusted=False):
     return prof, st, wide_rows
 
 
+def _mid(a, least):
+    """Median along the last axis of what is finite; nan where fewer than `least` are."""
+    ok = np.isfinite(a)
+    n, s = ok.sum(-1), np.sort(np.where(ok, a, np.inf), -1)
+    at = lambda k: np.take_along_axis(s, np.maximum(k, 0)[..., None], -1)[..., 0]
+    return np.where(n >= least, (at((n - 1) // 2) + at(n // 2)) / 2, np.nan)
+
+
 def _side_ground(Hm, valid, cfg):
     """Ground height beside each pixel: per row, the median of the strips left and right of its own
-    (16 px strips, 2-12 away: wider than a 45 cm crater at 1 m), so a hazard never sets its own reference (GPT-6.3: side strips, excluding the candidate)."""
+    (16 px strips, 2-12 away: wider than a 45 cm crater at 1 m), so a hazard never sets its own reference (GPT-6.3: side strips, excluding the candidate).
+    What stands higher than side_top is no ground, and the ground beside is taken side_up higher at most: flat sand beside a stone came out
+    as a crater (2026-12-23: 40 % fewer false ones in rendered scenes, the true ones stay)."""
     H, W = Hm.shape
     sw = cfg['strip_px']
     n = W // sw
     out = np.zeros_like(Hm)
     good = valid.all(axis=1)                                # rows that look at the ground everywhere; others stay 0
-    med = np.median(Hm[good, :n * sw].reshape(-1, n, sw), axis=2)     # strip medians
+    q = Hm[good, :n * sw].reshape(-1, n, sw)
+    med = _mid(np.where(q < cfg['side_top'], q, np.nan), sw // 2)     # strip medians
     for k in range(n):
         lo, hi = cfg['side_strips']
         side = [j for j in list(range(k - hi, k - lo + 1)) + list(range(k + lo, k + hi + 1)) if 0 <= j < n]
         # beside a wide object the strips are the object: ground cannot be side_max above / below the plane
-        out[good, k * sw:(k + 1) * sw] = np.clip(np.median(med[:, side], axis=1), -cfg['side_max'], cfg['side_max'])[:, None]
+        out[good, k * sw:(k + 1) * sw] = np.clip(np.nan_to_num(_mid(med[:, side], 1)), -cfg['side_max'], cfg['side_up'])[:, None]
     out[:, n * sw:] = out[:, n * sw - 1:n * sw]
     return out
 
@@ -143,24 +156,27 @@ def turn(g, roll_deg, cfg=CFG):
     return cv2.getRotationMatrix2D((cfg['cx'] * g.W / cfg['full_w'], cfg['cy'] * g.H / cfg['full_h']), -roll_deg, 1.0)
 
 
-def level(Z, bgr, g, roll_deg, cfg=CFG):
+def level(Z, bgr, g, roll_deg, cfg=CFG, first=0):
     """Turn depth map and picture about the lens axis until the ground is level across the picture (roll_deg from the ground
     fit). Without it 2 deg of sideways tilt raises one side of the ground by 3 cm at 1 m and sinks the other: a false rock on
     the left and a false crater on the right (old-rover frames 2026-12-22). -> (Z, bgr, inside mask)"""
     M = turn(g, roll_deg, cfg)
     q = cv2.warpAffine(1.0 / np.maximum(Z, 1e-3), M, (g.W, g.H))
-    inside = cv2.warpAffine(np.ones((g.H, g.W), np.float32), M, (g.W, g.H)) > 0.999
+    inside = cv2.warpAffine((np.arange(g.H) >= first)[:, None].repeat(g.W, 1).astype(np.float32), M, (g.W, g.H)) > 0.999
     Z = np.where(inside, 1.0 / np.maximum(q, 1e-3), np.minimum(g.Zg, 20.0)).astype(np.float32)
     return Z, cv2.warpAffine(bgr, M, (g.W, g.H), borderMode=cv2.BORDER_REPLICATE), inside
 
 
-def detect(Z, bgr, g, cfg=CFG, roll_deg=0.0, trusted=False):
+def detect(Z, bgr, g, cfg=CFG, roll_deg=0.0, trusted=False, first=0):
     """-> (points Nx2 base_link, kinds list, status dict, debug dict). status['ok'] False = do not trust this frame.
     roll_deg: sideways tilt from the ground fit (ground_align.fit()['roll']). trusted: the scale was checked against the camera's
-    known one (fit with a prior), so whatever fills the near view is a hazard and not a bad frame."""
+    known one (fit with a prior), so whatever fills the near view is a hazard and not a bad frame. first: the rows above it were not seen by the network;
+    nose down they come as near as 1.5 m, and there they are plain ground, not a hole."""
     inside = np.ones(Z.shape, bool)
+    if first:
+        inside[:first], Z = False, np.vstack((np.minimum(g.Zg[:first], 20.0), Z[first:]))
     if abs(roll_deg) > 0.3:
-        Z, bgr, inside = level(Z, bgr, g, roll_deg, cfg)
+        Z, bgr, inside = level(Z, bgr, g, roll_deg, cfg, first)
     prof, st, wide_rows = row_profile(Z, g, cfg, trusted)
     if prof is None:
         return np.zeros((0, 2)), [], dict(st, ok=False), {}

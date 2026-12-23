@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from zane_drive.gyro_odom import GyroOdom, heading_at, on_wall
+from zane_drive.gyro_odom import GyroOdom, heading_at, on_wall, things
 
 RNG = np.random.default_rng(0)
 POSTS = np.array([[2.0, 1.0], [3.5, -1.2], [5.0, 0.8], [1.0, -1.5], [6.0, -0.5], [4.2, 2.0]])
@@ -125,3 +125,30 @@ def test_gyro_fault():
 def test_heading_in_the_middle_of_the_scan():
     yaw = [(0.0, 0.0), (0.1, 0.1), (0.2, 0.3)]
     assert abs(heading_at(yaw, 0.15) - 0.2) < 1e-9 and abs(heading_at(yaw, 0.25) - 0.4) < 1e-9 and abs(heading_at(yaw, 9.0) - 0.6) < 1e-9
+
+
+def test_the_middle_of_a_dome_stays_when_the_scan_cuts_it_higher():
+    lidar, at = np.array([0.0, 0.053]), np.array([[2.0, 1.0], [-2.5, 0.06], [1.0, -2.0]])           # one of them where the scan begins and ends
+    for size in (0.10, 0.15, 0.25):
+        a = np.radians(np.arange(-180, 180, 0.5))
+        u, r = np.column_stack((np.cos(a), np.sin(a))), np.full(720, np.inf)
+        for c in at - lidar:
+            t = u @ c
+            d2 = c @ c - t ** 2
+            r = np.where((t > 0) & (d2 < size ** 2), np.minimum(r, t - np.sqrt(np.maximum(size ** 2 - d2, 0))), r)
+        got = things(r[r < 9, None] * u[r < 9] + lidar, lidar)
+        assert len(got) == 3 and np.hypot(*(got[:, None, :2] - at).T).min(0).max() < 0.02, (size, got)
+
+
+def test_landmarks_steady_the_position_when_the_rims_move():
+    """The rover rocks, so the lidar cuts the domes at another height all the time: 5 cm more or less of a radius of 15."""
+    err = []
+    for marks in (False, True):
+        odo, rng, x, y, th, tilt = GyroOdom(marks=marks), np.random.default_rng(3), 0.0, 0.0, 0.0, 0.0
+        for i in range(330):
+            tilt = 0.9 * tilt + rng.normal(0, 0.02)
+            v, w = (0.0, 0.0) if i < 30 else (0.0, 0.6) if 150 <= i < 180 else (0.25, 0.0)
+            x, y, th = x + v * 0.077 * math.cos(th), y + v * 0.077 * math.sin(th), th + w * 0.077
+            got = odo.update(scan(x, y, th, size=max(0.15 + tilt, 0.03), step=0.5), th, 200.0 if v else 0.0, 0.077)
+            err.append(math.hypot(got[0] - x, got[1] - y))
+    assert np.mean(err[330:]) < 0.75 * np.mean(err[:330]), (np.mean(err[:330]), np.mean(err[330:]))

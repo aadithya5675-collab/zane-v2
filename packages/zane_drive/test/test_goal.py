@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, leg_heading, plan_way, to_odom
+from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, leg_heading, plan_grid, to_odom
 
 CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54, 'body_margin': 0.0,
        'pivot_margin': 0.03, 'stop_distance': 0.60, 'steer_distance': 0.60, 'step_deg': 5.0,
@@ -190,7 +190,7 @@ def test_a_pivot_turns_round_the_real_centre():
     assert heading_clear(post, CFG, math.pi / 2, 0.0) and not heading_clear(post, dict(CFG, pivot_x=-0.12), math.pi / 2, 0.0)
 
 
-SAND = dict({k: v for k, v in CFG.items() if k != 'pivot_margin'}, side_margin=0.15, body_margin=0.09, pivot_x=-0.12, goal_pass_m=0.5, route_plan=True)
+SAND = dict({k: v for k, v in CFG.items() if k != 'pivot_margin'}, side_margin=0.15, body_margin=0.09, pivot_x=-0.12, goal_pass_m=0.5, route_plan=True, route_narrow_m=0.06)
 
 
 def rock(x, y, r=0.2):
@@ -198,51 +198,50 @@ def rock(x, y, r=0.2):
     return np.column_stack((x + r * np.cos(a), y + r * np.sin(a)))
 
 
-def seen_after(pts, turn, ahead):
-    """The same things after turning (round the turning centre) and driving on."""
-    c, s = math.cos(turn), math.sin(turn)
-    q = (pts - (-0.12, 0.0)) @ np.array([[c, -s], [s, c]])
-    return q + (-0.12 - ahead, 0.0)
-
-
-def test_the_way_is_straight_where_nothing_stands_in_it():
-    assert abs(plan_way(np.zeros((0, 2)), (4.0, 1.0), SAND) - math.atan2(1.0, 4.12)) < 1e-6
-    assert abs(plan_way(rock(2.0, 0.75), (5.0, 0.0), SAND)) < 1e-6
-    assert abs(plan_way(np.vstack((rock(2.0, 0.75), rock(2.0, -0.75))), (5.0, 0.0), SAND)) < 1e-6      # between two rocks 1.1 m apart
-
-
-def test_it_goes_round_a_rock_early_and_keeps_to_that_side():
-    pts, g = rock(2.2, 0.0), np.array([[5.0, 0.0]])
-    way = plan_way(pts, g[0], SAND)
-    assert math.radians(10) <= abs(way) <= math.radians(35)
-    for _ in range(4):                                                # on along it: never back across the front of the rock
-        pts, g = seen_after(pts, way, 0.3), seen_after(g, way, 0.3)
-        before, way = way, plan_way(pts, g[0], SAND)
-        assert way * math.copysign(1.0, before) > -math.radians(30) and heading_clear(pts, SAND, way, 0.3)
-
-
-def test_no_way_to_a_point_inside_something():
-    assert plan_way(rock(3.0, 0.0, 0.7), (3.0, 0.0), SAND) is None
-
-
-def test_the_way_ends_where_the_rover_can_stop():
-    g = (2.6, 0.0)                                                    # it stops 91 cm before a rock; up to 50 cm before the waypoint counts
-    way = plan_way(rock(3.1, 0.0), g, SAND)                           # the rock begins 30 cm behind the waypoint
-    assert way is None or abs(way) > math.radians(5)
-    assert abs(plan_way(rock(3.3, 0.0), g, SAND)) < 1e-6
-
-
-def test_the_way_never_begins_with_a_turn_into_something():
+def test_the_way_starts_with_a_turn_it_can_make():
     corner = np.array([[-0.47, -0.45]])                               # beside the rear corner: +15 deg passes it, +20 deg does not (GPT-6.3)
     g = (3.0 * math.cos(math.radians(20)) - 0.12, 3.0 * math.sin(math.radians(20)))
-    way = plan_way(corner, g, SAND)
+    way = plan_grid(corner, (0.0, 0.0, 0.0), g, SAND)[0]
     assert way is not None and way < math.radians(16)
-
-
-def test_the_way_starts_with_a_turn_it_can_make():
     beside = np.column_stack((np.linspace(-0.5, 0.3, 17), np.full(17, 0.36)))        # a wall 12 cm to the left: no turning on the spot
-    way = plan_way(np.vstack((beside, rock(1.8, 0.0))), (5.0, 0.0), SAND)
-    assert way is None or not way or not np.any(np.abs(seen_after(beside, way, 0.0)[:, 1]) < 0.24)
+    way, _, out = plan_grid(np.vstack((beside, rock(1.8, 0.0))), (0.0, 0.0, 0.0), (5.0, 0.0), SAND)
+    assert way is None or out or heading_clear(beside, dict(SAND, body_margin=0.0, side_margin=0.0), way, 0.0)
+
+
+def follow(things, g, pose=(0.0, 0.0, 0.0)):
+    """Drive as plan_grid says, 10 cm at a time, and touch nothing. -> (the pose where it is near enough, the turns it took in degrees)"""
+    last, turns = None, []
+    for _ in range(120):
+        x, y, th = pose
+        rel = (things - (x, y)) @ np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+        assert not np.any((rel[:, 0] > -0.54) & (rel[:, 0] < 0.31) & (np.abs(rel[:, 1]) < 0.24)), pose
+        way, stay, out = plan_grid(rel, pose, g, SAND, last, (0.2, 0.35, 0.5))
+        if stay or goal_distance(pose, g) < 0.3:
+            return pose, turns
+        assert way is not None, pose
+        last, x, y = th + way, x - out * math.cos(th), y - out * math.sin(th)
+        if abs(way) > math.radians(5.1) or out:
+            turns.append(round(math.degrees(way)))
+            pose = x - 0.12 * (math.cos(th) - math.cos(th + way)), y - 0.12 * (math.sin(th) - math.sin(th + way)), th + way
+        else:
+            pose = x + 0.1 * math.cos(th + way), y + 0.1 * math.sin(th + way), th + way
+    raise AssertionError(f'still on its way at {pose}, turns {turns}')
+
+
+def test_the_grid_leads_round_through_and_out():
+    g = (5.0, 0.0)
+    assert follow(np.zeros((0, 2)), g)[1] == []
+    end, turns = follow(rock(2.5, 0.0), g)
+    assert goal_distance(end, g) < 0.3 and len(turns) <= 4 and max(map(abs, turns)) < 60
+    wall = lambda lo, hi: np.vstack([rock(2.5, y, 0.1) for y in np.arange(lo, hi + 0.01, 0.1)])
+    end, turns = follow(wall(-3.0, 0.9), g)                                                                            # round its end, not to and fro before it
+    assert goal_distance(end, g) < 0.3 and len(turns) <= 6 and max(map(abs, turns)) < 90
+    end, turns = follow(np.vstack((wall(-3.0, 0.9), wall(1.85, 4.0))), g)                                              # the only way: a gap of 75 cm for its 48
+    assert goal_distance(end, g) < 0.3 and max(map(abs, turns)) < 90
+    end, turns = follow(rock(5.0, 0.0), g)                                                                             # it stands on the waypoint
+    assert goal_distance(end, g) < 1.0 and len(turns) <= 1
+    end, turns = follow(np.vstack((rock(0.65, 0.0), rock(0.2, 0.55, 0.15), rock(0.2, -0.55, 0.15))), g)                # a pocket: it has to back out
+    assert goal_distance(end, g) < 0.3
 
 
 def test_goal_step_follows_the_way():

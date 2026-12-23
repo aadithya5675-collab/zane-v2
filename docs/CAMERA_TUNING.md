@@ -23,7 +23,11 @@ the exported network gives the same numbers). Share of them on the map at the mo
 | level, 0.21 m/s, 0.025 / 0.012 | 52 | 77 | 87 | 90 | 12 |
 | 17 deg down, 0.28 m/s, 0.025 / 0.012 | 37 | 63 | 90 | 97 | 37 |
 | 17 deg down, 0.28 m/s, 0.045 / 0.02 | 8 | 28 | 62 | 92 | 8 |
+| **the same settings with the votes and the ground of 24 December (as built)** | 52 | 65 | 88 | 92 | 14 in 93 m |
+| 60 other drives | 50 | 72 | 88 | 92 | 18 in 95 m |
 | **low rocks, level, 0.28 m/s** | 88 | 95 | 98 | 98 | 15 in 94 m |
+| low rocks, as built on 24 December | 88 | 95 | 98 | 98 | 30 in 93 m |
+| boulders 30-40 cm; heaps of sand (each 30 drives) | 100 | 100 | 100 | 100 | 18 and 22 in 70 m |
 | the same, 40 other drives | 82 | 92 | 92 | 95 | 17 in 95 m |
 | 40 others, daylight only | 85 | 95 | 98 | 98 | 16 in 94 m |
 | those 40 at dusk | 82 | 88 | 90 | 90 | 12 in 94 m |
@@ -32,8 +36,9 @@ the exported network gives the same numbers). Share of them on the map at the mo
   the width within 9 cm. Rocks within 5 cm, drawn about 10 cm too wide.
 - Only the front of a rock is in view, so the map draws it round, as deep as it is wide, and keeps it 60 s (`hazard_map.whole`): with the front alone the
   rover swung its side into the rest. In the arena everything the camera maps also gets a ring of `camera_grow_m`, because the position wanders 10-20 cm until it turns there.
-- The rendered sand is full of footprints up to 4 cm deep; most stops for nothing are those. On the 352 pictures of the arena runs it called a crater in
-  the stop zone on 3 pictures of open sand (174203); the other 49 were in front of big stones and at a drop (174038, 174244, 174313).
+- The rendered sand is full of footprints up to 4 cm deep; most stops for nothing are those. On the 352 pictures of the arena runs (54 m) it has a crater in the stop zone on
+  71 pictures, about 10 of them on open sand; the rest at the foot of banks, walls and big stones, which the lidar sees anyway. 9 craters are on the seven final maps.
+- An error of the position while it drives (as the simulator has it) hardly changes this table: craters 88/92 % at 20 cm and at the bumper, 17-22 stops for nothing in 93-95 m.
 - Four room runs of 2026-12-22 (259 pictures, seen by no training): no crater anywhere; the "rocks" were a pipe valve and table legs that really stood there.
 - **Light helps.** The arena pictures of 2026-12-22 are nearly black (sand at 8-20 of 255). Rendered that dark (5-17), 7-8 of 100 fewer craters and rocks are
   on the map 20 cm before the bumper (40 drives each, so only a hint); craters 8 cm and deeper 80 % both ways.
@@ -50,6 +55,13 @@ the exported network gives the same numbers). Share of them on the map at the mo
 **Settings, no code:** detector thresholds and camera pose in `~/.zane/cam_tune.json`, e.g. `{"rock_h": 0.06, "pitch_deg": 13}`
 (names: `CFG` in `cam_detect.py`; a typo stops the camera node, so the rover stands still). Driving in `~/.zane/run_args`:
 `camera:=true`, `camera_speed:=0.25`, `min_us:=145` (x0.7 in the steer zone must stay above the ~93 us stall), `escape:=false`. Both are read at the next run start.
+
+**New on 24 December** (parameters of `camera_hazards`; research note `docs/research/arena_round2_2026-12-23.md`):
+- `bare_votes`, `bare_side`, `pit_sure`: how much a picture with bare ground at a place takes off the map there. Little from far away (nothing at 1.4 m, where craters are seldom
+  seen), and only within the middle of the view. A hollow deeper than 3.5 cm counts fully. Before, pictures from too far off wiped craters away again.
+- Ground beside a heap: a row's usual ground comes from the sectors that agree with the one nearest to the ground plane (`prof_same`, 10 %), not from the middle of all nine.
+- The ground plane remembers the usual tilt and scale of the last 40 good pictures, so the slope of a heap is not taken for the ground. After a knock it is right again after 20 pictures.
+- For dusk, not tried on the rover yet: `meter_ground:=true` (exposure measured on the ground, not on the whole picture), `shutter_ms:=40.0` (twice the light, more blur).
 
 **Tilt (untuned networks only; the fine-tuned one reads it off every picture): on 2026-12-22 the camera was really 22.9 deg down while the setting said 14**, so things were seen late and placed too far out and too far to the
 side (`docs/ANALYSIS_runs_2026-12-22_camera.md`). The mount moves: check the tilt against the lidar after every knock, never with a depth model alone. Quick check,

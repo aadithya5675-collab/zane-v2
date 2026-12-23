@@ -160,3 +160,20 @@ def test_giving_up_is_forgotten_at_the_next_place():
         assert not e.check_turn(102.0, (0.3, 0.0), 1, False, 0.4)                              # still the same place
         e.drove_on((0.8, 0.0))
         assert e.check_turn(104.0, (0.8, 0.0), 1, False, 0.4) == retry                         # was: swinging to and fro until 110 s
+
+
+def test_arena_right_beside_rocks_it_backs_out_straight():
+    """2026-12-23: 0.5-4 cm beside it, rounded outward to 5 cm cells, they lay in the way of every move: it waited to the end of the run, or turned into them."""
+    from zane_drive.escape import EscapeController
+    for heading in (0, 20, -127):
+        for gap in (0.245, 0.265, 0.28):
+            pose = (0.02, 0.03, math.radians(heading))
+            g = LocalGrid()
+            g.pivot_x = -0.12
+            for k in range(3):
+                g.update(k * 0.08, pose, np.vstack((line(-0.5, -gap, 0.0, -gap), line(-0.5, gap, 0.0, gap), line(0.6, -0.8, 0.6, 0.8))))
+            e = EscapeController()
+            e.retry = True                                  # escape_retry: the sand arena's settings
+            e.enter(0.0, pose[2], pose[:2])
+            act = e.next_action(0.1, g, pose)
+            assert act == (('drive', 0.1) if (heading, gap) == (-127, 0.28) else ('reverse', 0.25, 0.0)), (heading, gap, act)      # no turn, no waiting

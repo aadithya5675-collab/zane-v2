@@ -114,3 +114,18 @@ def test_known_leaves_out_what_would_be_under_the_rover():
         wm.update(i * DT, (0.0, 0.0, 0.0), blob(1.0, 0.0), BODY)
     assert len(wm.known((0.0, 0.0, 0.0), BODY))
     assert len(wm.known((1.0, 0.0, 0.0), BODY)) == 0
+
+
+def test_a_line_of_sand_seen_from_one_place_is_not_kept():
+    """2026-12-23, arena recordings: standing on a slope the scan plane touches the sand ahead; that was a wall for a minute."""
+    level = np.zeros((0, 2))
+    for moved_m, on, kept in ((0.0, 0.1, True), (0.25, 0.1, False), (0.25, 0.3, True)):    # on: how far it drove with the thing still in view
+        wm, t = WorldMemory(max_range=4.0, moved_m=moved_m), 0.0
+        for x in [0.0] * 20 + [on] * 3:
+            wm.update(t, (x, 0.0, 0.0), blob(2.5 - x, 0.0), BODY)
+            t += DT
+        assert len(wm.known((on, 0.0, 0.0), BODY))                              # in view it counts
+        for _ in range(6):
+            out = wm.update(t, (on, 0.0, 0.0), level, BODY)
+            t += DT
+        assert bool(len(out)) == bool(len(wm.known((on, 0.0, 0.0), BODY))) == kept

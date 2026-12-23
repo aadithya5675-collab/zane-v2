@@ -6,10 +6,10 @@ from zane_drive.cam_detect import CFG, Geometry, detect
 H, W = 252, 448
 
 
-def render(terrain, bias=0.15, noise=0.01, seed=0):
+def render(terrain, bias=0.15, noise=0.01, seed=0, cfg=CFG):
     """Optical-axis depth of the first terrain hit along each pixel ray; terrain(x, y) = height (m), x from the camera.
     bias: the model reads the floor up to 15 % short beyond 1 m (measured), noise: 1 % per pixel."""
-    g = Geometry(H, W)
+    g = Geometry(H, W, cfg)
     Z = np.full((H, W), 6.0, np.float32)
     hit = np.zeros((H, W), bool)
     for z in np.arange(0.2, 6.0, 0.005):
@@ -82,6 +82,78 @@ def test_tuning_file(tmp_path=None):
         pass
 
 
+def test_a_heap_over_half_the_view_does_not_sink_the_sand_beside_it():
+    from zane_drive.hazard_map import craters
+    heap = lambda edge: lambda x, y: np.where(y > edge, np.clip((x - 0.7) * 0.7, 0.0, 0.5), 0.0)            # edge: its right side
+    for scene, rocks in ((heap(-0.3), 1), (heap(-0.1), 1), (heap(0.1), 1), (lambda x, y: np.where(x < 0.9, 0.0, np.where(y > -0.1, 0.035, -0.012)), 0)):
+        Z, g = render(scene, bias=0.0)
+        _, _, st, dbg = detect(Z, sand(), g, trusted=True)
+        pits = craters(dbg['Hl'], g, CFG, dbg['inside'])[0]
+        assert st['rocks'] >= rocks and not pits, (rocks, st, [(q.min(0), q.max(0), h) for _, q, h in pits])
+
+
+def test_rows_the_network_never_saw_are_no_hole():
+    from zane_drive.hazard_map import craters
+    dip = dict(CFG, pitch_deg=6.0)                                       # nose down: the upper 60 % of the picture end 1.4 m ahead
+    Z, g = render(lambda x, y: 0.0 * x, bias=0.0, cfg=dip)
+    Z[:152] = 1000.0
+    pits = []
+    for first in (0, 153):
+        _, _, st, dbg = detect(Z, sand(), g, dip, 1.0, True, first)
+        pits.append(len(craters(dbg['Hl'], g, dip, dbg['inside'])[0]))
+    assert pits[0] and not pits[1] and st['ok'] and st['rocks'] == 0, (pits, st)
+
+
+def test_the_slope_of_a_heap_right_in_front_is_not_the_ground():
+    import collections
+    import os
+    import sys
+    from types import SimpleNamespace as NS
+    from zane_drive.camera_hazards import CameraHazards
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', '..', 'bench'))
+    import ground_align
+    level = dict(CFG, pitch_deg=1.0)
+    heap = lambda x, y: np.where(np.abs(y) < 0.55, np.clip((x - 0.35) * 0.6, 0.0, 0.5), 0.0)
+    flat = 0.7 * render(lambda x, y: 0.0 * x, 0.0, cfg=level)[0]         # the network's own metres are shorter
+    front = 0.7 * render(heap, 0.0, cfg=level)[0]
+    node = NS(ga=ground_align, ga_cam=dict(ground_align.CAM, h=CFG['h']), cfg=level, seen0=-10.0, tol=(24.0, 23.0), rng=np.random.default_rng(0),
+              tilts=collections.deque(maxlen=40))
+    wide = ground_align.fit_level(front, node.ga_cam, -1.0, -10.0, (24.0, 23.0), np.random.default_rng(0))
+    assert wide['ok'] and wide['seen'] < -15.0                           # alone it takes the slope for the ground
+    for _ in range(12):
+        assert abs(CameraHazards._ground(node, flat)['seen'] + 1.0) < 1.0
+    node.tilts.extend([(-1.0, 0.7)] * 40)
+    for _ in range(30):                                                  # for 12 s
+        f = CameraHazards._ground(node, front)
+        assert not f['ok'] or abs(f['seen'] + 1.0) <= 3.5, f
+    assert abs(np.median(node.tilts, axis=0)[0] + 1.0) < 0.5             # and it learned nothing there
+    bent = 0.7 * render(lambda x, y: 0.0 * x, 0.0, cfg=dict(CFG, pitch_deg=20.0))[0]
+    for before, now, tilt, many in ((-1.0, bent, -20.0, 25), (-25.0, flat, -1.0, 45)):          # the mount was knocked; carried into the arena, scale 0.4
+        node.tilts.extend([(before, 0.7 if now is bent else 0.4)] * 40)
+        for _ in range(many):
+            f = CameraHazards._ground(node, now)
+        assert abs(f['seen'] - tilt) < 1.0, (before, f)
+
+
+def test_light_measured_on_the_ground():
+    import json
+    import os
+    import tempfile
+    from zane_drive import camera_hazards as ch
+    d = tempfile.mkdtemp()
+    agc = dict(channels=[dict(exposure_modes=dict(short=dict(shutter=[100, 60000], gain=[1, 8])), metering_modes=dict(matrix=dict(weights=[1] * 225)))])
+    stock, ch.STOCK_TUNING = ch.STOCK_TUNING, os.path.join(d, 'stock.json')
+    json.dump(dict(algorithms=[{'rpi.agc': agc}]), open(ch.STOCK_TUNING, 'w'))
+    try:
+        for ground in (False, True):
+            a = json.load(open(ch.cap20_tuning(os.path.join(d, 't.json'), ground)))['algorithms'][0]['rpi.agc']['channels'][0]
+            w = np.reshape(a['metering_modes']['matrix']['weights'], (15, 15))
+            assert a['exposure_modes']['short']['shutter'] == [100, 20000]
+            assert (w[8:] == 1).all() and (w[:8] == (0 if ground else 1)).all()
+    finally:
+        ch.STOCK_TUNING = stock
+
+
 def test_hazard_needs_two_frames_unless_near():
     from zane_drive.cam_detect import remember
     none = {'rock': set(), 'crater': set()}
@@ -136,3 +208,13 @@ def test_front_kind_is_acted_on_at_once():
     mem = {}
     remember(mem, {}, [(1.0, 0.0), (1.0, 0.1)], ['front', 'front'], [0.56, 0.56], 5.0)
     assert len(mem) == 2 and all(k[2] == 'front' and v[1] for k, v in mem.items())
+
+
+def test_a_stone_does_not_make_the_flat_sand_beside_it_a_hollow():
+    from zane_drive.cam_detect import _side_ground
+    Hm = np.zeros((40, W), np.float32)
+    Hm[:, 100:330] = 0.2                                   # it fills most of the strips to the side
+    ref = _side_ground(Hm, np.ones(Hm.shape, bool), CFG)
+    assert np.abs(ref[:, 340:]).max() < 0.011 and np.abs(ref[:, :90]).max() < 0.011          # was 3 cm: that much deeper it looked
+    Hm[:] = -0.02                                          # the whole ground lower than the plane says: that is taken out
+    assert np.allclose(_side_ground(Hm, np.ones(Hm.shape, bool), CFG), -0.02)

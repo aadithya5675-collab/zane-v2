@@ -14,7 +14,9 @@ Robust to people moving about (operator: "robust to little human movements"):
 - everything is forgotten keep_s after it was last seen, and nothing is ever put inside the rover's own outline.
 - anything seen within close_m of the body counts at once (run 02:35: the low object showed up only at the bumper,
   for 3 scans, so it was never kept and the goal turn aimed straight back at it). Such a touched cell is not
-  cleared by seeing past it (backing off sees past a low object), only by keep_s."""
+  cleared by seeing past it (backing off sees past a low object), only by keep_s.
+- sand arena, moved_m: standing on a slope the scan plane touches the sand ahead, a line that stays as still as a wall. But it moves along with
+  the rover: further than 1 m off only what was seen from places moved_m apart is kept once it is out of sight."""
 import math
 
 import numpy as np
@@ -22,11 +24,11 @@ import numpy as np
 
 class WorldMemory:
     def __init__(self, cell=0.05, max_range=2.5, confirm_s=0.5, confirm_hits=6, gap_s=0.3, keep_s=10.0,
-                 see_through=0.3, beam_deg=1.5, close_m=0.15):
+                 see_through=0.3, beam_deg=1.5, close_m=0.15, moved_m=0.0):
         self.cell, self.max_range, self.confirm_s, self.confirm_hits = cell, max_range, confirm_s, confirm_hits
         self.gap_s, self.keep_s, self.see_through, self.beam = gap_s, keep_s, see_through, math.radians(beam_deg)
-        self.close_m = close_m
-        self.cells = {}               # (i, j) -> [first_seen, last_seen, hits, nearest range seen, touched]
+        self.close_m, self.moved_m = close_m, moved_m
+        self.cells = {}               # (i, j) -> [first_seen, last_seen, hits, nearest range seen, touched, seen only from there yet or None]
         self.bumps = {}               # (i, j) -> remembered until
 
     def confirmed(self, e):
@@ -37,7 +39,7 @@ class WorldMemory:
         c, s = math.cos(pose[2]), math.sin(pose[2])
         for x, y in pts:
             k = math.floor((pose[0] + c * x - s * y) / self.cell), math.floor((pose[1] + s * x + c * y) / self.cell)
-            self.cells[k] = [t - self.confirm_s, t + keep_s - self.keep_s, self.confirm_hits, 0.0, True]
+            self.cells[k] = [t - self.confirm_s, t + keep_s - self.keep_s, self.confirm_hits, 0.0, True, None]
             self.bumps[k] = t + keep_s
 
     def unbump(self):
@@ -81,15 +83,17 @@ class WorldMemory:
             seen.add(k)
             e = self.cells.get(k)
             if cl and (e is None or not self.confirmed(e)):
-                self.cells[k] = [t - self.confirm_s, t, self.confirm_hits, r, True]   # touching distance: real, keep
+                self.cells[k] = [t - self.confirm_s, t, self.confirm_hits, r, True, None]   # touching distance: real, keep
             elif e is None or (t - e[1] > self.gap_s and not self.confirmed(e)):
-                self.cells[k] = [t, t, 1, r, False]   # new, or back after a gap before it was static: start again
+                self.cells[k] = [t, t, 1, r, False, (x, y) if self.moved_m > 0.0 else None]   # new, or back after a gap before it was static: start again
             else:
                 e[1], e[2], e[3] = max(e[1], t), e[2] + 1, min(e[3], r)
+                if e[5] is not None and (r < 1.0 or math.hypot(x - e[5][0], y - e[5][1]) >= self.moved_m):
+                    e[5] = None
         ang = np.arctan2(pts[:, 1], pts[:, 0])
         out = []
         for k, e in list(self.cells.items()):
-            if not self.confirmed(e):
+            if not self.confirmed(e) or e[5] is not None:
                 if t - e[1] > self.gap_s:
                     del self.cells[k]
                 continue

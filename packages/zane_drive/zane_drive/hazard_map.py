@@ -4,8 +4,10 @@ derive from depth model"). Pure numpy + OpenCV, no ROS; used by camera_hazards.
 craters()   reads them off the heights of one depth picture. A crater's rim lies at ground level, so its outline in the picture, laid on the
             flat ground, is its true place and size, even where the bottom is hidden. (Rocks come from cam_detect: height and a steep face.)
 whole()     a rock from its front, all that is in view: round, as deep as it is wide.
-HazardMap   5 cm cells in the odometry frame. Every frame votes on the cells it sees: hazard +1, bare ground -0.7. A cell counts from `need`
-            votes on, and every hit then leaves it `off` above that, so one wrong frame makes no hazard and one blind frame removes none.
+HazardMap   5 cm cells in the odometry frame. Every frame votes on the cells it sees: hazard +1, bare ground -0.7, or less where it often misses
+            one that is there (BARE). A cell counts from `need` votes on, and every hit then leaves it 0.7 above that, so one wrong frame makes no
+            hazard and one blind frame removes none. A crater that reads deeper than `sure` has two votes: of such sightings 158 of 186 are true, of the
+            shallower ones 74 of 167 (bench/cam_approach.py, 2026-12-23).
 things()    the map as a list: what, where, how wide, how deep or high."""
 import math
 
@@ -13,6 +15,7 @@ import cv2
 import numpy as np
 
 CRATER, ROCK = 0, 1
+BARE = (0.6, 0.8, 1.0, 1.2, 1.4)            # m from the lens the votes for bare ground are given for (camera_hazards bare_votes)
 
 
 def cells(x, y, cell):
@@ -48,8 +51,9 @@ def whole(q, cam_x, most=0.5):
 
 
 class HazardMap:
-    def __init__(self, cell=0.05, size=24.0, need=2.0, most=4.0, off=0.7):
+    def __init__(self, cell=0.05, size=24.0, need=2.0, most=4.0, off=0.7, bare=(0.7,) * 5, side=1.0, lens=0.23, sure=9.0):
         self.cell, self.n, self.need, self.most, self.off = cell, int(size / cell), need, most, off
+        self.bare, self.side, self.lens, self.sure = bare, side, lens, sure                   # side: no such votes further to the side of the lens than this * the distance ahead
         self.v = np.zeros((2, self.n, self.n), np.float32)                   # votes now
         self.t = np.zeros((2, self.n, self.n))                               # last seen
         self.h = np.zeros((2, self.n, self.n), np.float32)                   # its depth or height
@@ -76,16 +80,19 @@ class HazardMap:
         for kind, pts, h in found:
             i, j = self._index(pts, pose)
             hit[kind, i, j] = True
-            v = self.v[kind, i, j] + 1
+            v = self.v[kind, i, j] + (2 if kind == CRATER and h < -self.sure else 1)
             counts = (v >= self.need) | (pts[:, 0].min() < near)
             self.v[kind, i, j] = np.where(counts, np.clip(v, self.need + self.off, self.most), v)
             self.h[kind, i, j] = np.where(self.t[kind, i, j] > 0, .7 * self.h[kind, i, j] + .3 * h, h)
             self.t[kind, i, j] = t
         if len(bare):
             i, j = self._index(bare, pose)
+            x, y = (np.stack((i, j)) - self.n // 2) * self.cell + (self.mid - pose[:2])[:, None]
+            x, y = math.cos(pose[2]) * x + math.sin(pose[2]) * y - self.lens, math.cos(pose[2]) * y - math.sin(pose[2]) * x
+            votes = np.interp(np.hypot(x, y), BARE, self.bare) * (np.abs(y) < self.side * x)
             for kind in (CRATER, ROCK):
                 q = ~hit[kind, i, j]
-                self.v[kind, i[q], j[q]] = np.maximum(self.v[kind, i[q], j[q]] - self.off, 0)
+                self.v[kind, i[q], j[q]] = np.maximum(self.v[kind, i[q], j[q]] - votes[q], 0)
         self.ever |= self.v >= self.need
 
     def points(self, kind, now=None, keep=np.inf, pose=None, near=0.9):

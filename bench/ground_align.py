@@ -127,13 +127,14 @@ def _best(abc, q, P, cam, planes=250, pixels=1200):
     return abc[(np.abs(q[::k].astype(np.float32)[None] - pred) < cam['tol'] * np.abs(pred)).sum(1).argmax()]
 
 
-def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol=(20.0, 14.0), rng=None):
+def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol=(20.0, 14.0), rng=None, most=np.inf):
     """Ground of a relative depth map (Depth Anything 3 Small with the true lens as its camera token). The plane's own pitch reads
     seen0 on level ground, 5.1 +- 0.8 deg steeper than the real tilt pitch0 (deg, + = nose up) at 336x182 (six recordings at a tilt of 22.9
     measured against lidar walls, 2026-12-22; -19 and -27.7 on two floors was the camera mount having moved, not the scene). Only planes from
     seen0 - tol[0] to seen0 + tol[1] and within max_tilt of roll can be ground: wide, but a trunk or a wall that fills the view (-60 and steeper) never fits. The labelled frames score the same
     from +-9 to +25 / -35. The plane found is laid on the mounted pitch0: 1/z = s / raw + t.
-    -> dict: ok (False = hardly any ground in view: something stands right in front), s, t, roll, seen (plane's own pitch), inliers."""
+    most: the largest scale (the network's metres per true metre) that can be the ground; the slope of a heap right in front reads far more.
+    -> dict: ok (False = hardly any ground in view: something stands right in front), s, t, roll, seen (plane's own pitch), scale (as in most), inliers."""
     seen0 = pitch0 if seen0 is None else seen0
     rng = rng or np.random.default_rng(0)
     H, W = raw.shape
@@ -142,11 +143,13 @@ def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol=(20.0, 14.0), rng=None):
     sl = (slice(int(H * cam['row_lo']), None, st), slice(st // 2, None, st))
     q, x, y = 1 / np.maximum(raw[sl].astype(np.float64).ravel(), 1e-6), X[sl].ravel(), Y[sl].ravel()
     P = np.stack([x, y, np.ones_like(x)], 1)
-    res = {'ok': False, 's': None, 't': 0.0, 'pitch': float(pitch0), 'seen': None, 'roll': 0.0, 'inliers': 0.0}
+    res = {'ok': False, 's': None, 't': 0.0, 'pitch': float(pitch0), 'seen': None, 'scale': None, 'roll': 0.0, 'inliers': 0.0}
 
     def plausible(p):
-        pitch = np.degrees(np.arcsin(-p[..., 2] / np.maximum(np.linalg.norm(p, axis=-1), 1e-9)))
-        return (p[..., 1] > 0) & (np.abs(p[..., 0]) < np.tan(np.radians(cam['max_tilt'])) * p[..., 1]) & (pitch > seen0 - tol[0]) & (pitch < seen0 + tol[1])
+        n = np.maximum(np.linalg.norm(p, axis=-1), 1e-9)        # = 1 / distance of the plane from the lens, in the network's metres
+        pitch = np.degrees(np.arcsin(-p[..., 2] / n))
+        return ((p[..., 1] > 0) & (np.abs(p[..., 0]) < np.tan(np.radians(cam['max_tilt'])) * p[..., 1])
+                & (pitch > seen0 - tol[0]) & (pitch < seen0 + tol[1]) & (cam['h'] * n * most > 1))
     idx = rng.integers(0, q.size, (10 * cam['iters'], 3))
     idx = idx[np.abs(np.linalg.det(P[idx])) > 1e-6]
     abc = np.linalg.solve(P[idx], q[idx][..., None])[..., 0]
@@ -166,7 +169,7 @@ def fit_level(raw, cam=CAM, pitch0=0.0, seen0=None, tol=(20.0, 14.0), rng=None):
     s, t = lay(p, cam['h'], pitch0)
     res.update(ok=bool(m.mean() >= cam['min_ground']), s=s, t=t, inliers=float(m.mean()),
                plane=tuple(float(v) for v in p), seen=float(np.degrees(np.arcsin(-p[2] / np.linalg.norm(p)))),
-               roll=float(np.degrees(np.arctan2(p[0], p[1]))))
+               scale=float(1 / (cam['h'] * np.linalg.norm(p))), roll=float(np.degrees(np.arctan2(p[0], p[1]))))
     return res
 
 

@@ -24,11 +24,13 @@ class SandScenes:
     NX, NY = 1135, 961
 
     def __init__(self, tex_dir, device='cuda', H=182, W=336, ss=2,
-                 split='train', seed=0, bg_glob=None):
+                 split='train', seed=0, bg_glob=None, top=0):         # top: only the picture's rows from there on
         if split not in ('train', 'val'):
             raise ValueError("split must be train or val")
         self.device = torch.device(device)
-        self.H, self.W, self.ss, self.split = H, W, ss, split
+        self.H, self.W, self.ss, self.split = H-top, W, ss, split
+        self.fine = W/336                                     # blur and noise below are given for a picture 336 pixels wide
+        self.low, self.grain = int(H*.6)-top, None           # rows from there on: surely ground
         self.rng = np.random.default_rng(seed)
         self.gen = torch.Generator(device=self.device).manual_seed(seed)
         self.u, self.i = self.rng.uniform, self.rng.integers
@@ -38,7 +40,7 @@ class SandScenes:
         self.tex = self._textures(Path(tex_dir))
         self.pixels = []
         for k in (ss, 1):
-            v = (self.arange(H * k) + .5) * (864 / (H * k))
+            v = (self.arange(H * k) + .5)[top*k:] * (864 / (H * k))
             u = (self.arange(W * k) + .5) * (1536 / (W * k))
             self.pixels.append(torch.meshgrid(v, u, indexing='ij'))
 
@@ -255,6 +257,8 @@ class SandScenes:
         p = math.radians(m['pitch'])
         dx = math.cos(p)-down*math.sin(p)
         dy, dz = -right, -math.sin(p)-down*math.cos(p)
+        x0, y0 = m.get('x0', 0.), m.get('y0', 0.)            # another place in the scene than its origin (pair)
+        dx, dy = self._rotate(dx, dy, -m.get('yaw', 0.))
         shape = dx.shape
         dx, dy, dz = [z.flatten() for z in (dx, dy, dz)]
         h, results = m['h'], []
@@ -265,7 +269,7 @@ class SandScenes:
         for start in range(0, dx.numel(), 32768):
             sl = slice(start, start+32768)
             X, Y, D = dx[sl], dy[sl], dz[sl]
-            x, y = X[:, None]*ts, Y[:, None]*ts
+            x, y = x0+X[:, None]*ts, y0+Y[:, None]*ts
             ix = (x/.06).round().long().clamp_(0, coarse.shape[1]-1)
             iy = ((y+3.6)/.06).round().long().clamp_(0, coarse.shape[0]-1)
             ok = (x < 8.54) & (y.abs() < 3.65)
@@ -280,7 +284,7 @@ class SandScenes:
             for j in range(0, ids.numel(), 65536):
                 k = ids[j:j+65536]
                 t = bins[j:j+65536, None]*step+fine
-                xx, yy = X[k, None]*t, Y[k, None]*t
+                xx, yy = x0+X[k, None]*t, y0+Y[k, None]*t
                 hit = (xx <= 8.5) & (yy.abs() <= 3.6)
                 hit &= h+D[k, None]*t <= self._sample(Z, xx, yy)[0]
                 first = t.masked_fill(~hit, float('inf')).amin(1)
@@ -290,12 +294,12 @@ class SandScenes:
             lo = hi-.005
             for _ in range(8):
                 t = (lo+hi)*.5
-                hit = h+D*t <= self._sample(Z, X*t, Y*t)[0]
+                hit = h+D*t <= self._sample(Z, x0+X*t, y0+Y*t)[0]
                 hi, lo = torch.where(hit, t, hi), torch.where(hit, lo, t)
             results.append(hi.masked_fill(~valid, float('inf')))
         depth = torch.cat(results).reshape(shape)
         t = depth.nan_to_num(posinf=0)
-        return depth, dx.reshape(shape)*t, dy.reshape(shape)*t, h+dz.reshape(shape)*t
+        return depth, x0+dx.reshape(shape)*t, y0+dy.reshape(shape)*t, h+dz.reshape(shape)*t
 
     def _surface(self, G, Z, M, m):
         coarse = F.max_pool2d(Z[None, None], 25, 8, 12)[0, 0]
@@ -427,11 +431,13 @@ class SandScenes:
         return self._sensor(rgb, mode), mode
 
     @torch.no_grad()
-    def graft(self, photo, z, ground, cam, decoy=False):
+    def graft(self, photo, z, ground, cam, decoy=False, step=None):
         """Craters cut into a photo of bare ground: real sand, light and camera, exact depth.
         photo (2H, 2W, 3) uint8 as the camera gave it; z (H, W) its depth in m with level ground on the plane (0 = nothing); ground (H, W)
         bool: bare; cam: h, pitch, roll, fx, cx, cy. -> (rgb, depth, mask, [(x, y, width, depth, rim)]), or None when no spot is free.
-        decoy: the same moved sand and noise, darker or lighter, but flat: so that not the cutting itself is learned as a crater."""
+        decoy: the same moved sand and noise, darker or lighter, but flat: so that not the cutting itself is learned as a crater.
+        step: a camera a little further on (x0, y0, yaw, pitch, roll, h): what it sees of the same sand, the photo is then the earlier picture of a pair
+        -> (rgb from there, depth, mask with 5 = unknown, rgb of the photo's own place)."""
         u, H, W = self.u, self.H, self.W
         m = dict(cam, craters=[], rocks=[])
         G = torch.zeros(self.NY, self.NX, device=self.device)
@@ -443,7 +449,7 @@ class SandScenes:
             a, b = -y/f, down/f
             return (a*math.cos(r)-b*math.sin(r))*m['fx']+m['cx'], (a*math.sin(r)+b*math.cos(r))*m['fx']+m['cy']
         for _ in range(40):
-            x, w = (u(.5, 2) if u() < .8 else u(.45, 3.2)), u(.20, .65)
+            x, w = (u(.5, 2) if u() < .8 else u(.45, 3.2))+(step or m).get('x0', 0.), u(.20, .65)
             y = u(-.6, .6)*x
             if any(math.hypot(x-c[0], y-c[1]) < .75*(w+c[2]) for c in m['craters']):
                 continue
@@ -457,39 +463,71 @@ class SandScenes:
                     break
         if not m['craters']:
             return None
-        (d1, _, mask), (d, x, y, zz, _, n, ao) = self._surface(G, Z, M, m)
-        flat = [self._plane(m, k) for k in self.pixels]
         # where the photo shows bare ground it now shows the ground of the cut surface: the sand that lay above that spot
         look = self.t(photo).permute(2, 0, 1)/255
         lin = look**2.2
         # going down a wall it takes sand from further and further in front: the photo sees the ground at a slant (x/h), so that much more
         # of it, or steep walls would be streaks
-        px, py = pixel((x+u(.7, 1.2)*zz*x/m['h']).clamp_min(.2), y+u(-.5, .5)*zz)
-        grid = torch.stack((px/768-1, py/432-1), -1)
-        moved = F.grid_sample(lin[None], grid[None], padding_mode='reflection', align_corners=False)[0]
-        e, az = math.radians(u(12, 75)), u(0, 6.283)
+        k1, k2, e, az = u(.7, 1.2), u(-.5, .5), math.radians(u(12, 75)), u(0, 6.283)
         sun = self.t([math.cos(az)*math.cos(e), math.sin(az)*math.cos(e), math.sin(e)])
-        shade = torch.ones_like(x)
-        for q in np.geomspace(.014, min(3., .5/math.tan(e)), 40):
-            hit = zz+.003+q*math.tan(e)-self._sample(Z, x+q*math.cos(az), y+q*math.sin(az))[0]
-            shade = torch.minimum(shade, (.5+hit/(.005+.012*q)).clamp(0, 1))
-        amb = 1. if u() < .55 else u(.15, .6)               # share of the light that comes from the whole sky
-        light = amb*ao**u(.8, 2.)*(.58+.42*n[2].clamp_min(0))+(1-amb)*(n*sun[:, None, None]).sum(0).clamp_min(0)*shade/sun[2]
-        damp = torch.where(zz < -.012, u(.6, 1.1), 1.)      # freshly dug sand is often darker
+        amb, k3, k4 = 1. if u() < .55 else u(.15, .6), u(.8, 2.), u(.6, 1.1)               # share of the light that comes from the whole sky
+
+        def seen(what, x, y, zz=0., mode='bilinear'):       # the photo (or its ground) at places of the scene
+            px, py = pixel((x+k1*zz*x/m['h']).clamp_min(.2), y+k2*zz)
+            grid = torch.stack((px/768-1, py/432-1), -1)
+            return F.grid_sample(what[None], grid[None], mode, padding_mode='reflection', align_corners=False)[0]
+
+        def lit(x, y, zz, n, ao):
+            shade = torch.ones_like(x)
+            for q in np.geomspace(.014, min(3., .5/math.tan(e)), 40):
+                hit = zz+.003+q*math.tan(e)-self._sample(Z, x+q*math.cos(az), y+q*math.sin(az))[0]
+                shade = torch.minimum(shade, (.5+hit/(.005+.012*q)).clamp(0, 1))
+            return amb*ao**k3*(.58+.42*n[2].clamp_min(0))+(1-amb)*(n*sun[:, None, None]).sum(0).clamp_min(0)*shade/sun[2]
+        (d1, _, mask), (d, x, y, zz, _, n, ao) = self._surface(G, Z, M, m)
+        flat = [self._plane(m, k) for k in self.pixels]
+        moved, light = seen(lin, x, y, zz), lit(x, y, zz, n, ao)
+        damp = torch.where(zz < -.012, k4, 1.)              # freshly dug sand is often darker
         bare = F.interpolate(self.t(ground)[None, None], x.shape)[0, 0] > .5
         near = d.isfinite() & bare
         touched = near & (((d/flat[0]-1).abs() > .003) | ((light-1).abs() > .02))
         if decoy:
             soft = F.avg_pool2d(touched[None, None].float(), 9, 1, 4)[0, 0]
             light, damp = 1+(u(.45, 1.2)-1)*soft, 1.
+            Z = torch.zeros_like(Z)
         new = torch.where(touched[None], torch.where(((d/flat[0]-1).abs() > .003)[None], moved, lin)*light*damp, lin)
         rgb = F.avg_pool2d(new[None], self.ss, self.ss)[0].clamp(0, 1)**(1/2.2)*255
-        rgb = rgb+self.randn(3, H, W)*u(.2, .8)*(F.avg_pool2d(touched[None, None].float(), self.ss)[0] > 0)      # averaging took its noise
+        rgb = rgb+self.randn(3, H, W)*u(.2, .8)*self.fine*(F.avg_pool2d(touched[None, None].float(), self.ss)[0] > 0)      # averaging took its noise
+        if step:
+            now = dict(m, **step)
+            (d1, _, mask), (d, x, y, zz, _, n, ao) = self._surface(G, Z, torch.zeros_like(M) if decoy else M, now)
+            ok = d.isfinite()                               # what is over the horizon or stands there: its depth is not known, it only turns with the camera
+            far = [torch.where(ok, a, b) for a, b in zip((x, y, zz), self._ray(now, self.pixels[0], 30.))]
+            if decoy:                                       # flat: what the photo shows, spots and all
+                px, py = pixel(*far)
+                new = F.grid_sample(new[None], torch.stack((px/768-1, py/432-1), -1)[None], padding_mode='reflection', align_corners=False)[0]
+            else:
+                px, py = pixel(far[0], far[1], torch.where(ok, 0., far[2]))
+                plain = F.grid_sample(lin[None], torch.stack((px/768-1, py/432-1), -1)[None], padding_mode='reflection', align_corners=False)[0]
+                new = torch.where(ok & (zz.abs() > .003), seen(lin, x, y, zz), plain)*torch.where(ok, lit(x, y, zz, n, ao)*torch.where(zz < -.012, k4, 1.), 1.)
+            inside = (px > 0) & (px < 1536) & (py > 0) & (py < 864)
+            known = ok & inside & (seen(self.t(ground)[None], x, y, mode='nearest')[0] > .5)
+            known = -F.max_pool2d(-known[None, None].float(), self.ss)[0, 0] > .5
+            fresh = F.avg_pool2d(new[None], self.ss, self.ss)[0].clamp(0, 1)**(1/2.2)*255
+            return ((fresh+self.randn(3, H, W)*u(.3, 1.2)*self.fine).clamp(0, 255), torch.where(d1.isfinite(), d1, 30.),
+                    torch.where(known & d1.isfinite(), mask == 1, 5).to(torch.uint8), rgb.clamp(0, 255))
         z, ok = self.t(z), self.t(ground) > .5
         if decoy:
             return rgb.clamp(0, 255), z, torch.where(ok, 0, 3).to(torch.uint8), m['craters']
         depth = torch.where(ok & d1.isfinite() & flat[1].isfinite(), z*(d1/flat[1]).nan_to_num(1), z)
         return rgb.clamp(0, 255), depth, torch.where(ok, mask == 1, 3).to(torch.uint8), m['craters']      # 3: not bare ground (rocks, walls, trampled heaps)
+
+    def _ray(self, m, pixels, t):
+        """Where the rays of a camera are after t m along its axis."""
+        v, u = pixels
+        right, down = self._rotate((u-m['cx'])/m['fx'], (v-m['cy'])/m['fx'], math.radians(m['roll']))
+        p = math.radians(m['pitch'])
+        dx, dy = self._rotate(math.cos(p)-down*math.sin(p), -right, -m.get('yaw', 0.))
+        return m.get('x0', 0.)+dx*t, m.get('y0', 0.)+dy*t, m['h']+(-math.sin(p)-down*math.cos(p))*t
 
     def _plane(self, m, pixels):
         """Depth of level ground at each pixel (inf over the horizon)."""
@@ -511,7 +549,7 @@ class SandScenes:
         v, w = self.pixels[1]
         x, y = w/768-1, v/432-1
         rgb *= (1-u(.025,.22)*(x*x+y*y)).clamp_min(.35)
-        sigma = u(.01, 1.2)
+        sigma = u(.01, 1.2)*self.fine
         if sigma > .15:
             k = torch.exp(-.5*((self.arange(9)-4)/sigma)**2)
             k = (k/k.sum()).expand(3, 1, 9)
@@ -520,8 +558,8 @@ class SandScenes:
             rgb = F.conv2d(F.pad(rgb, (0,0,4,4), 'reflect'),
                            k[:, :, :, None], groups=3)[0]
         length, angle = u(0, 4) if u() < .8 else u(4, 10), self.rng.normal(0, .32)
-        grid = torch.stack((x, y), -1)
-        offset = self.t([math.sin(angle)/W, math.cos(angle)/H])*length
+        grid = torch.stack((x, ((self.arange(H)*2+1)/H-1)[:, None].expand_as(x)), -1)          # not y: with top the picture is only the lower part (2026-12-23)
+        offset = self.t([math.sin(angle)/W, math.cos(angle)/H])*length*self.fine
         grids = grid[None]+(self.arange(7)/3-1)[:,None,None,None]*offset
         rgb = F.grid_sample(rgb[None].expand(7,-1,-1,-1), grids,
                             padding_mode='border', align_corners=False).mean(0)
@@ -529,17 +567,46 @@ class SandScenes:
         gamma = u(1.95, 2.45)
         # exposure: the median of the ground in grey levels (arena at dusk 5-17, yard by day 60-160); the sky may burn out
         want = math.exp(u(*np.log(self.DUSK))) if dusk else u(45, 165)
-        low = rgb[:, int(H*.6):]
+        low = rgb[:, self.low:]
         for _ in range(2):
             rgb = rgb*(want/255/low.mean(0).clamp_min(1e-7).pow(1/gamma).median())**gamma
-            low = rgb[:, int(H*.6):]
+            low = rgb[:, self.low:]
         rgb = (rgb*(1+u(0, .3)*(want < 40))/(1+rgb*u(.0,.6))).clamp_min(0).pow(1/gamma)*255
         # noise at 336 pixels, measured in the own pictures: 0.7 levels in the dark, 1-1.5 in the light; colour noise is coarser
-        rgb = rgb+self.randn(3, H, W)*(u(.35, 1.1)+u(0, .9)*(rgb.clamp(0, 255)/255).sqrt())
-        blot = F.interpolate(self.randn(1, 3, H//3, W//3), (H, W), mode='bilinear')[0]
+        if self.grain is not None:
+            self.gen.manual_seed(self.grain)                 # the second picture of a pair has its own noise
+        rgb = rgb+self.randn(3, H, W)*(u(.35, 1.1)+u(0, .9)*(rgb.clamp(0, 255)/255).sqrt())*self.fine       # less of it averaged away
+        blot = F.interpolate(self.randn(1, 3, int(H/3/self.fine), int(W/3/self.fine)), (H, W), mode='bilinear')[0]
         rgb = rgb.clamp(0, 255)+blot*u(0, 1.)
-        rgb = rgb*lift(float(rgb[:, int(H*.6):].mean(0).median()))/255
+        rgb = rgb*lift(float(rgb[:, self.low:].mean(0).median()))/255
         return (rgb.permute(1,2,0)*255).round().clamp(0,255).to(torch.uint8)
+
+    @torch.no_grad()
+    def pair(self, kind):
+        """One scene as the camera sees it now and as it saw it a moment before, up to 45 cm further back: the same sand, light and colours,
+        but each picture with its own rocking, noise and blur. -> (rgb, depth, mask, pose), (rgb, depth, mask, pose); the second pose with x0, y0, yaw."""
+        u, N = self.u, self.rng.normal
+        G, Z, M, m = self._scene(kind)
+        if u() < .85:                                        # the camera sits level (operator 2026-12-23: fixed mount); the rover rocks by 1.7 deg
+            m['pitch'], m['roll'] = u(-4, 5), u(-8, 3)
+        old = dict(m)
+        way = u()
+        if way < .15:                                        # it stood still
+            old.update(x0=N(0, .002), y0=N(0, .002), yaw=N(0, .002), pitch=m['pitch']+N(0, .1), roll=m['roll']+N(0, .1))
+        else:                                                # driven on straight, or turned as well
+            a = math.radians(N(0, 1.5) if way < .85 else u(-14, 14))
+            old.update(x0=-(u(.06, .45) if way < .85 else u(0, .2)), y0=N(0, .015), yaw=a, pitch=m['pitch']+N(0, 1.3), roll=m['roll']+N(0, .9), h=m['h']+N(0, .006))
+        look, out = int(self.i(1 << 30)), []
+        for cam in (m, old):
+            (d, _, mask), surface = self._surface(G, Z, M, cam)
+            grain, kept, self.rng = int(self.i(1 << 30)), self.rng, np.random.default_rng(look)
+            self.u, self.i = self.rng.uniform, self.rng.integers
+            self.gen.manual_seed(look)
+            self.grain = grain
+            out.append((self._render(Z, surface)[0], d, mask, cam))
+            self.grain, self.rng, self.u, self.i = None, kept, kept.uniform, kept.integers
+            self.gen.manual_seed(grain+1)
+        return out
 
     @torch.no_grad()
     def batch(self, B, lights=1, kind=None):
@@ -588,6 +655,41 @@ def make(scenes, n, out, lights=2):
     print('done', n, out, flush=True)
 
 
+def maps(out, spec):
+    """The .npy files of a part, opened again if they are there (a run that was stopped)."""
+    f = {}
+    for k, (t, s) in spec.items():
+        q = Path(out) / f'{k}.npy'
+        f[k] = np.lib.format.open_memmap(q, 'r+') if q.exists() else np.lib.format.open_memmap(q, 'w+', t, s)
+        if f[k].shape != s:
+            raise ValueError(f'{q} is {f[k].shape}, not {s}')
+    return f
+
+
+def filled(pose):
+    return int((pose[:, 0] > 0).sum())
+
+
+def make_pairs(scenes, n, out):
+    """n pairs of pictures (SandScenes.pair) for a network that compares two: rgb, depth, mask, pose of the picture now, rgb_old, pose_old (.., x0, y0, yaw).
+    Stopped before, it goes on: give it another --seed then."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    H, W = scenes.H, scenes.W
+    spec = dict(rgb=(np.uint8, (n, H, W, 3)), rgb_old=(np.uint8, (n, H, W, 3)), depth=(np.float16, (n, H, W)), mask=(np.uint8, (n, H, W)),
+                pose=(np.float32, (n, 6)), pose_old=(np.float32, (n, 9)))
+    f = maps(out, spec)
+    t0, keys, i0 = time.time(), ('h', 'pitch', 'roll', 'fx', 'cx', 'cy'), filled(f['pose'])
+    for i in range(i0, n):
+        (rgb, d, mask, m), (old, _, _, o) = scenes.pair(str(scenes.rng.choice(('crater', 'rocks', 'negatives', 'plain'), p=(.5, .25, .15, .1))))
+        f['rgb'][i], f['rgb_old'][i] = rgb.cpu().numpy(), old.cpu().numpy()
+        f['depth'][i], f['mask'][i] = d.nan_to_num(0, 0, 0).cpu().numpy(), mask.cpu().numpy()
+        f['pose'][i], f['pose_old'][i] = [m[k] for k in keys], [o[k] for k in (*keys, 'x0', 'y0', 'yaw')]
+        if i % 400 == 0:
+            print(f'{i+1}/{n}  {(i+1-i0)/(time.time()-t0):.1f} pairs/s', flush=True)
+    print('done', n, out, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--tex', required=True)
@@ -598,10 +700,14 @@ def main():
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--bg-glob')
     parser.add_argument('--make', help='folder: write --n pictures there for training instead of a sheet')
+    parser.add_argument('--pairs', action='store_true', help='--make pairs of pictures instead, a short way apart')
+    parser.add_argument('--top', type=int, default=0)
+    parser.add_argument('--fine', action='store_true', help='for a fine network: 504x280 (export_da3.SIZES), the rows from --top 168 on')
     args = parser.parse_args()
-    scenes = SandScenes(args.tex, split=args.split, seed=args.seed, bg_glob=args.bg_glob)
+    W, H = (504, 280) if args.fine else (336, 182)
+    scenes = SandScenes(args.tex, H=H, W=W, split=args.split, seed=args.seed, bg_glob=args.bg_glob, top=args.top)
     if args.make:
-        return make(scenes, args.n, args.make)
+        return (make_pairs if args.pairs else make)(scenes, args.n, args.make)
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     elapsed, cells = 0., []

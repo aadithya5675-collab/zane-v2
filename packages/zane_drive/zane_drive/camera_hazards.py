@@ -7,6 +7,8 @@ points are only ADDED to the lidar points before its unchanged decide().
   depth     Depth Anything 3 Small at 336x182 (train/export_da3.py: lens baked in, ~2 frames/s), 2 threads (the Pi browns out with
             4). Against DAv2 Metric Small at 448x252 (1.2 frames/s; model file dav2...) on 135 hand-labelled frames: obstacles 75
             against 73 of 77, false alarms 0 against 12 of 47, but as it comes it reads craters as flat ground (0 of 11): fine-tuned for those
+            The fine network (2026-12-23) gets the near ground alone, 1.5 times as fine, and a hint: the height of the ground as it follows from
+            the shift against the picture taken about pair_m further back (parallax.py). The hazards are read off its depth picture alone
   align     bench/ground_align.py: fit_level (DA3) or fit with the known scale (DAv2); no ground in view = something fills it: a
             hazard right ahead ('front'), for blocked_max_s at most, then the frame counts as invalid
   detect    zane_drive/cam_detect.py: rocks (height + steep face)
@@ -43,7 +45,7 @@ from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from std_msgs.msg import Float32MultiArray, String  # noqa: E402
 
-from zane_drive import cam_detect, hazard_map  # noqa: E402
+from zane_drive import cam_detect, hazard_map, parallax  # noqa: E402
 
 cv2.setNumThreads(1)
 DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the real tilt DA3's
@@ -53,8 +55,10 @@ DAV2_PRIOR = (13.8, 0.02)      # DAv2 Metric Small, this camera and pose: scale 
 STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
 
 
-def cap20_tuning(path):
-    """Stock tuning with the 'short' (sport) exposure ramp capped at 20 ms (stock goes to 60 ms = blur while driving)."""
+def cap20_tuning(path, ground=False, ms=20.0):
+    """Stock tuning with the 'short' (sport) exposure ramp capped at `ms` (stock goes to 60 ms = blur while driving). ground: the light is
+    measured on the lower half of the picture alone. The arena at dusk, 2026-12-22, sand at 5-17 of 255: in three of seven runs the sky was bright
+    and set the exposure, in four everything was dark, so the cap did."""
     with open(STOCK_TUNING) as f:
         j = json.load(f)
     for alg in j['algorithms']:
@@ -64,7 +68,11 @@ def cap20_tuning(path):
                 # cap in place: libcamera refuses the file (= no camera) if shutter and gain lengths differ, and the
                 # channels do not all have the same length
                 short = ch['exposure_modes']['short']
-                short['shutter'] = [min(t, 20000) for t in short['shutter']]
+                short['shutter'] = [min(t, round(ms * 1000)) for t in short['shutter']]
+                for mode in ch['metering_modes'].values() if ground else ():
+                    n = round(len(mode['weights']) ** 0.5)                    # n x n zones, from the top row by row
+                    if n * n == len(mode['weights']):
+                        mode['weights'] = [int(k // n >= n / 2) for k in range(n * n)]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as f:
         json.dump(j, f, indent=1)
@@ -76,12 +84,13 @@ class CameraHazards(Node):
         super().__init__('camera_hazards')
         p = {'model': os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx'), 'width': 448, 'height': 252,
              'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
-             'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'),
+             'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'), 'meter_ground': False, 'shutter_ms': 20.0,       # others: not tried on the Pi yet
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
              'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'front_ttl': 1.5, 'blocked_max_s': 3.0,
              'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True,
-             'own_tilt': True, 'map_ttl': 60.0}               # only with the fine-tuned model: tilt read from every picture; s a crater or rock stays
+             'own_tilt': True, 'map_ttl': 60.0,               # only with the fine-tuned model: tilt read from every picture; s a crater or rock stays
+             'pair_m': 0.22, 'bare_votes': [0.3, 0.25, 0.15, 0.05, 0.0], 'bare_side': 0.62, 'pit_sure': 0.035}          # what bare ground takes off the map, by distance (hazard_map.BARE) and to the side
         for k, v in p.items():
             self.declare_parameter(k, v)
         c = self.cfg = {k: self.get_parameter(k).value for k in p}
@@ -100,20 +109,24 @@ class CameraHazards(Node):
         # (631 ms alone) is every other program a little (memory shared), not the clock: 'performance' and own cores gain nothing
         so.add_session_config_entry('session.intra_op.allow_spinning', '1')
         self.sess = ort.InferenceSession(c['model'], so, providers=['CPUExecutionProvider'])
-        self.inp = self.sess.get_inputs()[0].name
+        self.inp, self.meta = self.sess.get_inputs()[0].name, self.sess.get_modelmeta().custom_metadata_map
         self.net_hw = self.sess.get_inputs()[0].shape[2:]       # detection always runs at height x width (its thresholds
         out = self.sess.get_outputs()[0].shape                  # are in those pixels); the depth is resized to it
         if not all(isinstance(v, int) for v in self.net_hw + out[-2:]) or abs(out[-1] / out[-2] - self.net_hw[1] / self.net_hw[0]) > 0.03:
             raise SystemExit(f"{c['model']}: input {self.net_hw}, output {out}: need a fixed-size export")   # (an old file gave 252x252)
         self.ga_cam = dict(ga.CAM, h=c['cam_h'])
         self.da3 = os.path.basename(c['model']).startswith('da3')
-        self.map = hazard_map.HazardMap(c['cell_m']) if 'tuned' in self.sess.get_modelmeta().custom_metadata_map else None
+        self.top = [int(v) for v in self.meta.get('top', f'0/{self.net_hw[0]}').split('/')]            # rows it does not get, of how many
+        self.view = parallax.View(self.net_hw[1], self.top[1], self.top[0], c['cam_h']) if len(self.sess.get_inputs()) == 2 else None
+        self.kept, self.tilt = collections.deque(maxlen=8), (math.radians(c['pitch_deg']), 0.0)         # for the hint: (pose, grey picture, tilt) of the last pictures
+        self.map = hazard_map.HazardMap(c['cell_m'], bare=c['bare_votes'], side=c['bare_side'], lens=c['cam_x'], sure=c['pit_sure']) if 'tuned' in self.meta else None
         self.steeper = DA3_SEEN.get((self.net_hw[1], self.net_hw[0]), -3.0) if self.map is None else DA3_SEEN_TUNED
         if self.map is None and c['crater_act']:
             raise SystemExit(f"{c['model']} is not the fine-tuned network: it cannot see craters (crater_act:=false: rocks only)")
-        self.seen0, self.tol = self.det_cfg['seen_pitch'] or -c['pitch_deg'] + self.steeper, (20.0, 14.0)
+        self.seen0, self.tol, self.tilts = self.det_cfg['seen_pitch'] or -c['pitch_deg'] + self.steeper, (20.0, 14.0), None
         if self.map is not None and c['own_tilt']:              # it reads the tilt off every picture: 34 deg down to 13 up, whatever the mount is
             self.seen0, self.tol = -10.0, (24.0, 23.0)          # (14 deg down as the middle left out every picture taken nose up, 2026-12-23)
+            self.tilts = collections.deque(maxlen=40)            # (tilt, scale) of the last pictures, see _ground
         self.rng, self.fit, self.blocked_since = np.random.default_rng(0), {}, None
         self.lock = threading.Lock()
         self.frame = None                     # (jpeg bytes, arrival time)
@@ -137,7 +150,7 @@ class CameraHazards(Node):
             self.create_timer(2.0, self._publish_map)
         cmd = ['rpicam-vid', '-n', '-t', '0', '--codec', 'mjpeg', '--width', '1536', '--height', '864',
                '--framerate', '5', '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '12',
-               '--flush', '--tuning-file', cap20_tuning(c['tuning_file']), '-o', '-']
+               '--flush', '--tuning-file', cap20_tuning(c['tuning_file'], c['meter_ground'], c['shutter_ms']), '-o', '-']
         self.cam_err = open('/tmp/camera_hazards_rpicam.log', 'w+')
         self.cam = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.cam_err)
         threading.Thread(target=self._read_camera, daemon=True).start()
@@ -167,6 +180,25 @@ class CameraHazards(Node):
                 da = math.atan2(math.sin(a1 - a0), math.cos(a1 - a0))
                 return x0 + f * (x1 - x0), y0 + f * (y1 - y0), a0 + f * da
         return od[-1][1:]
+
+    def _hint(self, pose, grey):
+        """Height of the ground by the shift against the kept picture that shows most of it: pair_m further back, not beside, looking the same way. All 0 when
+        there is none: it stands still, has reversed or turned on the spot, or its position is not known."""
+        ways = []
+        for was, old, tilt in self.kept if None not in (pose, self.view) else ():
+            if was is None:
+                continue
+            lens = [(x + self.cfg['cam_x'] * math.cos(a), y + self.cfg['cam_x'] * math.sin(a)) for x, y, a in (was, pose)]
+            dx, dy, c, s = lens[0][0] - lens[1][0], lens[0][1] - lens[1][1], math.cos(pose[2]), math.sin(pose[2])
+            ahead, left, turned = c * dx + s * dy, c * dy - s * dx, math.atan2(math.sin(was[2] - pose[2]), math.cos(was[2] - pose[2]))
+            off = abs(ahead + self.cfg['pair_m']) + abs(left) + 1.5 * abs(turned)
+            if -0.47 < ahead < -0.05 and abs(left) < 0.08 and abs(turned) < 0.25:                        # as it was trained
+                ways.append((off, old, (ahead, left, turned, 0.0, *self.tilt, *tilt)))
+        for _, old, way in sorted(ways, key=lambda w: w[0])[:2]:                                         # the best one may be blurred: the next one then
+            hint, laid = self.view.both(grey, old, way)
+            if laid is not None:
+                return hint
+        return np.zeros(self.sess.get_inputs()[1].shape[1:], np.int8)
 
     def _read_camera(self):
         buf = b''
@@ -201,6 +233,24 @@ class CameraHazards(Node):
                 self.get_logger().error(f'camera worker: {e}', throttle_duration_sec=2.0)
                 time.sleep(0.2)
 
+    def _ground(self, raw):
+        """The plane of the sand. Right in front of a heap its slope fills the view and wins (craters metres deep behind it): a plane more than 6 deg
+        from the usual tilt is looked for once more, close to that tilt (with +-6 deg it still leaned towards the slope). A slope also reads 1.3 times
+        the usual scale or more (0.9-1.1 on the sand of one run): only planes of the usual scale are remembered, so a heap does not become the usual
+        tilt while the rover stands there, and a mount that was knocked does, after 20 pictures. Each other picture takes one away from the memory:
+        what it learned while it was carried does not blind it for good."""
+        def fit(seen0, tol):                                    # scale: 0.43-0.98 on sand (rendered, yard, arena), up to 2.9 on a slope
+            return self.ga.fit_level(raw, self.ga_cam, -self.cfg['pitch_deg'], seen0, tol, self.rng, np.inf if self.tilts is None else 1.0)
+        f = fit(self.seen0, self.tol)
+        if self.tilts is None:
+            return f
+        usual, scale = np.median(self.tilts, axis=0) if len(self.tilts) > 4 else (f['seen'], np.inf)
+        if f['ok'] and f['scale'] < 1.2 * scale:
+            self.tilts.append((f['seen'], f['scale']))
+        elif self.tilts:
+            self.tilts.popleft()
+        return f if usual is None or f['ok'] and abs(f['seen'] - usual) < 6 else fit(usual, (3.0, 3.0))
+
     def _step(self, c, mean, std, done):
         with self.lock:
             fr = self.frame
@@ -215,14 +265,21 @@ class CameraHazards(Node):
             return done
         img = cam_detect.brighten(img)                          # as in training
         small = cv2.resize(img, (c['width'], c['height']), interpolation=cv2.INTER_AREA)
-        net = small if self.net_hw == [c['height'], c['width']] else cv2.resize(img, (self.net_hw[1], self.net_hw[0]), interpolation=cv2.INTER_AREA)
+        top, rows = self.top
+        net = small if self.net_hw == [c['height'], c['width']] else cv2.resize(img, (self.net_hw[1], rows), interpolation=cv2.INTER_AREA)[top:]
         x = (net[:, :, ::-1].astype(np.float32) / 255.0 - mean) / std       # resize first: no full-size floats
-        raw = self.sess.run(None, {self.inp: x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+        feed = {self.inp: x.transpose(2, 0, 1)[None].astype(np.float32)}
+        if self.view is not None:
+            now, grey = self._pose_at(t_cap), cv2.cvtColor(net, cv2.COLOR_BGR2GRAY)
+            hint = self._hint(now, grey)
+            feed['hint'] = hint[None].astype(np.float32) / 127
+        raw = self.sess.run(None, feed)[0][0]
         t1 = time.time()
-        if raw.shape != (c['height'], c['width']):
-            raw = 1.0 / cv2.resize(1.0 / raw, (c['width'], c['height']))      # inverse depth is what is linear on the ground
+        if raw.shape != (c['height'], c['width']):               # inverse depth is what is linear on the ground; the rows it did not get: far away
+            far = np.full((len(raw) * top // (rows - top), raw.shape[1]), 1e-3, np.float32)
+            raw = 1.0 / cv2.resize(np.vstack((far, 1.0 / raw)), (c['width'], c['height']))
         if self.da3:                                            # ground_align: + pitch = nose up
-            f = self.ga.fit_level(raw, self.ga_cam, -c['pitch_deg'], self.seen0, self.tol, self.rng)
+            f = self._ground(raw)
         else:
             f = self.ga.fit(raw, 'metric', 'affine', self.ga_cam, self.rng, -c['pitch_deg'], DAV2_PRIOR)
         self.fit, Z, cfg, geo, placed = f, None, self.det_cfg, self.geo, None
@@ -231,8 +288,9 @@ class CameraHazards(Node):
                 cfg = dict(cfg, pitch_deg=self.steeper - f['seen'])
                 f['s'], f['t'] = self.ga.lay(f['plane'], c['cam_h'], -cfg['pitch_deg'])
                 geo = cam_detect.Geometry(c['height'], c['width'], cfg)
+                self.tilt = math.radians(cfg['pitch_deg']), -math.radians(f['roll'])
             Z = self.ga.apply(raw, 'metric', f['s'], f['t'], self.ga_cam).astype(np.float32)
-            pts, kinds, st, dbg = cam_detect.detect(Z, small, geo, cfg, f['roll'], True)
+            pts, kinds, st, dbg = cam_detect.detect(Z, small, geo, cfg, f['roll'], True, top and math.ceil(top / rows * c['height']) + 1)
             if self.map is not None and dbg:
                 off = np.array([c['cam_x'], 0.0])
                 found, bare, dbg['pits'] = hazard_map.craters(dbg['Hl'], geo, cfg, dbg['inside'])
@@ -245,6 +303,8 @@ class CameraHazards(Node):
             st = {'ok': True, 'blocked': True, 'rocks': 0, 'craters': 0}
             if t_cap - self.blocked_since > c['blocked_max_s']:       # glare, a covered lens: do not turn on the spot for ever
                 pts, kinds, st = np.zeros((0, 2)), [], {'ok': False, 'blocked': True, 'reason': f"view blocked for {c['blocked_max_s']:.0f} s"}
+        if self.view is not None:
+            self.kept.append((now, grey, self.tilt))
         age = time.time() - t_cap
         pose = self._pose_at(t_cap)
         if st['ok'] and age > c['max_latency_s']:

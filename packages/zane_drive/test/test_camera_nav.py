@@ -107,3 +107,23 @@ def test_escape_drops_a_forward_move_onto_a_new_hazard(node):
     node.move = (tuple(node.pose), 0.5, node._now() + 5, 0.1, 0.0)
     assert step(node, 'ok', [(1.5, 0.0)]).linear.x == 0.1        # far: goes on
     assert step(node, 'ok', [(0.45, 0.0)]).linear.x == 0.0 and node.move is None
+
+
+def test_the_earlier_picture_is_one_from_a_little_further_back():
+    from types import SimpleNamespace as NS
+    pytest.importorskip('onnxruntime')
+    from zane_drive.camera_hazards import CameraHazards
+    drive = [((0.12 * k, 0.0, 0.0), k, (0.0, 0.0)) for k in range(6)]
+    blurred = []
+    view = NS(both=lambda now, old, guess: ((old, [round(float(v), 3) for v in guess[:3]]), None if old in blurred else guess))
+    pick = lambda kept, pose: CameraHazards._hint(NS(kept=kept, cfg={'pair_m': 0.22, 'cam_x': 0.23}, view=view, tilt=(0.0, 0.0),
+                                                     sess=NS(get_inputs=lambda: [0, NS(shape=[1, 1])])), pose, 'now')
+    assert pick(drive, (0.72, 0.0, 0.0)) == (4, [-0.24, 0.0, 0.0])          # 24 cm back
+    blurred += [4]
+    assert pick(drive, (0.72, 0.0, 0.0)) == (5, [-0.12, 0.0, 0.0])          # that one can not be laid on: the next best
+    blurred += [5]
+    assert not np.any(pick(drive, (0.72, 0.0, 0.0)))                        # and no third try
+    blurred.clear()
+    assert pick(drive + [((0.55, 0.0, 1.3), 9, (0.0, 0.0))], (0.6, 0.2, 1.3))[0] == 9        # it has turned: the one that looks the same way
+    none = [drive, None], [[(None, 7, (0.0, 0.0))], (1.0, 0.0, 0.0)], [drive, (-0.1, 0.0, 0.0)], [drive, (0.7, 0.0, 0.5)]        # reversed; turned on the spot
+    assert all(isinstance(q, np.ndarray) and not q.any() for q in (pick(*v) for v in none))

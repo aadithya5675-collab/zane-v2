@@ -19,6 +19,7 @@ zane_drive.goal steers only while decide() says the way ahead is clear.
 seq_m (operator 2026-12-22, arena: yalio got lost with few lidar returns and the route turned the wrong way): plain
 forward + avoid, no position and no goal turns; after seq_m driven metres (from the pulses) stop, EXCAVATE, DUMP, stay."""
 import math
+import time
 from collections import deque
 
 import numpy as np
@@ -36,7 +37,7 @@ from tf2_ros import Buffer, TransformListener
 from zane_drive.avoid import _strip, arc_hits, decide, find_gap, outline, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
 from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, corner_kind, from_odom,
-                             goal_distance, goal_step, heading_clear, leg_heading, plan_way, simplify_path, to_odom, wrap)
+                             goal_distance, goal_step, heading_clear, leg_heading, plan_grid, simplify_path, to_odom, wrap)
 from zane_drive import snap
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
@@ -62,7 +63,7 @@ class ForwardAvoid(Node):
                     'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5,
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
-                    'escape': False, 'escape_speed': 0.12, 'escape_retry': False, 'move_min_us': 80.0,
+                    'escape': False, 'escape_speed': 0.12, 'escape_retry': False, 'escape_tight_deg': 70.0, 'route_narrow_m': 0.0, 'move_min_us': 80.0,
                     'measured_pose': False, 'push_first': False, 'odom_stale_s': 1.0, 'stuck_travel_m': 0.06, 'push_keep_m': 0.0,
                     'pivot_x': 0.0,
                     'seq_m': 0.0, 'goal_m': 0.0, 'route': '', 'back_tol': 0.10, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
@@ -74,7 +75,7 @@ class ForwardAvoid(Node):
                     'goal_away_s': 3.0, 'goal_side_extra_deg': 30.0, 'goal_commit_m': 0.3, 'goal_margin_deg': 5.0,
                     'goal_comp_deg': 0.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
-                    'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0, 'wm_close_m': 0.15, 'bump_keep_s': 0.0, 'open_ground': False, 'goal_pass_m': 0.0, 'route_plan': False, 'goal_give_m': 0.0,
+                    'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0, 'wm_close_m': 0.15, 'wm_moved_m': 0.0, 'bump_keep_s': 0.0, 'open_ground': False, 'goal_pass_m': 0.0, 'route_plan': False, 'goal_give_m': 0.0,
                     'use_camera': False, 'camera_max_speed': 0.25, 'camera_stale_s': 3.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
@@ -118,6 +119,7 @@ class ForwardAvoid(Node):
         self.esc = EscapeController() if self.cfg['escape'] else None
         if self.esc is not None:
             self.esc.retry, self.esc.clear = self.cfg['escape_retry'], self.cfg['body_margin']
+            self.esc.tight = math.radians(self.cfg['escape_tight_deg'])
         self.grid = LocalGrid()
         self.grid.pivot_x = self.cfg['pivot_x']
         self.pose = [0.0, 0.0]        # local-frame position (m), integrated from the real speed along the yaw
@@ -136,15 +138,17 @@ class ForwardAvoid(Node):
         self.snap_ref, self.pose_fix, self.snap_tries = None, None, 0
         self.away_since = None
         self.commit_xy, self.avoid_turn_pending = None, False   # ping-pong fix F1 (2026-12-22)
-        self.cam_edge = self.cam_now = np.zeros((0, 2))
-        self.no_way = 0               # plans in a row that found no way to a waypoint nearer than goal_give_m
+        self.cam_edge = self.cam_now = self.cam_seen = self.cam_ring = self.bare_pts = np.zeros((0, 2))
+        # route_plan: how far to back out first; when, for which leg and what the last plan was, and whether backing out was considered; since when
+        # here is as near to the waypoint as it gets, for good; for which leg and when that was so for the first time
+        self.back_out, self.way_seen, self.stay_since, self.no_way, self.stay_first = 0.0, (-9.0, 0, None, False), None, False, (-1, 0.0)
         self.body = tuple(self.cfg[k] for k in ('back_x', 'front_x', 'half_width')) + (0.05,)        # for the world memory: nothing real in there
         self.crumbs = [] if self.route and self.route[-1] == ('back',) else None   # driven path for 'back'
         # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
         self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
                               confirm_hits=self.cfg['wm_confirm_hits'], keep_s=self.cfg['wm_keep_s'],
                               see_through=self.cfg['wm_see_through'],
-                              close_m=self.cfg['wm_close_m']) if self.cfg['world_memory'] else None
+                              close_m=self.cfg['wm_close_m'], moved_m=self.cfg['wm_moved_m']) if self.cfg['world_memory'] else None
         self.wm_ahead = 0
         self.odom_first_t = None
         # camera hazards (camera_hazards.py, plan 2026-12-22): low rocks / craters the lidar misses, odom-frame points
@@ -194,7 +198,7 @@ class ForwardAvoid(Node):
         top = c['camera_max_speed'] / c['mps_per_us'] + p.boost_steps * c['stuck_step_us'] if c['use_camera'] else math.inf
         self.push = min(us, top) / US_PER_MPS if c['push_first'] and p.boost_steps and v > 0.0 else 0.0
         if p.state != self.last_state:
-            self.get_logger().info(f'speed: {p.state} {us:.0f} us (free speed {p.speed_us:.0f}, ahead {d_ahead:.2f} m, '
+            self.get_logger().info(f'speed: {p.state} {min(us, top):.0f} us (free speed {p.speed_us:.0f}, ahead {d_ahead:.2f} m, '
                                    f'lidar valid {valid:.0%})')
             self.last_state = p.state
         if p.state == 'cruise' and abs(p.speed_us - self.saved_us) >= 1.0 and t - self.last_save > 2.0:
@@ -244,7 +248,9 @@ class ForwardAvoid(Node):
 
     def _camera_points(self, now):
         """Camera hazards in base_link now, and cam_block = no forward driving (camera not ok). Points under the rover's
-        own outline are dropped (pose error beside a hazard; they would read as 'wedged')."""
+        own outline are dropped (pose error beside a hazard; they would read as 'wedged'). cam_seen: without the ring of camera_grow_m,
+        cam_ring: the ring alone."""
+        self.cam_seen = self.cam_ring = np.zeros((0, 2))
         self.cam_block = not self._camera_ok(now)
         if self.cam_block:
             self.get_logger().warn(f'camera not ok ({self.cam_state}, last good frame {self.cam_since:.1f} s ago): '
@@ -260,6 +266,7 @@ class ForwardAvoid(Node):
         # first seen close, it has slid 'under' the bumper by the time the frame is ready (0.6 s): it is still in front of it
         p[wide & seen & (p[:, 0] > c['front_x'] - 0.2) & (p[:, 0] < c['front_x'] + 0.02), 0] = c['front_x'] + 0.02
         body = (p[:, 0] > c['back_x']) & (p[:, 0] < c['front_x']) & wide
+        self.cam_seen, self.cam_ring = p[~body & seen], p[~body & ~seen]
         return p[~body]
 
     def _camera_ok(self, now):
@@ -306,7 +313,7 @@ class ForwardAvoid(Node):
         self.leg, self.goal_aligned, self.hold_until, self.arrived = self.leg + 1, False, None, False
         self.bucket_state = None
         self.correcting = False
-        self.no_way = 0
+        self.no_way, self.stay_since = False, None
         self._reset_stuck()
 
     def _goal_err(self):
@@ -317,16 +324,31 @@ class ForwardAvoid(Node):
         b = self._leg()[1]
         return wrap(math.atan2(b[1] - y, b[0] - x) - th)
 
-    def _way(self, pts):
+    def _way(self, back=()):
         """route_plan: the turn that begins the quickest free way to the waypoint, round what is there for sure, the camera's map and, close by,
-        all the lidar shows. None: no such way, or not on a route."""
-        e = self._goal_err()
+        all the lidar shows. None: no such way, or not on a route. back: it may back out that far first (self.back_out, m)."""
+        e, self.back_out = self._goal_err(), 0.0
         if e is None or self.wm is None or not self.cfg['route_plan']:
             return None
-        d = goal_distance(self._rpose(), self._leg()[1])
-        known = np.vstack((self.wm.known(self.odom_pose, self.body), pts[np.hypot(pts[:, 0], pts[:, 1]) < 1.2], self.cam_now))
-        way = plan_way(known, (d * math.cos(e), d * math.sin(e)), self.cfg)
-        self.no_way = self.no_way + 1 if way is None and d < self.cfg['goal_give_m'] else 0
+        now, th = self._now(), self._rpose()[2]
+        near = self.bare_pts[np.hypot(self.bare_pts[:, 0], self.bare_pts[:, 1]) < 1.2]
+        if self.way_seen[0] <= now < self.way_seen[0] + 0.25 and self.way_seen[1] == self.leg and (not back or self.way_seen[3]):
+            kept = None if self.way_seen[2] is None else wrap(self.way_seen[2] - th)
+            if kept is None or heading_clear(near, self.cfg, kept, -9.0):      # 6 cm of driving do not change the plan, and it takes the Pi a while;
+                return kept                                                    # something new in the turn does (-9: what lies ahead after it is not asked)
+        known = np.vstack((self.wm.known(self.odom_pose, self.body), near, self.cam_seen))
+        fresh = self.way_seen[1] == self.leg and now - self.way_seen[0] < 30.0
+        t0 = time.perf_counter()
+        way, stay, self.back_out = plan_grid(known, self._rpose(), self._leg()[1], self.cfg, self.way_seen[2] if fresh else None, back, self.cam_ring)
+        self.stay_since = (self.stay_since or now) if stay and goal_distance(self._rpose(), self._leg()[1]) <= self.cfg['goal_give_m'] else None
+        stay = stay and self.cfg['goal_give_m'] > 0.0
+        if stay and self.stay_first[0] != self.leg:
+            self.stay_first = self.leg, now
+        # further off too when the same comes out 8 s later: it circled a heap with the waypoint in it to the end of the run
+        self.no_way = self.stay_since is not None and now - self.stay_since > 0.7 or stay and now - self.stay_first[1] > 8.0
+        self.way_seen = now, self.leg, None if way is None else th + way, bool(back) and self.back_out == 0.0
+        if time.perf_counter() - t0 > 0.12:                      # 0.02 on the laptop; not measured on the Pi yet
+            self.get_logger().warn(f'route planner took {(time.perf_counter() - t0) * 1000:.0f} ms', throttle_duration_sec=5.0)
         return way
 
     def _blend_cmd(self, sign):
@@ -622,8 +644,9 @@ class ForwardAvoid(Node):
             pts = age_correct(pts, yaw_rate, speed, age)
         cam = self.cam_now = self._camera_points(now) if c['use_camera'] else np.zeros((0, 2))
         all_pts = np.vstack((pts, cam)) if len(cam) else pts     # every branch below plans with these; pts = lidar only
+        self.bare_pts = np.vstack((pts, self.cam_seen)) if len(cam) else pts       # the same without the ring round the camera's things
         rp = self._rpose() if self.goal_start is not None and self.odom_pose is not None else None
-        if rp is not None and self.no_way >= 10 and not self.arrived and self.leg not in self.actions:     # something stands on it (a mound: 2 min in front of it)
+        if rp is not None and self.no_way and not self.arrived and self.leg not in self.actions:     # something stands on it (a mound: 2 min in front of it)
             self.get_logger().info(f'route: no way to waypoint {self.leg + 1}: {goal_distance(rp, self._leg()[1]):.1f} m from it is near enough')
             self.arrived = True
         if rp is not None and (self.arrived or at_goal(rp, *self._leg(), c)):
@@ -727,9 +750,11 @@ class ForwardAvoid(Node):
             self.grid.update(now, (self.pose[0], self.pose[1], yaw), pts, (lx, ly))
             if self.wm is not None and self.wm.bumps and now - self.odom_t < 0.5:
                 self.grid.mark((self.pose[0], self.pose[1], yaw), self.wm.bumped(now, self.odom_pose))
-            if len(cam):
-                self.grid.mark((self.pose[0], self.pose[1], yaw), cam)      # escape plans round camera hazards too
-                if self.move is not None and self.move[3] > 0.0 and _strip(cam, c, c['front_x'] + 0.25).any():
+            if len(self.cam_seen):
+                # escape plans round camera hazards too, but not round their ring: it touched the rover's side, so not even backing out counted
+                # as free, and it stood there to the end of the run (bench/arena_sim.py)
+                self.grid.mark((self.pose[0], self.pose[1], yaw), self.cam_seen)
+                if self.move is not None and self.move[3] > 0.0 and _strip(self.cam_seen, c, c['front_x'] + 0.25).any():
                     self.get_logger().info('escape: camera hazard ahead, dropping the forward move')
                     self.move = None                       # re-planned below from the updated grid
                     self._reset_stuck()
@@ -746,11 +771,11 @@ class ForwardAvoid(Node):
             self.mem_pose = tuple(self.pose)
             remembered = self.memory.update(now, pts, dyaw, dx)
             self.mem_t, self.mem_yaw = now, yaw
-            all_pts = np.vstack((all_pts, remembered))
+            all_pts, self.bare_pts = np.vstack((all_pts, remembered)), np.vstack((self.bare_pts, remembered))
         if self.wm is not None and self.odom_pose is not None and not (c['measured_pose'] and now - self.odom_t > 0.5):
             kept = self.wm.update(now, self.odom_pose, pts, self.body)
             if len(kept):
-                all_pts = np.vstack((all_pts, kept))
+                all_pts, self.bare_pts = np.vstack((all_pts, kept)), np.vstack((self.bare_pts, kept))
             ahead = int(np.sum((kept[:, 0] > c['front_x']) & (kept[:, 0] < c['front_x'] + c['stop_distance']
                                                               + c['steer_distance']) & (np.abs(kept[:, 1]) < c['half_width'])))
             if (ahead > 0) != (self.wm_ahead > 0):
@@ -808,7 +833,8 @@ class ForwardAvoid(Node):
                     self._blend_cmd(self.blend[1])
                     return
         ge = self._goal_err() if self.stm_mode == 'A' and self.blend is None and not self._committed() else None
-        if ge is not None and abs(ge) > math.radians(c['goal_away_deg']) and self.turn_pending_since is None:
+        if ge is not None and abs(ge) > math.radians(c['goal_away_deg']) and self.turn_pending_since is None \
+                and self._way() is None:                                                   # a planned way round something may lead away for a while
             # wrong-way guard (run 03:44: after avoiding it curved on until it faced the start, 100 deg off the goal):
             # heading this far away for goal_away_s -> stop, then turn to the clear heading nearest the goal
             self.away_since = self.away_since or now
@@ -835,6 +861,34 @@ class ForwardAvoid(Node):
         elif now < self.reverse_until + c['reverse_block_s']:
             plan_cfg = dict(c, reverse_enabled=False)    # just reversed: turn into the new room first
         v, w, new_turn = decide(all_pts, plan_cfg, self.turning)
+        planned, seen = None, all_pts
+        if c['route_plan'] and v == 0.0 and self.turn_pending_since is None and self.stm_mode == 'A':
+            # blocked for the usual clearance: what does the way to the waypoint do here? Backing out first is escape mode's job
+            backs = (0.2, 0.35, 0.5) if self.esc is not None and yaw is not None else ()
+            narrow = c['route_narrow_m'] or c['side_margin']
+            go = decide(self.bare_pts, dict(plan_cfg, side_margin=narrow, steer_distance=0.0), 0)       # straight on, through a gap narrower than that?
+            planned = self._way(backs)
+            if planned is not None and abs(planned) < math.radians(1.0) and go[0] <= 0.0:              # it was free when that was planned, up to 0.25 s ago
+                self.way_seen = (min(self.way_seen[0], now - 0.3), *self.way_seen[1:])
+                planned = self._way(backs)
+            if planned is None:
+                pass                                                                   # as without a route: the avoider's turn or escape mode
+            elif self.back_out > 0.0:
+                self.get_logger().info(f'route: backing out {self.back_out:.2f} m, then a {math.degrees(planned):+.0f} deg turn')
+                self._reset_stuck()
+                self.esc.lead(now, yaw, tuple(self.pose), [('R', self.back_out, 0.0), ('P', planned)])
+                self._escape(now, yaw)
+                return
+            else:
+                if abs(planned) <= math.radians(c['step_deg']) * 1.01 and go[0] > 0.0:
+                    v, w, new_turn = 0.5 * go[0], 0.0, 0                               # half of any speed it has is below min_us: at min_us
+                    # what is beside it there is not 'close ahead': that kept the check for standing still off (65 s in a soft patch)
+                    seen = self.bare_pts[np.abs(self.bare_pts[:, 1]) < c['half_width'] + narrow]
+                elif planned:
+                    w = math.copysign(c['turn_rate'], planned)
+                    new_turn = 1 if w > 0 else -1
+                else:
+                    planned = None
         if now < self.reverse_until or (v < 0.0 and self.turn_pending_since is None):
             if now >= self.reverse_until:
                 self.reverse_until, self.reverse_w = now + c['reverse_s'], w
@@ -868,12 +922,8 @@ class ForwardAvoid(Node):
                     self.pub.publish(Twist())
                     self.last_v = 0.0
                     return
-                ge, way = self._goal_err(), self._way(all_pts)
-                if way is not None and abs(way) > math.radians(c['step_deg']):
-                    side = 1 if way > 0 else -1              # which side the way round it is on; how far to turn stays the avoider's
-                    if side != new_turn and find_gap(all_pts, c)[side][0] is not None:
-                        new_turn, w = side, side * c['turn_rate']
-                elif ge is not None and abs(ge) > math.radians(c['goal_turn_deg']):
+                ge = self._goal_err() if planned is None else None
+                if ge is not None and abs(ge) > math.radians(c['goal_turn_deg']):
                     # both ways open: prefer the goal's side unless its gap is goal_side_extra_deg further (run 03:44
                     # turned +80 deg past the goal direction and drove on away)
                     gaps = find_gap(all_pts, c)
@@ -881,7 +931,7 @@ class ForwardAvoid(Node):
                     if side != new_turn and gaps[side][0] is not None and (gaps[-side][0] is None or gaps[side][0]
                                                                            <= gaps[-side][0] + math.radians(c['goal_side_extra_deg'])):
                         new_turn, w = side, side * c['turn_rate']
-                if self.esc is not None and yaw is not None:
+                if self.esc is not None and yaw is not None and planned is None:
                     # open_ground: how far it can really swing. Without it the window is the two gap angles, so the easier a thing is
                     # to pass the tighter the spot: 7 of 11 avoid turns in the arena became 45 deg escape turns (2026-12-22)
                     gaps = find_gap(all_pts, c, c['open_ground'])
@@ -894,6 +944,8 @@ class ForwardAvoid(Node):
                         return
                 ang = turn_angle(all_pts, c, new_turn)
                 ang += math.copysign(math.radians(c['turn_extra_deg']), ang)
+                if planned is not None:
+                    ang = planned                        # the way begins there, perhaps through a gap the avoider does not take
                 self.turn_pub.publish(Float32(data=float(ang)))
                 self.turn_pending_since = now
                 self.avoid_turn_pending = True               # F1: commit once it has turned
@@ -918,7 +970,7 @@ class ForwardAvoid(Node):
             return
         if self.goal_start is not None and self.odom_pose is not None and v > 0.0 and w == 0.0 and new_turn == 0 \
                 and c['turn_mode'] == 'angle' and self.stm_mode == 'A' and not self._committed():
-            kind, val = goal_step(self._rpose(), self._leg()[1], all_pts, c, v * c['real_speed_scale'], self.correcting, self._way(all_pts))
+            kind, val = goal_step(self._rpose(), self._leg()[1], all_pts, c, v * c['real_speed_scale'], self.correcting, self._way())
             if kind == 'steer':
                 w = val
                 self.correcting = val != 0.0
@@ -943,7 +995,7 @@ class ForwardAvoid(Node):
                 self.last_v = 0.0
                 return
         if self.planner is not None:
-            v = self._plan_speed(m, r, a, all_pts, v)
+            v = self._plan_speed(m, r, a, seen, v)
         if self.goal_start is not None and self.odom_pose is not None and v > 0.0:
             # braking curve to the waypoint (research item 5; was: the whole last metre at min_us); to blend / pass
             # corners only down to blend_v

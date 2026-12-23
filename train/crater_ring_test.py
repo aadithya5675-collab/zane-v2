@@ -6,7 +6,9 @@ control ellipses on bare ground of the same picture show how often plain sand wo
   choose the same set, IMG_430x-467x, holes dug in sand: to choose between networks
   egcg1  sandbox with moulded craters, many from above      rlxrd  Moon rover pictures, faint craters
 None of these photos is in any training.
-  python train/crater_ring_test.py --ckpt none train/out/craters/x.pt --set egcg1 [--sheet out.jpg]"""
+  python train/crater_ring_test.py --ckpt none train/out/craters/x.pt --set egcg1 [--sheet out.jpg]
+  --low  cut so that the craters lie in the lower 40 % of the picture, and only those that do count: all a fine network looks at
+         (export_da3.SIZES). For comparing it with the others; the picture has its 504x280 then, they get it smaller"""
 import argparse
 import glob
 import os
@@ -22,8 +24,16 @@ DATASETS = {
     "egcg1": ("C:/Users/Aadithya/zane_ml/datasets/crater-detection-egcg1", {0: "crater"}),
     "rlxrd": ("C:/Users/Aadithya/zane_ml/datasets/craters-rlxrd", {0: "crater", 1: "rock"}),
 }
-W_OUT, H_OUT = 336, 182
-UU, VV = np.meshgrid(np.arange(W_OUT, dtype=np.float32), np.arange(H_OUT, dtype=np.float32))
+
+
+def picture(w, h, top, mid):
+    """Size of the pictures, first row that counts, row the craters are cut to: top and mid as shares of the height."""
+    global W_OUT, H_OUT, TOP, MID, UU, VV
+    W_OUT, H_OUT, TOP, MID = w, h, top * h, mid
+    UU, VV = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+
+
+picture(336, 182, 0, 0.5)
 
 
 def session(path):
@@ -58,7 +68,7 @@ def crop_and_transform(img, boxes):
     mcy = np.mean([b[2] for b in boxes])
     if w / h <= 16.0 / 9.0:
         cw, ch = w, min(h, int(round(w * 9.0 / 16.0)))
-        x0, y0 = 0, int(np.clip(round(mcy - ch * 0.5), 0, h - ch))
+        x0, y0 = 0, int(np.clip(round(mcy - ch * MID), 0, h - ch))
     else:
         ch, cw = h, min(w, int(round(h * 16.0 / 9.0)))
         x0, y0 = int(np.clip(round(mcx - cw * 0.5), 0, w - cw)), 0
@@ -70,13 +80,13 @@ def crop_and_transform(img, boxes):
 
 def inside_frac(bx, by, bw, bh):
     x1, x2 = max(0.0, bx - bw * 0.5), min(float(W_OUT), bx + bw * 0.5)
-    y1, y2 = max(0.0, by - bh * 0.5), min(float(H_OUT), by + bh * 0.5)
+    y1, y2 = max(float(TOP), by - bh * 0.5), min(float(H_OUT), by + bh * 0.5)
     return max(0.0, x2 - x1) * max(0.0, y2 - y1) / max(bw * bh, 1e-6)
 
 
 def sample_controls(bx, by, bw, bh, all_boxes, rng):
     ctrls = []
-    y_lo, y_hi = max(bh * 0.5, by - 0.15 * H_OUT), min(H_OUT - bh * 0.5, by + 0.15 * H_OUT)
+    y_lo, y_hi = max(TOP + bh * 0.5, by - 0.15 * H_OUT), min(H_OUT - bh * 0.5, by + 0.15 * H_OUT)
     x_lo, x_hi = bw * 0.5, W_OUT - bw * 0.5
     if x_lo >= x_hi or y_lo >= y_hi:
         return ctrls
@@ -92,7 +102,7 @@ def sample_controls(bx, by, bw, bh, all_boxes, rng):
 
 def eval_ellipse(q, bx, by, bw, bh, all_boxes, is_rock):
     d2 = ((UU - bx) / (bw * 0.5)) ** 2 + ((VV - by) / (bh * 0.5)) ** 2
-    ring = (d2 >= 1.44) & (d2 <= 4.0) & (VV >= 0.12 * H_OUT)
+    ring = (d2 >= 1.44) & (d2 <= 4.0) & (VV >= max(TOP, 0.12 * H_OUT))
     for _, ox, oy, ow, oh in all_boxes:
         if abs(ox - bx) < 1e-3 and abs(oy - by) < 1e-3:
             continue
@@ -168,7 +178,7 @@ def load_dataset(name, max_imgs):
         rng = np.random.default_rng(zlib.crc32(p.encode("utf-8")))
         targets = []
         for c, bx, by, bw, bh in tboxes:
-            if c in cls_map and bw >= 24.0 and bh >= 8.0 and inside_frac(bx, by, bw, bh) >= 0.85:
+            if c in cls_map and bw >= W_OUT / 14 and bh >= W_OUT / 42 and inside_frac(bx, by, bw, bh) >= 0.85:
                 ctrls = sample_controls(bx, by, bw, bh, tboxes, rng)
                 targets.append((cls_map[c], bx, by, bw, bh, ctrls))
         if targets:
@@ -196,7 +206,10 @@ def main():
     ap.add_argument("--set", default="dev", choices=["dev", "luna", "choose", "egcg1", "rlxrd"])
     ap.add_argument("--max", type=int, default=400)
     ap.add_argument("--sheet", default=None)
+    ap.add_argument("--low", action="store_true")
     args = ap.parse_args()
+    if args.low:
+        picture(504, 280, 0.6, 0.8)
 
     sets = ["egcg1", "rlxrd"] if args.set == "dev" else [args.set]
     data = {s: load_dataset(s, args.max) for s in sets}
@@ -212,7 +225,7 @@ def main():
             for idx in np.random.default_rng(1).permutation(len(recs)):      # mixed, so that the sheet shows all kinds
                 rgb, tboxes, targets = recs[idx]
                 z = zs[idx]
-                q = 1.0 / np.maximum(z, 1e-6)
+                q = cv2.resize(1.0 / np.maximum(z, 1e-6), (W_OUT, H_OUT))
                 for cls_name, bx, by, bw, bh, ctrls in targets:
                     is_rock = cls_name == "rock"
                     res = eval_ellipse(q, bx, by, bw, bh, tboxes, is_rock)
@@ -227,7 +240,7 @@ def main():
                     for r in c_res:
                         st["ns1"].append(r[0]); st["ns2"].append(r[1]); st["nmed"].append(r[2])
                     if args.sheet and len(sheet_ex) < 24 and ckpt == args.ckpt[0]:
-                        sheet_ex.append((rgb, z, res[3], bx, by, bw, bh))
+                        sheet_ex.append((rgb, 1.0 / q, res[3], bx, by, bw, bh))
 
             for cls_name, st in stats.items():
                 if not st["ps1"]:

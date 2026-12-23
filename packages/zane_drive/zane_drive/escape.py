@@ -264,10 +264,11 @@ def search(grid, pose, last_dir, tabu, now, margin=0.03, max_depth=5, max_expans
     return None
 
 
-def plan_escape(grid, pose, last_dir, tabu, now, attempts=0, max_expansions=1500, clear=0.0):
+def plan_escape(grid, pose, last_dir, tabu, now, attempts=0, max_expansions=1500, clear=0.0, touching=True):
     """search() with escalation (never stuck forever): margin 3 cm, then 1.5 cm, then 0 cm with a longer reverse
     allowed. A margin whose start pose already touches something is skipped (when trapped the rover is often closer
-    than the margin). clear: more than that tried first (sand arena). Returns (moves, margin) or (None, None)."""
+    than the margin). clear: more than that tried first (sand arena). touching: plans from a pose that touches something too.
+    Returns (moves, margin) or (None, None)."""
     margins = ([clear] if clear > 0.03 else []) + [0.03, 0.015, 0.0]
     for m in margins[min(attempts, len(margins) - 1):]:
         fp = footprint(grid.res, m)
@@ -279,7 +280,7 @@ def plan_escape(grid, pose, last_dir, tabu, now, attempts=0, max_expansions=1500
             return moves, m
     # last resort: the start pose itself touches (5 cm cells are rounded outward, so a wall 1-2 cm off the side
     # overlaps the outline): nothing can be inside the body, so drop those cells and plan with no margin
-    if footprint(grid.res, 0.0).hits(grid.occupied(), pose[0], pose[1], pose[2], grid.ox, grid.oy):
+    if touching and footprint(grid.res, 0.0).hits(grid.occupied(), pose[0], pose[1], pose[2], grid.ox, grid.oy):
         g = _without_body(grid, pose)
         moves = search(g, pose, last_dir, tabu, now, margin=0.0, max_expansions=max_expansions,
                        allow_long_reverse=True)
@@ -314,7 +315,9 @@ class EscapeController:
         self.retry = False                  # escape_retry (sand arena): driven on = a new place, giving up elsewhere no longer counts
         self.hold = None
         self.margin = 0.0
+        self.led = False                    # on the route planner's moves (lead)
         self.clear = 0.0                    # clearance the plans try first (body_margin of the sand arena)
+        self.tight = math.radians(70)       # it can swing less than this to both sides together: a tight spot, gap or not (escape_tight_deg)
 
     # ---- Part 1 ----
     def drove_on(self, pos, need=0.5):
@@ -335,7 +338,7 @@ class EscapeController:
             return True                                   # turning to the end of a sweep is what oscillates
         if self.last_dir and direction != self.last_dir:
             return True                                   # committed sweep: never flip just like that
-        if window < math.radians(70):
+        if window < self.tight:
             return True
         recent = [a for t, a in self.turns if now - t < self.flip_window]
         flips = sum(1 for a, b in zip(recent, recent[1:]) if a * b < 0)
@@ -364,23 +367,31 @@ class EscapeController:
 
     # ---- Part 2 ----
     def enter(self, now, yaw, pos):
-        self.active, self.moves, self.entered = True, [], now
+        self.active, self.moves, self.entered, self.led = True, [], now, False
         self.fb_turned, self.fb_pose, self.fb_dir, self.fb_last, self.fb_count = 0.0, None, 0, None, 0
         self.tabu.mark(now, yaw, pos)
+
+    def lead(self, now, yaw, pos, moves):
+        """Escape mode with the route planner's moves: exactly these, unless one no longer fits when its turn comes."""
+        self.enter(now, yaw, pos)
+        self.moves, self.led, self.margin = moves, True, 0.0
 
     def next_action(self, now, grid, pose):
         """Called when idle in escape mode (on entry and after each finished move)."""
         self.tabu.update(now, pose[:2])
         # same strip as the normal planner's (half width 0.24 m), and longer than its 0.75 m stop zone
-        if corridor_clear(grid.occupied(), grid.ox, grid.oy, grid.res, pose[0], pose[1], pose[2], self.exit_len, HALF_W) \
-                and not self.tabu.blocked(now, pose[2]) and now > self.entered:
+        if self.led and now > self.entered and not self.moves or not (self.led and self.moves) and now > self.entered \
+                and corridor_clear(grid.occupied(), grid.ox, grid.oy, grid.res, pose[0], pose[1], pose[2], self.exit_len, HALF_W) \
+                and not self.tabu.blocked(now, pose[2]):
             self.active, self.attempts, self.moves = False, 0, []
             self.turns, self.since_pos, self.last_dir = [], tuple(pose[:2]), 0
             return ('exit',)
         if self.moves and move_ok(grid, pose, self.moves[0], self.margin):
             moves = self.moves                            # stick to the plan while its next move still fits
         else:
-            moves, self.margin = plan_escape(grid, pose, self.last_dir, self.tabu, now, self.attempts, clear=self.clear)
+            self.led = False
+            # sand arena, right beside a rock: straight back first (fallback_move), it planned a 60 deg turn there
+            moves, self.margin = plan_escape(grid, pose, self.last_dir, self.tabu, now, self.attempts, clear=self.clear, touching=not self.retry)
         if moves:
             m, self.moves = moves[0], moves[1:]           # re-planning every move made it shuffle 10 cm back and forth
         else:
@@ -397,7 +408,7 @@ class EscapeController:
                 skip.update('PRF')                        # fallback is not finding anything: give it back
             if self.fb_dir == 0:
                 self.fb_dir = self.last_dir or 1          # fallback turns keep one direction for the whole escape
-            m = fallback_move(grid, pose, self.fb_dir, skip)
+            m = fallback_move(grid, pose, self.fb_dir, skip) or self.retry and fallback_move(grid, pose, self.fb_dir, skip, -0.05) or None
             self.fb_pose = tuple(pose[:2]) if m is not None and m[0] in 'RF' else None
             self.fb_last = m[0] if m is not None else self.fb_last
             self.fb_count += m is not None
@@ -436,12 +447,14 @@ def _without_body(grid, pose):
     return g
 
 
-def fallback_move(grid, pose, last_dir, skip=()):
+def fallback_move(grid, pose, last_dir, skip=(), margin=0.0):
     """No sequence found: the first single move that still fits the outline (no margin): a short reverse first, then
     small turns (the committed way first), leaving out move kinds in skip. None = nothing fits: wait for more scans.
-    The collision monitor still guards reverses."""
+    The collision monitor still guards reverses.
+    margin -0.05: cells are rounded outward, so a rock 1-2 cm beside the rover lay in the way of every move, straight back too, and it stood there to
+    the end of the run (2 of 72 simulated routes in the sand arena)."""
     g = _without_body(grid, pose)
-    occ, fp = g.occupied(), footprint(g.res, 0.0)
+    occ, fp = g.occupied(), footprint(g.res, margin)
     d = last_dir or 1
     for m in [('R', 0.25, 0.0), ('R', 0.25, math.radians(20)), ('R', 0.25, -math.radians(20)), ('R', 0.1, 0.0),
               ('F', 0.1), ('P', d * math.radians(15)), ('P', d * math.radians(30))]:   # one turn direction only

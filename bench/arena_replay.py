@@ -88,7 +88,7 @@ def one(args):
         c = settings(dict(ps))
         mem = ObstacleMemory(c, c['memory_age_s'], c['memory_range']) if c['memory'] else None
         wm = WorldMemory(max_range=c['wm_range'], confirm_s=c['wm_confirm_s'], confirm_hits=c['wm_confirm_hits'], keep_s=c['wm_keep_s'],
-                         see_through=c['wm_see_through'], close_m=c.get('wm_close_m', 0.15)) if c['world_memory'] else None
+                         see_through=c['wm_see_through'], close_m=c.get('wm_close_m', 0.15), moved_m=c.get('wm_moved_m', 0.0)) if c['world_memory'] else None
         R = dict(drive=0.0, slow=0.0, false=0, unsure=0, stop=0, real=0, missed=0, curve=0, when=[])
         last, was = -9.0, False
         for k, (_, p) in enumerate(S):

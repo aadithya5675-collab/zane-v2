@@ -26,7 +26,7 @@ class Node:                                              # as much of rclpy as t
         self.log = NS(info=log, warn=log, error=log)
 
     def declare_parameter(self, k, v):
-        self.p[k] = type(v)(over[k]) if k in over else v
+        self.p[k] = ([float(q) for q in over[k].split(',')] if isinstance(v, list) else type(v)(over[k])) if k in over else v
 
     def get_parameter(self, k):
         return NS(value=self.p[k])
@@ -50,7 +50,7 @@ def stand_ins():
         sys.modules[name] = ModuleType(name)
         sys.modules[name].__dict__.update(has)
     from zane_drive import camera_hazards as ch
-    ch.cap20_tuning = lambda path: path
+    ch.cap20_tuning = lambda path, *_: path
     ch.subprocess = NS(Popen=lambda *a, **k: NS(stdout=None, terminate=lambda: None), PIPE=None)
     ch.open = lambda p, *a, **k: io.StringIO() if 'rpicam' in str(p) else builtins.open(p, *a, **k)
     ch.threading = NS(Lock=threading.Lock, Thread=lambda **k: NS(start=lambda: None))

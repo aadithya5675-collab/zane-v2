@@ -1,7 +1,7 @@
 """What does the rover's own camera chain (ground_align, cam_detect for rocks, hazard_map for craters: all read off the depth) find with a network?
   python train/crater_eval.py none train/out/craters/depth.pt truth [--parts made,dev,arena] [--tune '{"pit_deep": 0.05}'] [--sheet out.jpg]
      'none' = the untuned network, 'truth' = the exact depth: what the rules themselves miss
-  made   800 rendered scenes with known craters and rocks (data/craters/val: crater shapes, sand and background never trained on; train = those it was trained on): how many
+  made   (not for a fine network, export_da3.SIZES: bench/cam_approach.py) 800 rendered scenes with known craters and rocks (data/craters/val: crater shapes, sand and background never trained on; train = those it was trained on): how many
          are found from which distance, how exactly they are placed, how often plain sand is taken for a crater
   dev    hand-labelled frames of the runs kept for choosing        test   those of the test runs (LOCKED: for the final number)
   arena  photos of the four arena runs with the most in them, only looked at, never trained on: there was no crater in the arena"""
@@ -151,7 +151,7 @@ def labelled(model, over, part, sheet=None):
     res, named, cells = {}, [], []
     for it in items:
         it['bgr'] = C.brighten(as_pi(cv2.imread(it['path']), it['cam']))
-    raws = D.infer(model, [cv2.resize(it['bgr'], (D.W, D.H), interpolation=cv2.INTER_AREA)[:, :, ::-1] for it in items])
+    raws = D.infer(model, [cv2.cvtColor(it['bgr'], cv2.COLOR_BGR2RGB) for it in items])
     for it, raw in zip(items, raws):
         c = U.CAMS[it['cam']]
         pts, kinds, st, dbg, f, Z = detect(raw, it['bgr'], (c['h'], c['pitch_deg']), over)
@@ -174,7 +174,7 @@ def arena(model, over, sheet=None):
     files = sum((sorted(glob.glob(os.path.join(HERE, '..', 'bags', 'frames_20261222', 'run_20261222_' + r, '*.jpg'))) for r in ('174124', '174203', '174244', '174313')), [])
     pics = [C.brighten(b) for b in map(cv2.imread, files) if b is not None]
     n, tilt, cells = dict(rock=0, crater=0, bad=0), [], []
-    for k, (b, raw) in enumerate(zip(pics, D.infer(model, [cv2.resize(b, (D.W, D.H), interpolation=cv2.INTER_AREA)[:, :, ::-1] for b in pics]))):
+    for k, (b, raw) in enumerate(zip(pics, D.infer(model, [cv2.cvtColor(b, cv2.COLOR_BGR2RGB) for b in pics]))):
         pts, kinds, st, dbg, f, _ = detect(raw, b, (.24, -.2), over)
         n['bad'] += not st['ok']
         for kind in ('rock', 'crater'):

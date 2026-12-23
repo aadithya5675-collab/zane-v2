@@ -4,7 +4,11 @@ Why: in the arena few rays return, and yalio (no motion hint, no limit on a bad 
 jumped up to 1.2 m, so routes turned the wrong way. Here each scan is only shifted (never rotated): every shift the wheels
 could have made since the last scan is tried on the key scans of the last metre, and the best fit is taken. Sand can slow
 the rover down but not push it: a step is never longer than the same motor power gives on a hard floor (+ 20 %).
-Local odometry only: nothing older than the last `keys` key scans is kept.
+The scan matching keeps nothing older than the last `keys` key scans. On top of it (marks, 2026-12-24) the middles of rocks, heaps and posts are kept as
+landmarks for the whole run: the rover rocks by +-2 deg while it drives, the level scan then cuts domes and heaps higher or lower, and matching their rims
+is off by that much. 13 arena bags, distance driven compared with the walls (looked at only for this check), median / 90 %: after 3 s 5.1/18 -> 4.0/13 cm,
+after 10 s 8.8/52 -> 5.4/16 cm (the check itself is good to about 3/9 cm); simulator, true position: 3.0/9 -> 1.5/5 cm after 3 s (each axis).
+Something that walks past with few rocks in view takes the position along, with or without landmarks: nobody in the arena while it drives by itself.
 19 bags of 2026-12-22 (bench/gyro_odom_replay.py): room 2 cm off yalio after 5 s, 4 cm after 10 s; arena, how well a scan
 lands on those of 2-8 s before: 5 cm, yalio 13 cm. Tried and rejected: kinematic-icp, Cartographer, csm, yalio at 8 m, and
 matching point to point (docs/ANALYSIS_arena_2026-12-22.md).
@@ -56,9 +60,37 @@ def on_wall(p, long=1.5, jump=1.2, rng=np.random.default_rng(0)):
     return wall
 
 
+def things(p, lidar, gap=0.10, most=0.35):
+    """The compact things in a scan (points in the order of the beams, rover frame): rows of middle x, y, distance from the lidar. The middle is that
+    of the circle between the two outer beams that touches the nearest points: when the rover rocks, the scan cuts domes and heaps higher or lower and
+    their rims move by 5-10 cm, but not their middles."""
+    q = p - lidar
+    r = np.hypot(*q.T)
+    cut = np.flatnonzero(np.hypot(*(np.roll(q, -1, axis=0) - q).T) > gap + 0.02 * r)      # another thing begins after these points
+    out = []
+    for i, j in zip(np.roll(cut, 1) + 1, cut):
+        k = np.arange(i, j + 1 + len(q) * (j < i)) % len(q)
+        if len(k) < 3:
+            continue
+        u, v = q[k[0]] / r[k[0]], q[k[-1]] / r[k[-1]]
+        half = abs(math.atan2(u[0] * v[1] - u[1] * v[0], u @ v)) / 2 + 0.0044
+        sin = math.sin(min(half, 1.2))
+        far = np.sort(r[k])[:max(2, len(k) // 4)].mean() / max(1 - sin, 0.4)
+        if sin > 0.6 or far * sin > most:
+            continue
+        for e, o in ((k[0], k[0] - 1), (k[-1], (k[-1] + 1) % len(q))):                    # half hidden behind something nearer: that rim is not its own
+            if r[o] < r[e] - 0.1 and q[e] @ q[o] > math.cos(0.03) * r[e] * r[o]:
+                break
+        else:
+            m = (u + v) / np.hypot(*(u + v)) * far
+            out.append((*(m + lidar), far))
+    return np.array(out).reshape(-1, 3)
+
+
 class GyroOdom:
     def __init__(self, keys=15, key_m=0.12, key_scans=8, max_pts=250, trunc=0.12, prior=0.01, min_pts=5, side=0.03, side_straight=0.01, pivot_x=-0.12,
-                 min_us=80.0, fault_deg=8, fault_checks=8, min_share=0.15, max_lost_s=3.0, link=0.30, walls=False):
+                 min_us=80.0, fault_deg=8, fault_checks=8, min_share=0.15, max_lost_s=3.0, link=0.30, walls=False,
+                 marks=True, gate=0.30, born=0.30, lidar=(0.0, 0.053)):
         self.key_m, self.key_scans, self.max_pts, self.trunc, self.prior = key_m, key_scans, max_pts, trunc, prior
         self.min_pts, self.side, self.min_us, self.link = min_pts, side, min_us, link
         self.side_straight, self.pivot_x, self.walls = side_straight, pivot_x, walls
@@ -68,6 +100,9 @@ class GyroOdom:
         self.n, self.last_key = 0, (0, np.zeros(2), 0.0)
         self.matched, self.fault, self.lost_s = False, False, 0.0     # lost_s: driven this long without a scan that fits
         self.profiles = deque(maxlen=6)               # (points, yaw, position) of the last scans, for the gyro check
+        # landmarks: the middles of rocks, heaps and posts, kept for the whole run (not with walls: pieces of them would look like things).
+        # Rows of x, y, times seen, last scan, rover x, y and own x, y when first seen, trusted
+        self.marks, self.gate, self.born, self.lidar = np.zeros((0, 9)) if marks and not walls else None, gate, born, np.array(lidar)
         self.contra, self.checked = 0, 0              # checks in a row in which the lidar contradicts the gyro; scan number of the last one
 
     def update(self, pts, yaw, us, dt):
@@ -95,6 +130,7 @@ class GyroOdom:
             if self.lost_s:                               # nor any more lost: it goes on from here. Else a route would never move again
                 self.lost_s = 0.0
                 self._keep(full @ body + self.xy)
+            self._by_marks(full, body, False)
             return
         top = 1.2 * FLOOR_K * (abs(us) - FLOOR_DEAD) * dt if driving else 0.0
         slack, side = (0.025, self.side) if abs(turned) >= 0.01 else (0.01, self.side_straight)      # turning shifts it a little
@@ -109,11 +145,46 @@ class GyroOdom:
         d = move @ body
         self.xy = self.xy + d
         self.step = 0.5 * self.step + 0.5 * d
+        self._by_marks(full, body, True)
         if not self.matched and self.lost_s <= self.max_lost_s:
             return                                        # a guessed place gets on the map only when nothing on it fits any more
         if np.hypot(*(self.xy - self.last_key[1])) > self.key_m or self.n - self.last_key[0] >= self.key_scans \
                 or abs(yaw - self.last_key[2]) > 0.17:
             self._keep(full @ body + self.xy)
+
+    def _by_marks(self, pts, body, moving):
+        """Lays the things in this scan on the landmarks and moves the position the scan matching gave there (when moving); then learns from them."""
+        if self.marks is None or len(pts) < 3:
+            return
+        t = things(pts, self.lidar)
+        seen, m, pairs = t[:, :2] @ body, self.marks, []
+        d = np.hypot(*(seen[:, None] + self.xy - m[None, :, :2]).transpose(2, 0, 1)) + 0.05 * (m[None, :, 8] == 0)     # the nearest first, a trusted one before a new one
+        while d.size and d.min() < self.gate:
+            i, j = np.unravel_index(d.argmin(), d.shape)
+            pairs.append((i, j))
+            d[i], d[:, j] = 9.0, 9.0
+        good = np.array([(i, j) for i, j in pairs if m[j, 8]], int).reshape(-1, 2)
+        if moving and len(good):
+            off = m[good[:, 1], :2] - seen[good[:, 0]] - self.xy
+            w = 1 / (0.02 + 0.01 * t[good[:, 0], 2]) ** 2                       # m, how well a middle is seen from there
+            prior = body.T @ np.diag((0.06 ** -2, 0.03 ** -2)) @ body           # the scan matching: 6 cm ahead, 3 cm sideways
+            move, trust = np.zeros(2), 1.0
+            for _ in range(6):                                                  # one that has little in common with the others counts little
+                move = np.linalg.solve(prior + np.eye(2) * (w * trust).sum(), (w * trust) @ off)
+                trust = 1 / (1 + w * ((off - move) ** 2).sum(1) / 2.25)
+            self.xy = self.xy + move
+        if moving and not self.matched and len(good) < 2:                       # the place is a guess: nothing to learn from it
+            return
+        at = seen + self.xy
+        for i, j in pairs:
+            m[j, 2:4] = m[j, 2] + 1, self.n
+            if not m[j, 8] or moving and np.hypot(*(at[i] - m[j, :2])) < 0.15:  # standing, its own error would creep into them; and another thing beside it would move it
+                m[j, :2] += (at[i] - m[j, :2]) / min(m[j, 2], 40)
+            if not m[j, 8] and m[j, 2] >= 4 and np.hypot(*(self.xy - m[j, 4:6])) >= self.born:       # seen from two places at the same spot: a thing. Else a
+                m[j, 8] = np.hypot(*(at[i] - m[j, 6:8])) < 0.15                                      # piece of a wall or a line in the sand that goes along with the rover
+                m[j, 4:8] = *self.xy, *at[i]
+        new = [(*at[i], 1, self.n, *self.xy, *at[i], 0) for i in set(range(len(t))) - {i for i, _ in pairs} if not len(m) or np.hypot(*(at[i] - m[:, :2]).T).min() > self.gate - 0.05]
+        self.marks = np.vstack((m[(m[:, 8] > 0) | (self.n - m[:, 3] < 13)], np.array(new).reshape(-1, 9)))
 
     def _keep(self, w):
         """Key scan, neighbouring points joined to lines: the beams hit a long wall at the same angles every time, so with points
@@ -221,7 +292,7 @@ def main():
             super().__init__('gyro_odom')
             self.r_min = self.declare_parameter('range_min', 0.30).value
             self.r_max = self.declare_parameter('range_max', 8.0).value
-            self.odo = GyroOdom(walls=self.declare_parameter('use_walls', False).value)
+            self.odo = GyroOdom(walls=self.declare_parameter('use_walls', False).value, marks=self.declare_parameter('use_marks', True).value)
             self.yaw = deque(maxlen=20)                # (t, unwrapped yaw)
             self.us, self.peak, self.scan_t = 0.0, 0.0, None   # forward power now; the strongest since the last scan
             self.tf = Buffer()
@@ -260,6 +331,7 @@ def main():
             r = np.asarray(m.ranges, float)
             a = m.angle_min + np.arange(len(r)) * m.angle_increment + lyaw
             ok = np.isfinite(r) & (r > self.r_min) & (r < self.r_max)
+            self.odo.lidar = np.array([t.translation.x, t.translation.y])
             pts = np.column_stack((t.translation.x + r[ok] * np.cos(a[ok]), t.translation.y + r[ok] * np.sin(a[ok])))
             x, yy, th = self.odo.update(pts, heading_at(self.yaw, now - 0.037), us, dt)       # a scan arrives when its turn is complete
             if self.odo.fault:

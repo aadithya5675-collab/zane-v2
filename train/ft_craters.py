@@ -1,10 +1,13 @@
 """Fine-tune the rover's depth network (DA3 Small, 336x182, lens baked in) so that it sees craters and low rocks (operator 2026-12-23).
   python train/ft_craters.py --out train/out/craters/depth.pt        (about 2 h; with only the last 4 encoder blocks it never learned the craters)
+  python train/ft_craters.py --out ... --start depth.pt --fine --parts pair1=8,graftp=4,decoyp=1,real=3      the near ground alone, 1.5 times as fine
+                             (export_da3.SIZES), with the hint from an earlier picture (zane_drive/parallax.py, train/hints.py); material from data/craters504
 Material (nothing from the arena):
   data/craters/train   rendered sand scenes, exact depth                                                 train/sand_scenes.py
   data/craters/graft   craters cut into the rover's own photos: real sand, light and camera              train/real_frames.py --graft
   data/craters/decoy   the same cutting, but flat, so that not the cutting is learned as a crater
   data/craters/real    those photos as they are; the untuned network's depth is the answer, so what it already does well stays
+  data/craters504/pair1, graftp, decoyp, real      the same, finer, with that hint. Now and then it is left out: standing still, or turned on the spot
 Loss: the rover lays the ground of every picture on the known plane itself (ground_align.fit_level takes out scale and shift of 1/z), so
 scale and shift are fitted on the bare ground here too and only what is left counts: relative error of 1/z (0.24 m x that = error in
 height) and its differences to the neighbours at 1, 2, 4, 8 pixels, which keeps rims and rock edges sharp.
@@ -24,25 +27,39 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'craters')
-WEIGHT = (1.0, 3.0, 3.0, 0.5, 0.1)                   # per pixel: ground, crater, low obstacle, large thing, nothing there. More for craters
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'craters')         # with --fine: craters504
+WEIGHT = (1.0, 3.0, 3.0, 0.5, 0.1, 0.0)              # per pixel: ground, crater, low obstacle, large thing, nothing there, unknown. More for craters
 #                                                      and they appear where a dark picture shows nothing (5 % of the pixels are crater)
+HELD = 64                                            # so many of the last pictures of a part with an earlier picture are only for check()
+PHOTO, MADE, FOLLOW = range(3)                       # kinds of pictures: rendered ones have an exact tilt; the hint of a real photo shows more of the ground's
+#                                                      shape than the untuned network knew, so there 1.5 cm (RELIEF x 0.24 m) more or less is no error
+RELIEF = .06
 
 
-def shade(x, pose, rng):
+def shade(x, pose, rng, full=D.H):
     """Shadows over half of the pictures x (N, H, W, 3), in place, as they would lie on level ground: the rover's own with the sun behind it,
-    stripes of posts, ropes and people, sun through leaves, patches of the size of a crater. pose: h, pitch, roll, fx, cx, cy of each."""
-    u, (H, W), dev = rng.uniform, x.shape[1:3], x.device
-    v, w = torch.meshgrid((torch.arange(H, device=dev) + .5) * 864 / H, (torch.arange(W, device=dev) + .5) * 1536 / W, indexing='ij')
-    for img, (h, p, r, fx, cx, cy) in zip(x, pose.tolist()):
+    stripes of posts, ropes and people, sun through leaves, patches of the size of a crater. pose: h, pitch, roll, fx, cx, cy of each.
+    Pairs: x (N, 2, H, W, 3), pose (N, 2, 9) with the place x0, y0, yaw too: all but the rover's own shadow stays where it is on the ground.
+    rng: one for each picture. full: rows of the whole picture; x may be only its lower ones."""
+    (H, W), dev = x.shape[-3:-1], x.device
+    v, w = torch.meshgrid((torch.arange(H, device=dev) + .5 + full - H) * 864 / full, (torch.arange(W, device=dev) + .5) * 1536 / W, indexing='ij')
+    for img, poses, rng in zip(x.reshape(len(x), -1, W, 3), pose.reshape(len(x), -1, pose.shape[-1]).tolist(), rng):          # two pictures: one above the other
+        u = rng.uniform
         if u() < .5:
             continue
-        X, Y, p, r = (w - cx) / fx, (v - cy) / fx, np.radians(p), np.radians(r)
-        low = np.cos(r) * Y - np.sin(r) * X
-        fall = np.sin(p) + low * np.cos(p)
-        far = h / fall.clamp_min(.02)
-        a, b = far * (np.cos(p) - low * np.sin(p)), -far * (np.cos(r) * X + np.sin(r) * Y)      # ahead and left of the camera, m
-        soft, dark, kind = 10 ** u(-2.7, -1.2), torch.zeros_like(a), rng.integers(4)
+        kind, place = rng.integers(4), []
+        for h, p, r, fx, cx, cy, *at in poses:
+            X, Y, p, r = (w - cx) / fx, (v - cy) / fx, np.radians(p), np.radians(r)
+            low = np.cos(r) * Y - np.sin(r) * X
+            fall = np.sin(p) + low * np.cos(p)
+            far = h / fall.clamp_min(.02)
+            a, b = far * (np.cos(p) - low * np.sin(p)), -far * (np.cos(r) * X + np.sin(r) * Y)      # ahead and left of the camera, m
+            if at and kind:
+                c, s = np.cos(at[2]), np.sin(at[2])
+                a, b = at[0] + c * a - s * b, at[1] + s * a + c * b
+            place.append((a, b, fall))
+        a, b, fall = (torch.cat(k) for k in zip(*place))
+        soft, dark = 10 ** u(-2.7, -1.2), torch.zeros_like(a)
         step = lambda d: torch.sigmoid(2 * d / soft)
         if kind == 0:
             A, L, half, front = u(-1.2, 1.2), u(.2, 1.6), u(.2, .32), u(0, .15)
@@ -72,40 +89,55 @@ def shade(x, pose, rng):
 
 
 class Material:
-    """Batches (rgb, depth, mask, rendered?) from a background thread; parts = {'train': 8, 'graft': 5, ...} pictures of each."""
-    def __init__(self, parts, seed=0):
+    """Batches (rgb, hint, depth, mask, kind) from a background thread; parts = {'train': 8, 'graft': 5, ...} pictures of each. size: of export_da3.SIZES, only
+    the rows the network gets."""
+    def __init__(self, parts, seed=0, size=(D.W, D.H, 0), data=DATA):
         self.parts, self.rng, self.dice, self.m = parts, np.random.default_rng(seed), np.random.default_rng(seed + 1), {}
+        self.full, self.rows, self.many = size[1], size[1] - size[2], {}
+        self.none = np.zeros((D.ex.HINT, self.rows // 2, size[0] // 2), np.int8)
         for p in parts:
-            self.m[p] = tuple(np.load(os.path.join(DATA, p, k + '.npy'), mmap_mode='r') for k in ('rgb', 'depth', 'mask', 'cam' if p == 'real' else 'pose'))
+            files = {k: os.path.join(data, p, k + '.npy') for k in ('rgb', 'depth', 'mask', 'cam' if p == 'real' else 'pose', 'hint')}
+            self.m[p] = [np.load(f, mmap_mode='r') for k, f in files.items() if k != 'hint' or os.path.exists(f)]
+            self.many[p] = int((self.m[p][3][:, 0] > 0).sum())             # a render may have been stopped
+            if len(self.m[p]) == 5:                                       # more may have been rendered since the hints were made
+                self.many[p] = min(self.many[p], len(self.m[p][4])) - HELD * (p != 'real')
+            assert self.many[p] >= parts[p] and (len(self.m[p]) == 4) == (size[2] == 0), f'{p}: too few pictures, or their hint.npy is missing (train/hints.py)'
         if 'real' in parts:
-            run = np.load(os.path.join(DATA, 'real', 'run.npy'))
+            run = np.load(os.path.join(data, 'real', 'run.npy'))
             self.runs = [np.flatnonzero(run == r) for r in np.unique(run)]
         self.q = queue.Queue(8)
         threading.Thread(target=self._work, daemon=True).start()
 
     def _work(self):
         while True:
-            got = []
+            got, dice = [], []
             for p, n in self.parts.items():
                 if p == 'real':                                  # every run counts the same
-                    i = [self.rng.choice(self.runs[self.rng.integers(len(self.runs))]) for _ in range(n)]
+                    i = np.array([self.rng.choice(self.runs[self.rng.integers(len(self.runs))]) for _ in range(n)])
                 else:
-                    i = np.sort(self.rng.choice(len(self.m[p][0]), n, replace=False))
-                rgb, z, mask, pose = self.m[p]
-                got.append([rgb[i], z[i], mask[i], np.full(n, p == 'train'), np.float32(pose[i])])
-            self.q.put([torch.from_numpy(np.concatenate(v)) for v in zip(*got)])
+                    i = np.sort(self.rng.choice(self.many[p], n, replace=False))
+                rgb, z, mask, pose, *hint = (v[i] for v in self.m[p])
+                rgb, z, mask = (v[:, v.shape[1] - self.rows:] for v in (rgb, z, mask))
+                kind, hints = np.full(n, MADE if p[:4] in ('trai', 'pair') else PHOTO), np.stack([self.none] * n)
+                if hint:
+                    use = self.rng.random(n) > .15
+                    hints[use] = hint[0][use]
+                    if p == 'real':
+                        kind[hints.any((1, 2, 3))] = FOLLOW
+                got.append([rgb, hints, z, mask, kind, np.float32(pose)])
+                dice += [np.random.default_rng(j) if hint and p != 'real' else self.dice for j in i]           # with the shadows its hint was made with (hints.py)
+            self.q.put(([torch.from_numpy(np.concatenate(v)) for v in zip(*got)], dice))
 
     def next(self, dev, g):
-        *got, pose = self.q.get()
-        rgb, z, mask, made = (t.to(dev, non_blocking=True) for t in got)
-        rgb = shade(rgb.float(), pose, self.dice)
+        (*got, pose), dice = self.q.get()
+        rgb, hint, z, mask, made = (t.to(dev, non_blocking=True) for t in got)
+        x = shade(rgb.float(), pose, dice, self.full)
         if torch.rand((), generator=g, device=dev) < .5:         # the lens is symmetric (cx 768 of 1536)
-            rgb, z, mask = rgb.flip(2), z.flip(2), mask.flip(2)
-        x = rgb
+            x, hint, z, mask = x.flip(2), hint.flip(3), z.flip(2), mask.flip(2)
         r = lambda lo, hi, *s: lo + (hi - lo) * torch.rand((len(x), *(s or (1, 1, 1))), generator=g, device=dev)
         x = 255 * (x / 255).clamp_min(1e-4) ** r(.8, 1.25) * r(.75, 1.25) * r(.92, 1.08, 1, 1, 3)
         x = x + torch.randn(x.shape, generator=g, device=dev) * r(0, 2.5)
-        return x.clamp(0, 255), z.float(), mask.long(), made
+        return x.clamp(0, 255), hint.float() / 127, z.float(), mask.long(), made
 
 
 def fit(q, qt, w):
@@ -117,7 +149,8 @@ def fit(q, qt, w):
     return k, (t - k * m) / n
 
 
-def loss(z, zt, mask, made):
+def off(z, zt, mask):
+    """Relative error of 1/z after the ground is laid on the true one -> (error, bare ground, 1/z as it is, true 1/z)"""
     q = F.interpolate(1 / z[:, None], zt.shape[1:], mode='bilinear', align_corners=False)[:, 0]
     there = zt > 0
     qt = torch.where(there, 1 / zt.clamp_min(.05), 0.)
@@ -125,21 +158,49 @@ def loss(z, zt, mask, made):
     q = q / q.detach().mean((1, 2), keepdim=True)
     s, t = fit(q, qt, ground)
     e = (s * q + t - qt) / (qt + .15)
-    e = torch.where(there, e, (e - .8).clamp_min(0))             # sky and beyond 8.5 m: only 'nearer than 8 m' is wrong
+    return torch.where(there, e, (e - .8).clamp_min(0)), ground, q, qt            # sky and beyond 8.5 m: only 'nearer than 8 m' is wrong
+
+
+def size(e, soft):
+    """|e|, or with soft > 0 its square for errors well below that. |e| alone is least at the median: a crater that is only 20 % likely in the picture
+    is then answered with flat ground, not with a shallow hollow that the next pictures could add to (15 of 80 test craters read 0 cm until 0.5 m)."""
+    return soft * ((1 + (e / soft) ** 2).sqrt() - 1) if soft else e.abs()
+
+
+def loss(z, zt, mask, made, soft=0.):
+    e, ground, q, qt = off(z, zt, mask)
+    there = zt > 0
     w = z.new_tensor(WEIGHT)[torch.where(there, mask, 4)]
-    e = e.clamp(-3, 3)
-    level = (w * e.abs()).sum() / w.sum()
+    e = torch.where((made == FOLLOW)[:, None, None] & (mask == 0), F.softshrink(e, RELIEF), e).clamp(-3, 3)
+    level = (w * size(e, soft)).sum() / w.sum()
     edge = 0.
     for k in (1, 2, 4, 8):
         for d in (1, 2):
             a, b = e.narrow(d, k, e.shape[d] - k), e.narrow(d, 0, e.shape[d] - k)
             v = torch.minimum(w.narrow(d, k, e.shape[d] - k), w.narrow(d, 0, e.shape[d] - k))
-            edge = edge + (v * (a - b).abs()).sum() / v.sum() / 8
+            edge = edge + (v * size(a - b, soft)).sum() / v.sum() / 8
     # the ground's own tilt; the photos are only known to be about level (the rover rocks by 1-2 deg)
     s0 = (ground * q * qt).sum((1, 2), keepdim=True) / (ground * q * q).sum((1, 2), keepdim=True).clamp_min(1e-9)
-    g = ground * torch.where(made, .3, .1)[:, None, None]
+    g = ground * torch.where(made == MADE, .3, .1)[:, None, None]
     tilt = (g * ((s0 * q - qt) / (qt + .15)).abs()).sum() / ground.sum().clamp_min(1)
     return level + .5 * edge + tilt, level.detach(), edge.detach(), tilt.detach()
+
+
+@torch.no_grad()
+def check(net, M, dev):
+    """Does it use the hint? Error in craters / on bare ground (cm of height) of pictures it never saw: with their hint, without one, with that of another place."""
+    said = []
+    for p in (p for p in M.parts if p != 'real' and len(M.m[p]) == 5):
+        i = range(M.many[p], M.many[p] + HELD)
+        rgb, z, mask, pose, hint = (torch.from_numpy(np.array(v[i[0]:i[-1] + 1])).to(dev) for v in M.m[p])
+        rgb, cm = shade(rgb.float(), pose, [np.random.default_rng(j) for j in i], M.full).clamp(0, 255), []           # the shadows its hint was made with
+        for h in (hint, hint * 0, hint.roll(1, 0)):
+            with torch.autocast(dev, torch.bfloat16):
+                out = torch.cat([net(D.norm(a), b.float() / 127) for a, b in zip(rgb.split(8), h.split(8))])
+            e = off(out.float(), z.float(), mask.long())[0].abs()
+            cm.append([24 * float(e[mask == k].mean()) if (mask == k).any() else 0 for k in (1, 0)])
+        said.append(f"{p} craters {'/'.join(f'{c:.2f}' for c, _ in cm)} ground {'/'.join(f'{g:.2f}' for _, g in cm)}")
+    return ', '.join(said)
 
 
 def main():
@@ -150,14 +211,17 @@ def main():
     ap.add_argument('--lr', type=float, default=2e-4)
     ap.add_argument('--parts', default='train=8,graft=4,decoy=1,real=3')
     ap.add_argument('--start')
+    ap.add_argument('--fine', action='store_true')
+    ap.add_argument('--soft', type=float, default=0., help='errors in 1/z below about this count by their square, see size()')
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args()
     dev = 'cuda'
     torch.manual_seed(a.seed)
-    model = D.load(a.start, half=True).train()
+    size = D.ex.SIZES[288 if a.fine else 312]
+    model = D.load(a.start, half=True, hint=a.fine, size=size).train()
     for p in model.parameters():
         p.requires_grad_(False)
-    head = [p for m in (model.h, model.depth) for p in m.parameters()]
+    head = [p for m in (model.h, model.depth, *((model.see, model.near) if a.fine else ())) for p in m.parameters()]
     blocks = list(model.b.blocks)[::-1][:a.blocks]
     body = [p for b in blocks for p in b.parameters()]
     for p in head + body:
@@ -166,17 +230,21 @@ def main():
     rate = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1, (i + 1) / 200) * (.02 + .98 * .5 * (1 + np.cos(np.pi * min(1, i / a.steps)))))
     mean = copy.deepcopy(model).eval()                       # running average of the weights: what is kept
     keep = [(m, p) for m, p in zip(mean.parameters(), model.parameters()) if p.requires_grad]
-    M, g = Material({k: int(v) for k, v in (x.split('=') for x in a.parts.split(','))}, a.seed), torch.Generator(dev).manual_seed(a.seed)
+    M = Material({k: int(v) for k, v in (x.split('=') for x in a.parts.split(','))}, a.seed, size, DATA + '504' * a.fine)
+    g = torch.Generator(dev).manual_seed(a.seed)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     t0, log = time.time(), []
     print(f'{sum(p.numel() for p in head) / 1e6:.1f} M decoder + {sum(p.numel() for p in body) / 1e6:.1f} M encoder weights trained', flush=True)
     i = lost = 0
     while i < a.steps:
+        while os.path.exists(a.out + '.pause'):                  # another program needs the card for a while
+            torch.cuda.empty_cache()
+            time.sleep(5)
         try:
-            rgb, z, mask, made = M.next(dev, g)
+            rgb, hint, z, mask, made = M.next(dev, g)
             with torch.autocast(dev, torch.bfloat16):
-                out = model(D.norm(rgb))
-            total, *part = loss(out, z, mask, made)
+                out = model(D.norm(rgb), *([hint] if a.fine else []))
+            total, *part = loss(out, z, mask, made, a.soft)
             opt.zero_grad(set_to_none=True)
             total.backward()
             torch.nn.utils.clip_grad_norm_(head + body, 1.0)
@@ -200,6 +268,10 @@ def main():
             print(f'{i:5d}  level {v[0]:.4f}  edges {v[1]:.4f}  tilt {v[2]:.4f}  {i / (time.time() - t0):.1f} steps/s  {torch.cuda.max_memory_allocated() / 2**30:.1f} GB', flush=True)
             log = []
             torch.save(mean.state_dict(), a.out)
+            if i % 3000 == 0:                                    # the longest trained is not always the best on real photos
+                torch.save(mean.state_dict(), a.out.replace('.pt', f'_{i}.pt'))
+        if a.fine and (i % 1000 == 0 or i == a.steps):
+            print(f'{i:5d}  cm off with the hint / without / with a wrong one: {check(mean, M, dev)}', flush=True)
 
 
 if __name__ == '__main__':

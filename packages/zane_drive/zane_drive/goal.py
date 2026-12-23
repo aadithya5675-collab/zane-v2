@@ -8,6 +8,7 @@ it drove on and looped between 'face the start heading' and 'blocked: turn away'
 and is consulted only while decide() says the way ahead is clear."""
 import math
 
+import cv2
 import numpy as np
 
 from zane_drive.avoid import _body_hit, _rotate, _strip, arc_hits
@@ -33,12 +34,13 @@ def goal_distance(pose, b):
 
 def at_goal(pose, a, b, cfg):
     """Within goal_tol of waypoint b, past the line through b square to the leg a -> b, or just passing b within goal_pass_m: after a detour
-    it can go past beside b without crossing that line, turn round and pass it again, for minutes (bench/arena_sim.py)."""
+    it can go past beside b without crossing that line, turn round and pass it again, for minutes (bench/arena_sim.py). route_plan: crossing the
+    line counts within goal_pass_m only, its way round something leads over the line far beside b."""
     dx, dy = b[0] - pose[0], b[1] - pose[1]
     h, d = leg_heading(a, b), math.hypot(dx, dy)
     if d <= cfg.get('goal_pass_m', 0.0) and dx * math.cos(pose[2]) + dy * math.sin(pose[2]) <= 0.0:
         return True
-    return d <= cfg['goal_tol'] or dx * math.cos(h) + dy * math.sin(h) <= 0.0
+    return d <= cfg['goal_tol'] or dx * math.cos(h) + dy * math.sin(h) <= 0.0 and (not cfg.get('route_plan') or d <= cfg['goal_pass_m'])
 
 
 def heading_clear(pts, cfg, ang, length):
@@ -74,46 +76,90 @@ def best_heading(pts, cfg, e, look):
     return None
 
 
-def plan_way(pts, g, cfg, spare=0.06):
-    """The turn (rad, + left) that begins the quickest free way to g (rover frame, m) round everything in pts: straight there, or straight on
-    to some point and from there straight to g. None if there is no such way. Without it the rover looked 1.2 m ahead, so it turned back
-    to the rock it had just avoided (bench/arena_sim.py: 1190 deg of turns on a route that needs 360)."""
-    cx, n = cfg.get('pivot_x', 0.0), int(180 / cfg['step_deg'])
-    half, front, m = cfg['half_width'] + cfg['side_margin'] + spare, cfg['front_x'] - cx, cfg.get('pivot_margin', cfg['body_margin'])
-    p = np.unique(np.round((np.asarray(pts, float).reshape(-1, 2) - (cx, 0.0)) / 0.05), axis=0) * 0.05          # seen from the turning centre
-    g = np.asarray(g, float) - (cx, 0.0)
-    a = np.radians(cfg['step_deg']) * np.arange(-n, n + 1)
-    x, y = np.outer(np.cos(a), p[:, 0]) + np.outer(np.sin(a), p[:, 1]), np.outer(np.cos(a), p[:, 1]) - np.outer(np.sin(a), p[:, 0])
-    hit = ((x > cfg['back_x'] - cx - m) & (x < front + m) & (np.abs(y) < cfg['half_width'] + m)).any(1)
-    hit[n] = False                                                 # how it stands now
-    lo, hi = max(np.flatnonzero(hit[:n]), default=-1) + 1, min(np.flatnonzero(hit[n:]) + n, default=2 * n + 1)          # how far it can swing round
-    a, free = a[lo:hi], np.where((np.abs(y) < half) & (x > front - 0.02), x, np.inf).min(1, initial=np.inf)[lo:hi] - front
-    stop = lambda t: 0.8 * np.abs(t) + 0.5 * (np.abs(t) > math.radians(cfg['goal_turn_deg']))          # what a turn costs, in metres of driving
+def plan_grid(pts, pose, g, cfg, last=None, back=(), ring=None, cell=0.1, reach=1.5, far=5.0):
+    """How to begin the quickest free way to g, or to as near g as is worth the detour when something stands on it, over a grid of everything known.
+    Without it the rover looked 1.2 m ahead and turned back to the rock it had just avoided (bench/arena_sim.py: 1190 deg of turns on a route that
+    needs 360). pts: rover frame, pose and g: odometry frame (a grid that turned with the rover would give another answer after every
+    turn), last: the heading of the plan before this one, kept unless another saves 0.3 m: two ways just as good must not alternate.
+    back: how far it may back out first, m, where the ground behind it is free; each metre counts double.
+    ring: the points round the camera's things to keep clear of where there is room, but no wall: between two of them it may be the only way.
+    -> (the turn that begins it or None, whether staying here is as good as any way, how far to back out before that turn)."""
+    x, y, th = pose
+    c, s, cx, hard, m = math.cos(th), math.sin(th), cfg.get('pivot_x', 0.0), cfg['half_width'] + cfg['side_margin'], cfg.get('pivot_margin', cfg['body_margin'])
+    p, g = np.asarray(pts, float).reshape(-1, 2), np.asarray(g, float) - (x, y)
+    g = (x, y) + g * min(1.0, 12.0 / max(math.hypot(*g), 1e-6))                                            # further than that: towards it, or the grid takes too long
+    lo = np.floor((np.minimum((x, y), g) - 2.5) / cell).astype(int)
+    n = np.ceil((np.maximum((x, y), g) + 2.5) / cell).astype(int) - lo
+    tight = cfg['half_width'] + (cfg.get('route_narrow_m', 0.0) or cfg['side_margin'])
 
-    # it stops this far before something behind g (forward_avoid), and nearer than goal_pass_m that counts
-    behind = cfg['front_x'] + cfg['stop_distance'] - cfg.get('goal_pass_m', 0.0)
+    def room(p):                                                   # from each cell to the nearest thing, on half the cell, or no gap of 65 cm is one
+        occ, ij = np.ones(2 * n, np.uint8), np.floor((p @ np.array([[c, s], [-s, c]]) + (x, y)) / cell * 2).astype(int) - 2 * lo
+        ij = ij[((ij >= 0) & (ij < 2 * n)).all(1)]
+        occ[ij[:, 0], ij[:, 1]] = 0
+        far_off = cv2.distanceTransform(occ, cv2.DIST_L2, 5) * cell / 2 if len(ij) else np.full(2 * n, 9.0, np.float32)
+        return far_off.reshape(n[0], 2, n[1], 2).max((1, 3))
 
-    def blocked(v):                                                # is the straight way from there to g closed?
-        u, q = g - v, p - v[:, None, :]
-        far = np.maximum(np.hypot(u[:, 0], u[:, 1]), 1e-6)[:, None]
-        t, side = (q * u[:, None, :]).sum(-1) / far, np.abs(q[..., 0] * u[:, None, 1] - q[..., 1] * u[:, None, 0]) / far
-        return ((side < half) & (t > 0.0) & (t < far + behind)).any(1)
+    fits = room(p)
+    wide = room(np.vstack((p, ring))) if ring is not None and len(ring) else fits
+    # metres of driving a cell costs: twice as much close to something, five times where it only just fits through
+    step = np.where(wide >= hard + cell / 4, 1.0 + np.clip((hard + 0.2 - wide) / 0.2, 0.0, 1.0), np.where(fits >= tight, 5.0, np.inf)).astype(np.float32) * cell
+    off = np.hypot((np.arange(n[0]) + lo[0] + 0.5)[:, None] * cell - g[0], (np.arange(n[1]) + lo[1] + 0.5) * cell - g[1])
+    big = np.full(n + 2, 1e6, np.float32)
+    v = big[1:-1, 1:-1]
+    v[:] = np.where(np.isfinite(step) & (off < reach), far * off, 1e6)                                       # to end there
+    step[~np.isfinite(step)] = 1e6
+    for it in range(600):                                          # the cost to g spreads like a wave (eikonal equation): true distances, a way
+        p0, p1 = np.minimum(big[:-2, 1:-1], big[2:, 1:-1]), np.minimum(big[1:-1, :-2], big[1:-1, 2:])         # over the grid's eight directions was
+        less = np.minimum(p0, p1)                                                                             # always shorter "a bit further on"
+        new = np.where(np.abs(p0 - p1) >= step, less + step, 0.5 * (p0 + p1 + np.sqrt(np.maximum(2 * step * step - (p0 - p1) ** 2, 0.0))))
+        if it % 8 == 7 and not (new < v - 1e-4).any():
+            break
+        np.minimum(v, new, out=v)
+    # which way it goes on from each cell: twelve cells down the hill, fewer show only the eight directions of the grid
+    own = np.arange(v.size).reshape(v.shape)
+    down, steep = own.copy(), np.full(v.shape, 1e-6)
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+        fall = (v - big[1 + dx:n[0] + 1 + dx, 1 + dy:n[1] + 1 + dy]) / math.hypot(dx, dy)
+        less = fall > steep
+        steep, down = np.where(less, fall, steep), np.where(less, own + dx * n[1] + dy, down)
+    down = down.ravel()
+    four = down[down]
+    four = four[four]
+    then = four[four[four]]
+    here = math.hypot(g[0] - x - cx * c, g[1] - y - cx * s)
+    behind = -p[(np.abs(p[:, 1]) < tight) & (p[:, 0] < cfg['back_x'] + 0.02), 0].max(initial=-np.inf) + cfg['back_x'] - m       # free ground behind it
+    a, cost, b = min((_first_move(p + (r, 0.0), (x - r * c, y - r * s, th), cfg, last, cell, tight, m, lo, v, step, then, 0.45 * (r > 0.0)) + (r,)
+                      for r in (0.0, *(r for r in back if r <= behind))), key=lambda f: f[1] + 2.0 * f[2] + 0.5 * (f[2] > 0.0))
+    cost += 2.0 * b + 0.5 * (b > 0.0)
+    return a, here < reach and not cost < far * here, b
 
-    e = math.atan2(g[1], g[0])
-    if a[0] <= e <= a[-1] and not blocked(np.zeros((1, 2)))[0]:
-        return e
-    d = np.array([0.3, 0.6, 0.9, 1.2, 1.6, 2.0, 2.5, 3.0, 4.0])
-    i, j = np.nonzero(d + cfg['stop_distance'] <= free[:, None])
-    a, d = a[i], d[j]
-    v = np.column_stack((d * np.cos(a), d * np.sin(a)))            # where it would turn towards g
-    u = g - v
-    cost = d + np.hypot(u[:, 0], u[:, 1]) + stop(a) + stop((np.arctan2(u[:, 1], u[:, 0]) - a + math.pi) % (2 * math.pi) - math.pi)
-    for k in np.array_split(np.argsort(cost), max(len(cost) // 40, 1)):          # the cheapest first: mostly one of the first few is free
-        k = k[((p[:, 0] - v[k, 0, None]) ** 2 + (p[:, 1] - v[k, 1, None]) ** 2 >= 0.25).all(1)]          # room to turn there; the cheap question first
-        ok = ~blocked(v[k])
-        if ok.any():
-            return float(a[k[np.argmax(ok)]])
-    return None
+
+def _first_move(p, pose, cfg, last, cell, tight, m, lo, v, step, then, least):
+    """plan_grid: the best "turn by a, drive d" from pose and what the whole way costs with it. v: the cost from each cell to g, then: the cell it
+    goes on to from there. least: smaller turns do not count (backing out and driving on the same way leads to the same place)."""
+    (x, y, th), n, cx = pose, v.shape, cfg.get('pivot_x', 0.0)
+    c, s, k = math.cos(th), math.sin(th), int(180 / cfg['step_deg'])
+    a, q = np.radians(cfg['step_deg']) * np.arange(-k, k + 1), p - (cx, 0.0)
+    u, w = np.outer(np.cos(a), q[:, 0]) + np.outer(np.sin(a), q[:, 1]), np.outer(np.cos(a), q[:, 1]) - np.outer(np.sin(a), q[:, 0])
+    front = cfg['front_x'] - cx
+    hit = ((u > cfg['back_x'] - cx - m) & (u < front + m) & (np.abs(w) < cfg['half_width'] + m)).any(1)
+    hit[k] = False                                                 # how it stands now
+    i0, i1 = max(np.flatnonzero(hit[:k]), default=-1) + 1, min(np.flatnonzero(hit[k:]) + k, default=2 * k + 1)          # how far it can swing round
+    a, free = a[i0:i1], np.where((np.abs(w) < tight) & (u > front - 0.02), u, np.inf).min(1, initial=np.inf)[i0:i1] - front - cfg['stop_distance']
+    d = np.arange(1, 41) * cell
+    vx, vy = x + cx * c + np.outer(np.cos(a + th), d), y + cx * s + np.outer(np.sin(a + th), d)              # where it would turn next
+    i, j = np.floor(vx / cell).astype(int) - lo[0], np.floor(vy / cell).astype(int) - lo[1]
+    ok = (i >= 0) & (i < n[0]) & (j >= 0) & (j < n[1]) & (d <= free[:, None])
+    i, j = np.clip(i, 0, n[0] - 1), np.clip(j, 0, n[1] - 1)
+    drive = np.cumsum(np.minimum(step[i, j], 5 * cell), 1)                                                   # closer than that only where it stands now
+    gi, gj = np.divmod(then[i * n[1] + j], n[1])
+    stop = lambda t: 0.8 * np.abs(t) + 0.5 * (np.abs(t) > math.radians(cfg['goal_turn_deg']))              # what a turn costs, in metres of driving
+    bend = np.where((gi != i) | (gj != j), (np.arctan2(gj - j, gi - i) - a[:, None] - th + math.pi) % (2 * math.pi) - math.pi, 0.0)
+    cost = np.where(ok & (v[i, j] < 1e5) & (np.abs(a) >= least)[:, None], stop(a)[:, None] + drive + v[i, j] + stop(bend), np.inf)
+    if last is not None:
+        cost[np.abs((a + th - last + math.pi) % (2 * math.pi) - math.pi) < math.radians(cfg['step_deg']) * 1.5] -= 0.3
+    b = np.unravel_index(np.argmin(cost), cost.shape)
+    return (float(a[b[0]]) if np.isfinite(cost[b]) else None), float(cost[b])
 
 
 def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False, way=None):
@@ -135,7 +181,7 @@ def goal_step(pose, b, pts, cfg, v_real=0.0, correcting=False, way=None):
     gx, gy = b
     dist = math.hypot(gx - x, gy - y)
     e = wrap(math.atan2(gy - y, gx - x) - th)
-    if way is not None:                              # plan_way: where to begin, instead of straight at it
+    if way is not None:                              # plan_grid: where to begin, instead of straight at it
         misses = dist * (1.0 if abs(e) > math.pi / 2 else abs(math.sin(e))) > 0.8 * cfg.get('goal_pass_m', 0.0)
         if abs(way) > math.radians(cfg['goal_turn_deg']) and (dist > cfg['goal_near_m'] or misses):
             return 'turn', way

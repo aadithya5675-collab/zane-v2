@@ -203,12 +203,68 @@ def test_a_waypoint_with_something_on_it_counts_when_it_is_near(monkeypatch):
     import zane_drive.forward_avoid as fa
     r = Rover("route:='2.5,0.0;2.5,-3.0'", 'route_plan:=true', 'goal_give_m:=1.2')
     try:
-        monkeypatch.setattr(fa, 'plan_way', lambda *a: None)             # there is no way to it
+        monkeypatch.setattr(fa, 'plan_grid', lambda *a: (0.0, True, 0.0))          # here is as near to it as it gets
         r.post = (2.9, 0.0)
         while r.n.leg == 0:
             r.step(v=0.4)
             assert r.x < 1.8
-        assert r.x > 1.3 and r.n.no_way == 0
+        assert r.x > 1.3 and not r.n.no_way
+    finally:
+        r.close()
+
+
+def test_a_waypoint_inside_a_heap_is_given_up_from_further_off(monkeypatch):
+    """2026-12-23: it circled the heap to the end of the run, never nearer than 0.9 m."""
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='2.5,0.0;2.5,-3.0'", 'route_plan:=true', 'goal_give_m:=0.8')
+    try:
+        monkeypatch.setattr(fa, 'plan_grid', lambda pts, pose, g, *a: (0.0, abs(g[0] - pose[0]) < 1.5, 0.0))
+        while r.x < 1.1:
+            r.step(v=0.4)
+        for later, given_up in ((0.0, False), (5.0, False), (4.0, True)):    # 1.4 m before it
+            r.t += later
+            r.n._way()
+            assert r.n.no_way == given_up
+        r.step()
+        assert r.n.arrived or r.n.leg == 1
+    finally:
+        r.close()
+
+
+def test_straight_on_that_is_no_longer_free_is_planned_anew(monkeypatch):
+    """A plan is kept for 0.25 s; in a narrow gap that ended it asked for turns of 0 deg (3-4 on every route, and each one stops it)."""
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='5.0,0.0'", 'route_plan:=true')
+    try:
+        turns, ahead = [], lambda pts: (np.abs(pts[:, 1]) < 0.1) & (np.hypot(*pts.T) < 1.0)
+        r.n.turn_pub = NS(publish=lambda m: turns.append(m.data))
+        monkeypatch.setattr(fa, 'plan_grid', lambda pts, *a: (0.5 * ahead(pts).any(), False, 0.0))
+        r.post = (0.8, 0.34)                                              # beside it: too near for side_margin, not for route_narrow_m
+        while not (r.n.way_seen[3] and r.n.way_seen[0] == r.t):           # planned just now: straight on, through there
+            r.step(v=0.4)
+            assert r.t < 105
+        assert not turns and r.log[-1][1] > 0.0
+        r.post = (0.75, 0.0)
+        while not turns:
+            r.step(v=0.4)
+        assert turns[0] == 0.5
+    finally:
+        r.close()
+
+
+def test_a_turn_just_planned_is_planned_anew_when_something_comes_into_its_way(monkeypatch):
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='5.0,0.0'", 'route_plan:=true')
+    try:
+        asked = []
+        monkeypatch.setattr(fa, 'plan_grid', lambda *a: asked.append(a) or (1.0, False, 0.0))
+        for _ in range(4):
+            r.step()
+        r.n.way_seen = (0.0, None, None, False)
+        asked.clear()
+        assert r.n._way() == r.n._way() == 1.0 and len(asked) == 1        # kept
+        r.n.bare_pts = np.array([[0.2, 0.36]])                            # the front corner swings over it
+        assert r.n._way() == 1.0 and len(asked) == 2
     finally:
         r.close()
 
@@ -258,7 +314,7 @@ def test_after_the_first_turn_of_a_detour_it_drives_a_while(monkeypatch):
     try:
         turns, r.post = [], (2.9, 0.0)
         r.n.turn_pub = NS(publish=lambda m: turns.append(r.x))
-        monkeypatch.setattr(fa, 'plan_way', lambda *a: 1.0)              # the next plan always wants another turn
+        monkeypatch.setattr(fa, 'plan_grid', lambda *a: (1.0, False, 0.0))        # the next plan always wants another turn
         while len(turns) < 2:
             r.step(v=0.4)
             if r.n.turn_pending_since is not None:
@@ -276,11 +332,43 @@ def test_something_in_the_way_is_passed_on_the_planners_side(monkeypatch, side):
     try:
         turns, r.post = [], (0.85, 0.0)
         r.n.turn_pub = NS(publish=lambda m: turns.append(m.data))
-        monkeypatch.setattr(fa, 'plan_way', lambda *a: side * 1.2)
+        monkeypatch.setattr(fa, 'plan_grid', lambda *a: (side * 1.2, False, 0.0))
         while not turns:
             r.step()
             assert r.t < 105
-        assert 0.2 < side * turns[0] < 1.1 and not r.n.esc.active         # as far as the avoider needs, not as far as the plan
+        assert abs(turns[0] - side * 1.2) < 1e-6 and not r.n.esc.active
+    finally:
+        r.close()
+
+
+def test_a_way_straight_on_never_becomes_a_turn_of_nothing(monkeypatch):
+    """arena_sim run 33:5: the plan said straight on, the avoider said blocked, and it asked for 1600 turns by 0 deg."""
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='6.0,0.0'", 'route_plan:=true')
+    try:
+        turns, r.post = [], (0.85, 0.0)
+        r.n.turn_pub = NS(publish=lambda m: turns.append(m.data))
+        monkeypatch.setattr(fa, 'plan_grid', lambda *a: (0.0, False, 0.0))
+        while not turns:
+            r.step()
+            assert r.t < 105
+        assert abs(turns[0]) > 0.1
+    finally:
+        r.close()
+
+
+def test_standing_still_in_a_narrow_gap_it_pushes_and_then_escapes(monkeypatch):
+    """arena_sim run 33:27: something stood 9 cm beside its way, so it never found out that it was stuck: 65 s in a soft patch."""
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='6.0,0.0'", 'route_plan:=true')
+    try:
+        r.post, r.n.planner.speed_us = (0.7, 0.34), 230.0
+        monkeypatch.setattr(fa, 'plan_grid', lambda *a: (0.0, False, 0.0))
+        while not r.n.esc.active:
+            r.step()
+            assert r.t < 106
+        us = [u for _, u in r.log]
+        assert abs(min(u for u in us if u > 0) - r.n.cfg['min_us']) < 1 and max(us) >= r.push       # slowly through there, then harder, then another way
     finally:
         r.close()
 
@@ -289,13 +377,13 @@ def test_the_bucket_never_works_beside_its_waypoint(monkeypatch):
     import zane_drive.forward_avoid as fa
     r = Rover("route:='2.5,0.0,E;2.5,-3.0'", 'route_plan:=true', 'goal_give_m:=1.2')
     try:
-        monkeypatch.setattr(fa, 'plan_way', lambda *a: None)
+        monkeypatch.setattr(fa, 'plan_grid', lambda *a: (0.0, True, 0.0))
         r.post = (2.9, 0.0)
         for _ in range(400):
             r.step(v=0.4)
             if r.x > 2.0:
                 break
-        assert r.n.no_way >= 10 and not r.n.arrived and r.n.bucket_state is None
+        assert r.n.no_way and not r.n.arrived and r.n.bucket_state is None
     finally:
         r.close()
 
@@ -372,8 +460,26 @@ def test_it_keeps_further_from_what_the_camera_mapped_and_plans_round_it():
         assert not ((p[:, 0] > -0.54) & (p[:, 0] < 0.31) & (np.abs(p[:, 1]) < 0.24)).any()          # nothing under itself
         assert p[(p[:, 0] < 1) & (np.abs(p[:, 1]) < 0.12)].size == 0 and len(p[p[:, 0] < 1]) > 9    # what is beside it does not get in front of it
         r.n._on_cam_pts(NS(data=[2.0, 0.0, 2.0, 0.1]))
-        r.step()
-        way = r.n._way(np.zeros((0, 2)))
+        for _ in range(4):                                                 # it plans every 0.25 s
+            r.step()
+        way = r.n._way()
         assert way is not None and abs(way) > 0.1                          # not straight through it, though it is more than 1.2 m away
+    finally:
+        r.close()
+
+
+def test_the_ring_round_a_camera_hazard_does_not_hold_it_for_ever():
+    """arena_sim run 33:3: a (false) crater 10 cm beside each side, the 8 cm ring touched the rover, and it stood there for 188 s."""
+    r = Rover('use_camera:=true', 'camera_grow_m:=0.08')
+    try:
+        r.post, n = (2.9, 1.5), r.n
+        n._on_cam_pts(NS(data=[v for x in np.arange(-0.6, 0.4, 0.05) for y in (0.34, -0.34) for v in (x, y)]))
+        r.step()
+        n.esc.enter(r.t, 0.0, tuple(n.pose))
+        for _ in range(int(2 / DT)):
+            r.step()
+            if n.move is not None or n.turn_pending_since is not None:
+                break
+        assert n.move is not None or n.turn_pending_since is not None          # it goes on
     finally:
         r.close()
