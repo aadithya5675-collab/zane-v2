@@ -103,5 +103,13 @@ Realistic sand, contact-free runs without a route (of 55) and with one (of 33):
 | 22 cm, 1 deg | 51 | 30 |
 | **22 cm, 2 deg** | 55 | 30 |
 
-So: 22 cm above the ground, level to 2 deg nose-down. If it has to stay at 27 cm, tilt it up to 4 deg. Nothing in its view; a bracket at most 3 cm wide. Then measure
-its angle, position and height again before driving.
+Lower would be better, but **the mount stays at 27 cm and level** (operator 2026-12-23: no room to lower or tilt it). Rocks up to about 27 cm then pass under the scan
+plane, so **the camera has to be on**. Final settings on this mount, 96 routes each:
+
+| | no contact with high things | low things hit per route | arrived | time |
+|---|---|---|---|---|
+| camera off | 70 | 0.31 | 96 | 65 s |
+| **camera on** | 87 | 0.05 | 96 | 81 s |
+| camera on, six low rocks and craters more | 79 | 0.62 | 93 | 106 s |
+
+Simulated camera, not driven. Nothing in the lidar's view; a bracket at most 3 cm wide. Measure its angle, position and height again after the rebuild.
