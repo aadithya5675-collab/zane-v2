@@ -414,10 +414,32 @@ def test_with_a_covered_lidar_it_stands_still(rover):
     assert rover.log[-1][1] > 150
     rover.blind = True
     rover.step(v=0.4)
-    assert rover.log[-1][1] == 0.0
+    assert (rover.log[-1][1] == 0.0) == (not rover.n.cfg['use_camera'])
     rover.blind = False
     rover.step(v=0.1)
     assert rover.log[-1][1] > 150
+
+
+def test_with_a_covered_lidar_and_a_camera_it_goes_on_slowly():
+    r = Rover('use_camera:=true', "route:='4.0,0.0'")
+    try:
+        r.post, r.blind = (2.9, 1.5), True
+        for _ in range(8):
+            r.step(v=0.3)
+        assert 150 < r.log[-1][1] <= r.n.cfg['camera_max_speed'] / r.n.cfg['mps_per_us'] + 1
+        ok, r.n._on_cam_status = r.n._on_cam_status, lambda m: None              # the camera program says nothing any more
+        for _ in range(16):
+            r.step(v=0.0)
+        assert r.log[-1][1] == 0.0
+        r.n._on_cam_status = ok
+        for _ in range(4):
+            r.step(v=0.3)
+        assert r.log[-1][1] > 150
+        r.n._on_cam_pts(NS(data=[q for y in np.arange(-0.3, 0.31, 0.05) for q in (r.x + 0.31 + 0.12, y)]))     # a rock right in front, only the camera knows it
+        r.step(v=0.0)
+        assert r.log[-1][1] <= 0.0
+    finally:
+        r.close()
 
 
 def test_creeping_sideways_is_not_driving(rover):

@@ -46,7 +46,9 @@ The command only writes down what the next run does. The rover drives when CH6 g
 This is the weak point of the whole plan. On 17 December the same lidar got 64 % of its beams back in the room and 4 to 15 % outside, minutes later.
 
 - Sunlit obstacles may only show up when they are about a metre away or nearer.
-- With no echo at all the rover stands still and stays there. The log says `the lidar sees nothing at all: standing still`.
+- With no echo at all, test 1 stands still and stays there. The log says `the lidar sees nothing at all: standing still`.
+- Tests 2 to 4 then go on slowly with the camera alone: `the lidar sees nothing at all: slowly on with the camera alone`. The camera only sees ahead, about 1.5 m far. To the side and behind, the rover then only knows what it saw earlier. If the camera fails too, it stops.
+- Because of that, tests 2 to 4 also go on driving when the lidar is covered or broken. Keep a hand on the transmitter.
 - So run test 1 first in the shade, under cloud or late in the day. In open sun keep a hand on the transmitter.
 
 If another mode sees more in step 3, use it like this:
@@ -75,7 +77,7 @@ Then copy the recordings before the battery goes. Every run is in `~/bags/run_<d
 
 | Log line | What it means | What to do |
 |---|---|---|
-| `the lidar sees nothing at all` | no echo, too much sun or nothing near | shade the lidar, or place obstacles closer together |
+| `the lidar sees nothing at all: standing still` | no echo (and in tests 2 to 4 no working camera), too much sun or nothing near | shade the lidar, or place obstacles closer together |
 | `route: no position for ...` | the position is not known for the moment | wait 3 s; if it stays, CH6 out of AUTO |
 | `camera` ... not ok | the camera program has no picture | CH6 out of AUTO and back starts everything again |
 
@@ -86,10 +88,19 @@ Then copy the recordings before the battery goes. Every run is in `~/bags/run_<d
 | Test | Good light: clean / arrived | Sun: clean / arrived | Sun: dig spot off, typical / worst |
 |---|---|---|---|
 | 1 | 90 % / 100 % | 88 % / 80 % | 54 cm / 4.5 m |
-| 2 | 90 % / 100 % | 95 % / 85 % | 51 cm / 8.3 m |
-| 3 | 75 % / 95 % | 88 % / 82 % | 58 cm / 8.3 m |
-| 4 | 90 % / 100 % (10 drives) | 82 % / 78 % | 38 cm / 1.2 m |
+| 2 | 90 % / 100 % | 85 % / 95 % | 50 cm / 8.3 m |
+| 3 | 75 % / 95 % | 85 % / 100 % | 56 cm / 8.3 m |
+| 4 | 90 % / 100 % (10 drives) | 70 % / 100 % | 42 cm / 0.9 m |
+
+Harsher sun (a sunlit boulder only shows up below 0.7 m), smaller arena (10 m by 8 m, way 6 m and 3 m), 20 drives each:
+
+| Test | Clean / arrived | Dig spot off, typical / worst |
+|---|---|---|
+| 1 | 95 % / 25 % (the others stand still) | 1.3 m / 3.7 m |
+| 2 | 65 % / 100 % | 65 cm / 1.4 m |
+| 3 | 55 % / 100 % | 58 cm / 3.3 m |
+| 4 | 60 % / 100 % | 35 cm / 0.8 m |
 
 - In good light the fusion makes no difference. In the sun it stops the large misses. It does not make the rover touch less, and it does not help it to arrive more often.
-- All but one of the drives in the sun that did not arrive ended with `the lidar sees nothing at all`. In the harsher sun setting that happened in nearly every drive, with or without fusion.
+- Before tests 2 to 4 were allowed to go on with the camera alone, only 15 to 25 % of tests 3 and 4 arrived in the harsher sun. Now all do, but about 4 in 10 touch something or cross a crater on the way.
 - Real sand, real craters and the time the Pi needs for the fusion are still open. The log line `camera way: ... ms each` shows that time.

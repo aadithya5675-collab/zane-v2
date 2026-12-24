@@ -631,12 +631,16 @@ class ForwardAvoid(Node):
         if c['push_first'] and self.stm_mode not in (None, 'A'):
             self._reset_stuck()                          # the operator has it: standing now is no reason to push when AUTO starts,
             self.move = self.turn_pending_since = self.blend = None   # and what was interrupted is not finished then
-        if c['measured_pose'] and not (np.isfinite(r) & (r > m.range_min)).any():      # covered or broken: in the arena something is always in view (15 runs: never under 9 beams)
-            self.get_logger().error('the lidar sees nothing at all: standing still', throttle_duration_sec=2.0)
-            self._reset_stuck()
-            self.pub.publish(Twist())
-            self.last_v = 0.0
-            return
+        if c['measured_pose'] and not (np.isfinite(r) & (r > m.range_min)).any():
+            # covered or broken; or open sun, where nothing may come back for good (at dusk never under 9 beams, 15 runs): with a working camera it
+            # goes on, at camera_max_speed, by what the camera and the memory know (operator 2026-12-24)
+            if not c['use_camera'] or not self._camera_ok(now):
+                self.get_logger().error('the lidar sees nothing at all: standing still', throttle_duration_sec=2.0)
+                self._reset_stuck()
+                self.pub.publish(Twist())
+                self.last_v = 0.0
+                return
+            self.get_logger().warn('the lidar sees nothing at all: slowly on with the camera alone', throttle_duration_sec=2.0)
         yaw, yaw_rate = self._yaw_now(now)
         speed = self.real_speed if now - self.real_speed_t < 0.5 else max(self.last_v, 0.0) * c['real_speed_scale']
         if c['age_correct']:
