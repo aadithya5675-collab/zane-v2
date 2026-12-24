@@ -46,7 +46,7 @@ class Node:                                              # as much of rclpy as t
 def stand_ins():
     msg = lambda **k: NS(**k)
     for name, has in {'rclpy': {'ok': lambda: bool(saving) and saving.pop()}, 'rclpy.node': {'Node': Node}, 'nav_msgs': {}, 'nav_msgs.msg': {'Odometry': msg},
-                      'std_msgs': {}, 'std_msgs.msg': {'Float32MultiArray': msg, 'String': msg}}.items():
+                      'std_msgs': {}, 'std_msgs.msg': dict.fromkeys(('Float32', 'Float32MultiArray', 'Float64MultiArray', 'String'), msg)}.items():
         sys.modules[name] = ModuleType(name)
         sys.modules[name].__dict__.update(has)
     from zane_drive import camera_hazards as ch

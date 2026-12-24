@@ -13,8 +13,11 @@ Something that walks past with few rocks in view takes the position along, with 
 lands on those of 2-8 s before: 5 cm, yalio 13 cm. Tried and rejected: kinematic-icp, Cartographer, csm, yalio at 8 m, and
 matching point to point (docs/ANALYSIS_arena_2026-12-22.md).
 
+With fusion (arena test 4, 2026-12-24) the camera measures the way too (cam_odom.py, /camera/motion): the own track is bent to it, and where the lidar sees too
+little it alone says how far the rover went.
+
 /scan, /stm/yaw, /esc/pulse_us -> /odom_gyro. Goes silent (whoever needs the position must stop) when
-  - no scan has fitted the key scans for max_lost_s: fewer than min_pts points, or under min_share of them within 6 cm of the map
+  - no scan has fitted the key scans for max_lost_s (nor the camera measured anything): fewer than min_pts points, or under min_share of them within 6 cm of the map
     (sand: half of a scan fits, 95 % of the scans over 17 %; room: 90 %). Once it stands, its guess of where that is counts
   - the lidar keeps contradicting the gyro (gyro fault: once, run 20261222_010450, the yaw was plainly wrong; there 10 checks in a row
     disagree without walls, 75 with; at most 1 and 3 in 22 good runs). That is for good.
@@ -90,12 +93,12 @@ def things(p, lidar, gap=0.10, most=0.35):
 class GyroOdom:
     def __init__(self, keys=15, key_m=0.12, key_scans=8, max_pts=250, trunc=0.12, prior=0.01, min_pts=5, side=0.03, side_straight=0.01, pivot_x=-0.12,
                  min_us=80.0, fault_deg=8, fault_checks=8, min_share=0.15, max_lost_s=3.0, link=0.30, walls=False,
-                 marks=True, gate=0.30, born=0.30, lidar=(0.0, 0.053)):
+                 marks=True, gate=0.30, born=0.30, lidar=(0.0, 0.053), cam_share=0.6):
         self.key_m, self.key_scans, self.max_pts, self.trunc, self.prior = key_m, key_scans, max_pts, trunc, prior
         self.min_pts, self.side, self.min_us, self.link = min_pts, side, min_us, link
         self.side_straight, self.pivot_x, self.walls = side_straight, pivot_x, walls
         self.fault_deg, self.fault_checks, self.min_share, self.max_lost_s = fault_deg, fault_checks, min_share, max_lost_s
-        self.keys = deque(maxlen=keys)                # key scans, world frame
+        self.keys, self.key_t = deque(maxlen=keys), deque(maxlen=keys)                # key scans, world frame, and when they were taken
         self.xy, self.step, self.yaw = np.zeros(2), np.zeros(2), None
         self.n, self.last_key = 0, (0, np.zeros(2), 0.0)
         self.matched, self.fault, self.lost_s = False, False, 0.0     # lost_s: driven this long without a scan that fits
@@ -104,16 +107,58 @@ class GyroOdom:
         # Rows of x, y, times seen, last scan, rover x, y and own x, y when first seen, trusted
         self.marks, self.gate, self.born, self.lidar = np.zeros((0, 9)) if marks and not walls else None, gate, born, np.array(lidar)
         self.contra, self.checked = 0, 0              # checks in a row in which the lidar contradicts the gyro; scan number of the last one
+        # with the camera (camera()): its share where the lidar fits too; per scan: time, x, y, yaw and, summed up since the start, how far back, forward and to
+        # the side the motors can have taken it, and how much of that with a scan that fitted
+        self.cam_share, self.t, self.track, self.reach = cam_share, 0.0, deque(maxlen=60), np.zeros(4)
+        self.cam = self.pace = None                   # its last way: from when, until when, m, how far the track was bent to it; its last speed: from when, until when, m/s
+        self.kind, self.since = 0, 0.0                # what the motors do: 1 forward, -1 back, 0 stand or turn on the spot; since when
 
-    def update(self, pts, yaw, us, dt):
+    def update(self, pts, yaw, us, dt, t=0.0):
         """pts (N, 2) rover frame, yaw (rad, unwrapped) at the scan, us = forward pulse offset (0 = turning on the spot or
-        standing), dt s since the last scan. Returns (x, y, yaw)."""
-        pts = np.asarray(pts, float).reshape(-1, 2)
+        standing), dt s since the last scan, t its time (only camera() needs it). Returns (x, y, yaw)."""
+        pts, self.t, turned = np.asarray(pts, float).reshape(-1, 2), t, 0.0 if self.yaw is None else abs(yaw - self.yaw)
         if not self.walls:
             pts = pts[~on_wall(pts)]
+        kind = 0 if abs(us) < self.min_us else math.copysign(1, us)
+        if kind != self.kind:
+            self.kind, self.since = kind, t
         self._step(pts, yaw, us, dt)
+        top, swing = 1.2 * FLOOR_K * (abs(us) - FLOOR_DEAD) * dt if kind else 0.0, 0.15 * turned if turned >= 0.003 else 0.0
+        self.reach = self.reach + (-top * (kind < 0) - swing, top * (kind > 0) + swing, swing, (top + swing) * self.matched)
+        self.track.append(np.array((t, *self.xy, yaw, *self.reach)))
         self._check_gyro(pts, yaw)
         return self.xy[0], self.xy[1], yaw
+
+    def camera(self, t0, t1, dx, dy):
+        """The way from t0 to t1 as the camera measured it on the ground (cam_odom.py), known a little later: the own track since t0 is bent to it, wholly where no
+        scan fitted, else by cam_share. -> was it used?"""
+        if len(self.track) < 2 or not self.track[0][0] <= t0 < t1 <= self.track[-1][0] + 0.1:
+            return False
+        q, way = np.array(self.track), np.array((dx, dy))
+        a, b = (np.array([np.interp(t, q[:, 0], q[:, i]) for i in range(1, 8)]) for t in (t0, t1))
+        back, forth, side, fits = b[3:] - a[3:]
+        c, s, far = math.cos((a[2] + b[2]) / 2), math.sin((a[2] + b[2]) / 2), forth - back - side
+        if far < 0.01 or not back - 0.04 < c * dx + s * dy < forth + 0.04 or abs(c * dy - s * dx) > side + 0.04:         # it stood; or the motors cannot have done that: a wrong fit
+            return False
+        then, gone, bent = self.cam[1:] if self.cam and self.cam[0] == t0 and self.cam[1] < t1 else (t0, 0 * way, 0 * way)       # measured from the same picture as the last one: this replaces it
+        more = (1 - (1 - self.cam_share) * fits / far) * (way - b[:2] + a[:2] + bent) - bent
+
+        def part(t):
+            return min(max((t - t0) / (t1 - t0), 0.0), 1.0) * more
+        for p in self.track:
+            p[1:3] += part(p[0])
+        for i, t in enumerate(self.key_t):
+            self.keys[i] = self.keys[i] + part(t)
+        n, at, yaw = self.last_key
+        self.last_key = n, at + part(self.key_t[-1]), yaw
+        self.xy = self.xy + part(self.t)
+        self.cam, self.pace = (t0, t1, way, bent + more), (then, t1, (way - gone) / (t1 - then))
+        self.lost_s = min(self.lost_s, max(self.t - t1, 0.0))
+        return True
+
+    def seen(self):
+        """Has the camera measured how fast it goes, just now and since it set off?"""
+        return bool(self.pace) and self.pace[0] >= self.since and self.t - self.pace[1] < 1.0
 
     def _step(self, pts, yaw, us, dt):
         full, pts = pts, pts[::max(1, math.ceil(len(pts) / self.max_pts))]
@@ -139,7 +184,7 @@ class GyroOdom:
         # walls beside it): with the last step alone it stayed at 0 there from a standing start
         law = math.copysign(SAND_K * max(abs(us) - SAND_DEAD, 0.0), us) * dt if driving else 0.0
         about = self.pivot_x * np.array([math.cos(turned) - 1, -math.sin(turned)])          # it turns round a point behind base_link
-        move = np.clip(0.5 * (body @ self.step + about) + (0.5 * law, 0.0), (lo, -side), (hi, side))
+        move = np.clip(body @ self.pace[2] * dt if driving and self.seen() else 0.5 * (body @ self.step + about) + (0.5 * law, 0.0), (lo, -side), (hi, side))
         move = self._search(w, body, move, lo, hi, side)
         self.lost_s = 0.0 if self.matched else self.lost_s + dt
         d = move @ body
@@ -199,6 +244,7 @@ class GyroOdom:
         i = np.repeat(np.arange(len(d)), n)
         f = (np.arange(len(i)) - np.repeat(np.cumsum(n) - n, n)) / n[i]
         self.keys.append(np.vstack((w[i] + f[:, None] * d[i], w[-1:])))
+        self.key_t.append(self.t)
         self.last_key = (self.n, self.xy.copy(), self.yaw)
 
     def _search(self, w, body, guess, lo, hi, side):
@@ -267,6 +313,11 @@ class GyroOdom:
             self.fault |= self.contra >= self.fault_checks
 
 
+def add_yaw(yaw, t, y):
+    """Appends a gyro reading, unwrapped onto the one before it."""
+    yaw.append((t, yaw[-1][1] + (y - yaw[-1][1] + math.pi) % (2 * math.pi) - math.pi if yaw else y))
+
+
 def heading_at(yaw, t):
     """Heading at time t from the gyro readings [(time, unwrapped yaw)] received so far, carried on at the last rate (at most 0.15 s):
     the newest of them is up to 0.1 s old, 2-6 deg in a turn."""
@@ -284,7 +335,7 @@ def main():
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from rclpy.time import Time
     from sensor_msgs.msg import LaserScan
-    from std_msgs.msg import Float32, Int32MultiArray
+    from std_msgs.msg import Float32, Float64MultiArray, Int32MultiArray
     from tf2_ros import Buffer, TransformListener
 
     class GyroOdomNode(Node):
@@ -298,18 +349,14 @@ def main():
             self.tf = Buffer()
             self.tfl = TransformListener(self.tf, self)
             self.pub = self.create_publisher(Odometry, 'odom_gyro', 10)
-            self.create_subscription(Float32, 'stm/yaw', self._on_yaw, 20)
+            self.create_subscription(Float32, 'stm/yaw', lambda m: add_yaw(self.yaw, self._now(), float(m.data)), 20)
+            if self.declare_parameter('fusion', False).value:
+                self.create_subscription(Float64MultiArray, 'camera/motion', lambda m: self.odo.camera(*m.data), 10)
             self.create_subscription(Int32MultiArray, 'esc/pulse_us', self._on_pulses, 20)
             self.create_subscription(LaserScan, 'scan', self._on_scan, QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))      # the newest, not those that waited
 
         def _now(self):
             return self.get_clock().now().nanoseconds * 1e-9
-
-        def _on_yaw(self, m):
-            y = float(m.data)
-            if self.yaw:
-                y = self.yaw[-1][1] + (y - self.yaw[-1][1] + math.pi) % (2 * math.pi) - math.pi
-            self.yaw.append((self._now(), y))
 
         def _on_pulses(self, m):
             if len(m.data) == 2:
@@ -333,7 +380,7 @@ def main():
             ok = np.isfinite(r) & (r > self.r_min) & (r < self.r_max)
             self.odo.lidar = np.array([t.translation.x, t.translation.y])
             pts = np.column_stack((t.translation.x + r[ok] * np.cos(a[ok]), t.translation.y + r[ok] * np.sin(a[ok])))
-            x, yy, th = self.odo.update(pts, heading_at(self.yaw, now - 0.037), us, dt)       # a scan arrives when its turn is complete
+            x, yy, th = self.odo.update(pts, heading_at(self.yaw, now - 0.037), us, dt, now - 0.037)       # a scan arrives when its turn is complete
             if self.odo.fault:
                 self.get_logger().error('the lidar keeps contradicting the gyro: no position any more, the route stops')
                 return
@@ -344,7 +391,7 @@ def main():
             o.header.stamp = Time(nanoseconds=Time.from_msg(m.header.stamp).nanoseconds + 37_000_000).to_msg()      # like the heading: the middle of the scan
             o.header.frame_id, o.child_frame_id = 'odom_gyro', 'base_link'
             o.pose.pose.position.x, o.pose.pose.position.y = float(x), float(yy)
-            o.pose.covariance[0] = float(self.odo.lost_s)          # 0 = measured, else guessed from the power for so many seconds
+            o.pose.covariance[0] = 0.0 if self.odo.seen() else float(self.odo.lost_s)          # 0 = measured, else guessed from the power for so many seconds
             o.pose.pose.orientation.z, o.pose.pose.orientation.w = math.sin(th / 2), math.cos(th / 2)
             self.pub.publish(o)
 

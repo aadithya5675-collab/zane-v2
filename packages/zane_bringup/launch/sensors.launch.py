@@ -7,6 +7,7 @@ import sys
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import LaunchConfigurationEquals
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -21,11 +22,12 @@ def generate_launch_description():
     lidar = Node(package='sllidar_ros2', executable='sllidar_node', name='sllidar_node',
                  parameters=[{'channel_type': 'serial', 'serial_port': '/dev/rplidar',
                               'serial_baudrate': 115200, 'frame_id': 'laser', 'inverted': False,
-                              'angle_compensate': True, 'scan_mode': 'Sensitivity',
+                              'angle_compensate': True, 'scan_mode': LaunchConfiguration('lidar_mode'),
                               'scan_frequency': 10.0}],
                  remappings=[('scan', 'scan_raw')], prefix=RT_PREFIX)
     return LaunchDescription([
         DeclareLaunchArgument('imu', default_value='pi'),
+        DeclareLaunchArgument('lidar_mode', default_value='Sensitivity'),
         lidar,
         Node(package='laser_filters', executable='scan_to_scan_filter_chain',
              parameters=[cfg('laser_filter.yaml')],

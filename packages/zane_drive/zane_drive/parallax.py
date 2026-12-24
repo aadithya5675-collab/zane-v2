@@ -32,9 +32,9 @@ def even(im, soft):
 
 class View:
     """The rows from top on of a picture w x h (the whole one) that both pictures are given in."""
-    def __init__(self, w, h, top=0, cam_h=0.24, cam=CAM):
+    def __init__(self, w, h, top=0, cam_h=0.24, cam=CAM, far=4.8, sure=SURE):
         sx, sy = w / cam['w'], h / cam['h']
-        self.size, self.cam_h = (w, h - top), cam_h
+        self.size, self.cam_h, self.low, self.sure = (w, h - top), cam_h, -cam_h / far, sure           # far: m, what of the ground it looks at
         self.pix = np.array([[cam['fx'] * sx, 0, cam['cx'] * sx - .5], [0, cam['fx'] * sy, cam['cy'] * sy - .5 - top], [0, 0, 1]])
         self.ray = np.linalg.inv(self.pix)
         self.wins = [(max(int(w / n) | 1, 3), max(int(w / 2 / n) | 1, 3)) for n in (48, 19)]             # what hint() compares, in the half-size picture
@@ -54,18 +54,23 @@ class View:
         return cv2.warpPerspective(old, np.linalg.inv(HALF) @ H @ HALF if small else H, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
 
     def ground(self, k, small=False):
-        """What shows ground nearer than about 5 m with this tilt."""
+        """What shows ground nearer than `far` with this tilt."""
         w, h = (v >> small for v in self.size)
         a, b, c = ((turn(k[4], k[5]) @ self.ray)[2] @ (HALF if small else np.eye(3)))
-        return a * np.arange(w) + b * np.arange(h)[:, None] + c < -0.05
+        return a * np.arange(w) + b * np.arange(h)[:, None] + c < self.low
+
+    def ready(self, im):
+        """What line_up needs of a grey picture, for one that is used more than once: light and contrast evened, half size (exact, then as a picture) and full size."""
+        half = even(cv2.resize(im, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA), 1.5)
+        return half, *(np.clip(v * 40 + 128, 0, 255).astype(np.uint8) for v in (half, even(im, 1.0)))
 
     def line_up(self, now, old, guess, least=25):
-        """now, old: grey uint8, guess: k as odometry and the last tilt have it -> (k, how alike both pictures then are: 1 = the same), or (None, 0.0).
-        First at half size with large windows, so that it works in the noise of dusk too, then sharp."""
+        """now, old: grey uint8 (or ready()), guess: k as odometry and the last tilt have it -> (k, how alike both pictures then are: 1 = the same), or
+        (None, 0.0). First at half size with large windows, so that it works in the noise of dusk too, then sharp."""
         k0 = np.asarray(guess, float)
-        k, half = None, [even(cv2.resize(v, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA), 1.5) for v in (now, old)]
+        k, (now, old) = None, (v if isinstance(v, tuple) else self.ready(v) for v in (now, old))
         for small, win, near in ((True, (25, 15), 0.75), (False, (21, 15), 0.7)):
-            a, b = (np.clip(v * 40 + 128, 0, 255).astype(np.uint8) for v in (half if small else (even(now, 1.0), even(old, 1.0))))
+            a, b = (v[1 if small else 2] for v in (now, old))
             start, how = k0 if k is None else k, dict(winSize=win, maxLevel=2 if small else 1, criteria=(3, 12, 0.02))
             pts = cv2.goodFeaturesToTrack(a, 200, 0.01, self.size[0] // (100 if small else 50), mask=self.ground(start, small).astype(np.uint8), blockSize=3 if small else 7)
             if pts is None or len(pts) < least:
@@ -79,7 +84,7 @@ class View:
             k = self._fit(*((v[ok, 0] * 2 + 0.5 if small else v[ok, 0]) for v in (pts, q)), start, k0)
         if k is None:
             return None, 0.0
-        a, b = half[0], self.laid(half[1], k, small=True)
+        a, b = now[0], self.laid(old[0], k, small=True)
         m = self.ground(k, True) & (self.laid(np.ones_like(a), k, small=True) > 0.99)
         return k, float(np.corrcoef(a[m], b[m])[0, 1]) if m.sum() > m.size / 8 else 0.0
 
@@ -105,10 +110,11 @@ class View:
             e = np.hypot(*r.reshape(2, -1))
             far = max(1.5 * 1.48 * np.median(e), 0.2)
             w = np.tile(1 / (1 + (e / far) ** 2) ** 2, 2) / far ** 2
-            d = np.linalg.solve((J.T * w) @ J + np.diag(1 / SURE ** 2), -(J.T * w) @ r - (k - k0) / SURE ** 2)
+            d = np.linalg.solve((J.T * w) @ J + np.diag(1 / self.sure ** 2), -(J.T * w) @ r - (k - k0) / self.sure ** 2)
             k = k + d
             if np.abs(d).max() < 1e-5:
                 break
+        self.agree = int((e < 1.0).sum()), float((e < 1.0).mean())              # points that move as the ground does: how many, what share
         return k
 
     def hint(self, now, old, k):

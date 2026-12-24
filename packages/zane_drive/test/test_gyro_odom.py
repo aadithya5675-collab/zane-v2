@@ -152,3 +152,85 @@ def test_landmarks_steady_the_position_when_the_rims_move():
             got = odo.update(scan(x, y, th, size=max(0.15 + tilt, 0.03), step=0.5), th, 200.0 if v else 0.0, 0.077)
             err.append(math.hypot(got[0] - x, got[1] - y))
     assert np.mean(err[330:]) < 0.75 * np.mean(err[:330]), (np.mean(err[:330]), np.mean(err[330:]))
+
+
+def steps(odo, us, v, n, say, share=1.0, t=0.0, x=0.0):
+    """n scans without an echo, 1 m ahead in all; the camera (share: how much of the way it reads) says every fifth scan how far it went, 0.3 s late."""
+    past = []
+    for i in range(n):
+        t, x = t + 0.077, x + v * 0.077
+        got = odo.update(np.zeros((0, 2)), 0.0, us, 0.077, t)
+        past.append((t, x))
+        if say and i >= 9 and i % 5 == 0:
+            (t0, x0), (t1, x1) = past[i - 9], past[i - 4]
+            assert odo.camera(t0, t1, share * (x1 - x0), 0.0)
+    return got, x
+
+
+def test_the_camera_measures_the_way_where_the_lidar_sees_nothing():
+    for v in (0.28, 0.12):                                                       # as fast as this power usually takes it, and in deep sand
+        blind, seeing = GyroOdom(), GyroOdom()
+        for o in (blind, seeing):
+            o.update(scan(0, 0, 0), 0.0, 0.0, 0.077)
+        got, x = steps(blind, 180.0, v, 90, False)
+        assert blind.lost_s > blind.max_lost_s and (v == 0.28 or abs(got[0] - x) > 0.5)
+        got, x = steps(seeing, 180.0, v, 90, True)
+        assert abs(got[0] - x) < 0.04 and seeing.lost_s < 1.0, (v, got, x)       # it goes on all the time, and is right
+
+
+def test_what_the_camera_cannot_have_seen_is_not_believed():
+    odo = GyroOdom()
+    odo.update(scan(0, 0, 0), 0.0, 0.0, 0.077)
+    got, x = steps(odo, 180.0, 0.28, 40, False)
+    t = odo.track[-1][0]
+    for wrong in ((t - 0.5, t - 0.1, 0.6, 0.0), (t - 0.5, t - 0.1, -0.1, 0.0), (t - 0.5, t - 0.1, 0.1, 0.1),       # too far for the motors, backwards, sideways
+                  (t - 9.0, t - 0.1, 0.1, 0.0), (t + 1.0, t + 1.5, 0.1, 0.0)):                                     # older than the track; not yet
+        assert not odo.camera(*wrong)
+    assert odo.xy[0] == got[0]
+    got, _ = steps(odo, 0.0, 0.0, 40, False, t=t)                                # standing: its noise does not move the position
+    t = odo.track[-1][0]
+    assert not odo.camera(t - 1.0, t - 0.2, 0.004, 0.003) and tuple(odo.xy) == got[:2]
+
+
+def test_the_camera_and_the_lidar_share_the_way():
+    odo = GyroOdom(walls=True, cam_share=0.5)
+    odo.update(scan(0, 0, 0), 0.0, 0.0, 0.077, 0.0)
+    x = 0.0
+    for i in range(1, 60):
+        x += 0.45 * 0.077
+        got = odo.update(scan(x, 0, 0), 0.0, 230.0, 0.077, i * 0.077)
+        if i > 12 and i % 5 == 0:                                                # a lens believed too low reads 10 % too little
+            assert odo.camera((i - 9) * 0.077, (i - 4) * 0.077, 0.9 * 5 * 0.45 * 0.077, 0.0)
+    assert 0.90 < got[0] / x < 0.99 and odo.matched, (got, x)
+
+
+def test_pictures_compared_with_the_same_earlier_one_count_once():
+    odo = GyroOdom(walls=True, cam_share=0.5)
+    for i in range(30):
+        odo.update(scan(i * 0.02, 0, 0), 0.0, 180.0 * (i > 0), 0.077, i * 0.077)
+    t0, own = odo.track[8][0], [np.hypot(*(odo.track[i][1:3] - odo.track[8][1:3])) for i in (12, 17, 22)]
+    for i in (12, 17, 22):
+        assert odo.camera(t0, odo.track[i][0], (i - 8) * 0.016, 0.0)             # a fifth too little each time
+    way = np.hypot(*(odo.track[22][1:3] - odo.track[8][1:3]))
+    assert abs(way - (own[2] + 14 * 0.016) / 2) < 0.002, (way, own)              # half and half, not the camera's
+
+
+def test_a_turn_on_the_spot_is_not_a_drive():
+    odo = GyroOdom()
+    odo.update(scan(0, 0, 0), 0.0, 0.0, 0.077)
+    got, _ = steps(odo, 180.0, 0.28, 40, True)                                   # the lidar sees nothing, the camera has just measured 0.28 m/s
+    t = odo.track[-1][0]
+    for i in range(1, 21):
+        x, y, _ = odo.update(np.zeros((0, 2)), i * 0.08, 0.0, 0.077, t + i * 0.077)
+    round_it = np.array([-0.12 * (math.cos(1.6) - 1), -0.12 * math.sin(1.6)]) * -1
+    assert np.hypot(*(np.array([x, y]) - got[:2] - round_it)) < 0.09, (x - got[0], y - got[1], round_it)
+
+
+def test_the_camera_sees_that_it_is_stuck():
+    odo = GyroOdom()
+    odo.update(scan(0, 0, 0), 0.0, 0.0, 0.077)
+    got, _ = steps(odo, 180.0, 0.28, 6, False)
+    assert not odo.seen() and odo.lost_s > 0                                     # no camera yet: a guess
+    before, _ = steps(odo, 180.0, 0.0, 30, True, t=odo.track[-1][0], x=odo.xy[0])
+    after, _ = steps(odo, 180.0, 0.0, 30, True, t=odo.track[-1][0], x=odo.xy[0])
+    assert odo.seen() and abs(after[0] - before[0]) < 0.01                       # measured: full power and it does not move

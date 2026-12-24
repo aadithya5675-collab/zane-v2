@@ -43,9 +43,11 @@ import numpy as np  # noqa: E402
 import rclpy  # noqa: E402
 from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
-from std_msgs.msg import Float32MultiArray, String  # noqa: E402
+from std_msgs.msg import Float32, Float32MultiArray, Float64MultiArray, String  # noqa: E402
 
 from zane_drive import cam_detect, hazard_map, parallax  # noqa: E402
+from zane_drive.cam_odom import CamOdom, half  # noqa: E402
+from zane_drive.gyro_odom import add_yaw, heading_at  # noqa: E402
 
 cv2.setNumThreads(1)
 DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the real tilt DA3's
@@ -89,6 +91,7 @@ class CameraHazards(Node):
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
              'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'front_ttl': 1.5, 'blocked_max_s': 3.0,
              'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True,
+             'fusion': False,                                  # measure the way driven too (cam_odom.py), for gyro_odom
              'own_tilt': True, 'map_ttl': 60.0,               # only with the fine-tuned model: tilt read from every picture; s a crater or rock stays
              'pair_m': 0.22, 'bare_votes': [0.3, 0.25, 0.15, 0.05, 0.0], 'bare_side': 0.62, 'pit_sure': 0.035}          # what bare ground takes off the map, by distance (hazard_map.BARE) and to the side
         for k, v in p.items():
@@ -156,6 +159,11 @@ class CameraHazards(Node):
         threading.Thread(target=self._read_camera, daemon=True).start()
         threading.Thread(target=self._work, daemon=True).start()
         threading.Thread(target=self._save, daemon=True).start()
+        if c['fusion']:
+            self.yaw = collections.deque(maxlen=40)              # (t, unwrapped yaw)
+            self.create_subscription(Float32, 'stm/yaw', lambda m: add_yaw(self.yaw, time.time(), float(m.data)), 20)
+            self.motion_pub = self.create_publisher(Float64MultiArray, 'camera/motion', 10)
+            threading.Thread(target=self._measure, daemon=True).start()
         if c['overlay_port']:
             threading.Thread(target=self._serve, daemon=True).start()
         self.get_logger().info(f"camera_hazards: {os.path.basename(c['model'])} {c['width']}x{c['height']}, "
@@ -236,6 +244,30 @@ class CameraHazards(Node):
                 self.state, self.reason = 'invalid', f'worker error: {e}'
                 self.get_logger().error(f'camera worker: {e}', throttle_duration_sec=2.0)
                 time.sleep(0.2)
+
+    def _measure(self):
+        """The way driven: /camera/motion = from when, until when (s), how far (m, in the directions the gyro counts from). Every second picture is enough
+        (its accuracy was measured with 2.5 a second) and leaves the processor to the depth network."""
+        o, done, said, n, good, busy = CamOdom(self.cfg['cam_h'], (self.cfg['cam_x'], 0.0), self.cfg['pitch_deg']), 0.0, time.time(), 0, 0, 0.0
+        while rclpy.ok():
+            fr, yaw = self.frame, list(self.yaw)
+            if fr is None or fr[1] - done < 0.3 or len(yaw) < 2 or yaw[-1][0] < fr[1]:
+                time.sleep(0.01)
+                continue
+            done, start = fr[1], time.thread_time()
+            if o.why and self.tilts:
+                o.tilt = self.tilt                               # until its own is right: what the depth network reads
+            try:
+                way = o.update(done, half(fr[0]), heading_at(yaw, done))
+            except Exception as e:  # noqa: BLE001  (a broken picture)
+                way, o.ref = None, None
+                self.get_logger().warn(f'camera way: {e}', throttle_duration_sec=5.0)
+            if way:
+                self.motion_pub.publish(Float64MultiArray(data=[float(v) for v in way]))
+            n, good, busy = n + 1, good + bool(way), busy + time.thread_time() - start
+            if time.time() - said > 5.0:
+                self.get_logger().info(f'camera way: {good} of {n} pictures measured, {1000 * busy / n:.0f} ms each {o.why}')
+                said, n, good, busy = time.time(), 0, 0, 0.0
 
     def _ground(self, raw):
         """The plane of the sand. Right in front of a heap its slope fills the view and wins (craters metres deep behind it): a plane more than 6 deg

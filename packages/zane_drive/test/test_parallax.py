@@ -10,7 +10,7 @@ rng = np.random.default_rng(0)
 SAND = sum(cv2.resize(rng.normal(0, 1, (n, n)).astype(np.float32), (1500, 1500), interpolation=cv2.INTER_CUBIC) * a for n, a in ((60, 1.0), (200, 1.0), (700, 1.2)))   # 6 x 6 m
 
 
-def picture(place, tilt, hollow=0.0, noise=1.0):
+def picture(place, tilt, hollow=0.0, noise=1.0, V=V):
     """Sand as seen from a camera 24 cm up at place (x, y, turned left), with a disc 40 cm wide 0.8 m ahead of the origin that lies `hollow` lower."""
     x0, y0, yaw = place
     u, v = np.meshgrid(np.arange(V.size[0]), np.arange(V.size[1]))

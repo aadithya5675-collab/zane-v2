@@ -68,11 +68,11 @@ def arena(rng):
                 break
     more = [(rng.uniform(0, W), rng.uniform(0, H), rng.uniform(0.2, 0.5), rng.uniform(190, 260)) for _ in range(3)]
     soft = soft + more if SOFT else [(0, 0, 0, 0)]
-    for k in range(LOW):                              # by turns: a block or rock under the scan plane, a crater
+    for k in range(LOW):                              # by turns (LOW_KIND): r a block or rock under the scan plane, c a crater
         for _ in range(200):
             x, y = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6)
             if math.hypot(x - 1.2, y - H / 2) > 1.4 and all(math.hypot(x - a, y - b) > c + 1.0 for a, b, c, _ in obs):
-                obs.append((x, y, rng.uniform(0.06, 0.15), rng.uniform(0.08, 0.18)) if k % 2 == 0 else (x, y, rng.uniform(0.15, 0.25), -0.1))
+                obs.append((x, y, rng.uniform(0.06, 0.15), rng.uniform(0.08, 0.18)) if LOW_KIND[k % len(LOW_KIND)] == 'r' else (x, y, rng.uniform(0.15, 0.25), -0.1))
                 break
     # power to break loose, a smooth map with 0.5 m cells
     return np.array(obs), np.array(soft), np.clip(rng.normal(*NEED, (int(H * 2) + 2, int(W * 2) + 2)), 70, 215)
@@ -185,8 +185,44 @@ def scan(obs, x, y, th, pitch, roll, rng, drop, sand=None):
     hit = (t > 0) & (d2 < r2)
     d = np.where(hit, t - np.sqrt(np.maximum(r2 - d2, 0)), np.inf)
     d = np.where(LZ + slope[:, None] * np.where(hit, d, 0) > obs[:, 3], np.inf, d).min(axis=1)
-    r = np.minimum(np.minimum(best, d), ground) + rng.normal(0, 0.012, len(BEAMS))
+    r = np.minimum(np.minimum(best, d), ground)
+    if SUN:
+        lit = np.where(tx < ty, -np.sign(ux) * math.cos(sun['at']), -np.sign(uy) * math.sin(sun['at']))                 # how squarely the sun stands on what the beam hits
+        k = np.argmin(np.where(hit, np.abs(t - r[:, None]), np.inf), axis=1)
+        own = np.column_stack((lx + np.minimum(r, 9.0) * ux, ly + np.minimum(r, 9.0) * uy)) - obs[k, :2]
+        lit = np.where(d <= np.minimum(best, ground), own @ (math.cos(sun['at']), math.sin(sun['at'])) / np.maximum(np.hypot(*own.T), 1e-3), lit)
+        reach = (SUN_REACH[1] - (SUN_REACH[1] - SUN_REACH[0]) * np.clip(lit * 3, 0, 1)) * np.where(best < d, 2, 1)
+        drop = np.where(ground < np.minimum(best, d), 1.0, 1 - 0.7 * np.clip(2 * (1 - r / reach), 0, 1))
+    r = r + rng.normal(0, 0.012, len(BEAMS))
     return np.where((r < 8.0) & (rng.random(len(BEAMS)) > drop) & FREE, r, np.inf)
+
+
+class Mouse:
+    """The way driven as cam_odom.py measures it on the sand (FUSE=1), arriving MOUSE_LATE s after the picture. What it is off by: 1 cm ahead and 2 mm to the side a step
+    (drawn drives), 6 % that change within a metre (the relief of the sand, laid out as in dunes()), 3 % all the way (height of the lens); a fifth of the
+    pictures give nothing, for 2 s now and then none does."""
+    def __init__(self, rng):
+        self.rng, self.next, self.wait, self.ref, self.lens, self.wave, self.none = rng, 100.0, [], None, rng.normal(1, MOUSE[0]), 0.0, 0.0
+
+    def step(self, t, x, y, th, yaw):
+        """-> what arrives now: (t0, t1, dx, dy) in the directions the gyro counts from"""
+        if t >= self.next:
+            self.next, now = t + 0.4, (t, x, y, th, yaw)
+            if self.rng.random() < 0.4 / 40:
+                self.none = t + 2.0
+            if self.ref is None or t < self.none or self.rng.random() < MOUSE[3] or abs(th - self.ref[3]) > 0.3 or t - self.ref[0] > 2.5:
+                self.ref = now
+            else:
+                t0, x0, y0, th0, yaw0 = self.ref
+                a, w = (th + th0) / 2, (yaw + yaw0) / 2
+                ahead, left = math.cos(a) * (x - x0) + math.sin(a) * (y - y0), -math.sin(a) * (x - x0) + math.cos(a) * (y - y0)
+                go = math.hypot(ahead, left)
+                wave = self.wave * math.exp(-go) + MOUSE[1] * math.sqrt(1 - math.exp(-2 * go)) * self.rng.normal()
+                ahead, left = ahead * (self.lens + wave) + self.rng.normal(0, MOUSE[2]) * min(go / 0.05, 1), left * self.lens + self.rng.normal(0, 0.002)
+                self.wait.append((t + MOUSE_LATE, (t0, t, math.cos(w) * ahead - math.sin(w) * left, math.sin(w) * ahead + math.cos(w) * left)))
+                if go > 0.15 or abs(th - th0) > 0.14 or t - t0 > 1.5:
+                    self.ref, self.wave = now, wave
+        return [self.wait.pop(0)[1] for _ in range(sum(q[0] <= t for q in self.wait))]
 
 
 class Camera:
@@ -272,7 +308,8 @@ def run(args):
         rng = np.random.default_rng(seed)
         obs, soft, field = arena(rng)
         odo, scale, drift = GyroOdom(walls=ODO_WALLS, **ODO), rng.normal(1, 0.005), rng.normal(0, 0.0005)      # gyro: 0.5 % scale, 0.03 deg/s drift
-        cam = Camera(np.random.default_rng(seed + 10 ** 6), obs)
+        cam, mouse = Camera(np.random.default_rng(seed + 10 ** 6), obs), Mouse(np.random.default_rng(seed + 4 * 10 ** 6)) if FUSE else None
+        sun['at'] = np.random.default_rng(seed + 5 * 10 ** 6).uniform(-math.pi, math.pi)
         x, y, th, t = 1.2, H / 2, 0.0 if route else rng.uniform(-0.6, 0.6), 100.0
         while ANYWHERE:
             x, y, th = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6), rng.uniform(-math.pi, math.pi)
@@ -300,8 +337,14 @@ def run(args):
         tf = NS(transform=NS(translation=NS(x=0.0, y=LY, z=LZ), rotation=NS(x=0.0, y=math.sin(MOUNT / 2), z=0.0, w=math.cos(MOUNT / 2))))
         n.tf = NS(lookup_transform=lambda *a, **k: tf)
         n.stm_mode = 'A'
+        buck = NS(cmd='', t=0.0)                                 # the STM32's routine: excavate backs up 3 s at 95 and 9 s at 150 us, 14 s in all; dump 10.5 s standing
+
+        def bucket(m):
+            buck.cmd, buck.t = m.data, clock.t
+            S['spots'].append((m.data, x - x0, y - y0, math.degrees(th - th0), ox, oy))
+        n.bucket_pub = NS(publish=bucket)
         pits, bad = set(), Faults(np.random.default_rng(seed + 2 * 10 ** 6))
-        S = dict(void=0, flips=0, held=0, dist=0.0, contacts=0, low=0, stuck=0.0, turns=0, near=0, vanish=0, rush=0.0, touching=False, push=0.0, power=0.0, silent=0.0, slow_t=0.0, slow_still=0.0, fast_t=0.0, fast_still=0.0, odo=0.0, goal=0, end=np.nan, time=secs, spot=0.0, close=0.0)
+        S = dict(void=0, flips=0, held=0, dist=0.0, contacts=0, low=0, stuck=0.0, turns=0, near=0, vanish=0, rush=0.0, touching=False, push=0.0, power=0.0, silent=0.0, slow_t=0.0, slow_still=0.0, fast_t=0.0, fast_still=0.0, odo=0.0, goal=0, end=np.nan, time=secs, spot=0.0, close=0.0, spots=[])
         here = x, y, clock.t                                    # since when within 0.3 m of this place
         us, braking = 0.0, False
         prev_d, last_real, swung = np.inf, 0.0, (0.0, -9.0, -9.0)
@@ -344,12 +387,14 @@ def run(args):
             n._on_pulses(Int32MultiArray(data=p))
             near = np.isfinite(r) & (r > 0.3)
             q = np.column_stack((r[near] * np.cos(BEAMS[near]), LY + r[near] * np.sin(BEAMS[near])))
-            ox, oy, oh = odo.update(q, yaw, us, DT)
+            for way in mouse.step(clock.t, x, y, th, yaw) if mouse else ():
+                odo.camera(*way)
+            ox, oy, oh = odo.update(q, yaw, us, DT, clock.t)
             if bad.on('jump', clock.t):
                 bad.off += bad.on('jump', clock.t) * np.array((math.cos(bad.way), math.sin(bad.way)))
             ox, oy = (ox, oy) + bad.off
             if odo.lost_s <= odo.max_lost_s and not odo.fault:
-                n._on_odom(NS(pose=NS(pose=NS(position=NS(x=ox, y=oy), orientation=NS(x=0.0, y=0.0, z=math.sin(oh / 2), w=math.cos(oh / 2))), covariance=[odo.lost_s])))
+                n._on_odom(NS(pose=NS(pose=NS(position=NS(x=ox, y=oy), orientation=NS(x=0.0, y=0.0, z=math.sin(oh / 2), w=math.cos(oh / 2))), covariance=[0.0 if odo.seen() else odo.lost_s])))
             else:
                 S['silent'] += DT
             if n.cfg['use_camera']:
@@ -398,6 +443,13 @@ def run(args):
                     if bad.rng.random() >= bad.on('mute', clock.t):
                         n._on_turn_done(Float32MultiArray(data=[float(turn.asked), float(turn.asked - turn.left), float(not over)]))
                 continue
+            if buck.cmd:
+                e = clock.t - buck.t
+                if e > (14.0 if buck.cmd == 'EXCAVATE' else 10.5):
+                    name, buck.cmd, out.v = buck.cmd, '', 0.0
+                    n._on_bucket_done(NS(data=name + ' OK'))
+                else:
+                    out.v = -(95.0 if e < 4.0 else 150.0) / US_PER_MPS if buck.cmd == 'EXCAVATE' and 1.0 < e < 13.0 else 0.0
             # collision monitor (approach): slow so that contact with a point it sees now is at least 0.8 s away
             us = out.v * US_PER_MPS * (clock.t - bad.last < 0.5)                   # (stm_bridge, cmd_timeout_s)
             brake = min(1.0, max(d, 0.0) / 0.8 / max(out.v, 1e-6)) if us > 0 and np.isfinite(d) else 1.0       # it believes /cmd_vel: planner units, 205 us = 0.17 m/s
@@ -450,9 +502,12 @@ def run(args):
         rclpy.shutdown()
 
 
+SUN, SUN_REACH, sun = int(os.environ.get('SUN', 0)), [float(v) for v in os.environ.get('SUN_REACH', '1.0,3.5').split(',')], {}          # open sun: m from which a lit and a shaded boulder still
+#   come back, walls from twice as far (yard, 17 December 2026: a trunk and a board at 1 m hardly, white shaded walls up to 7.5 m; per scan 25-150 echoes of 1080, none at all in 0-5 %)
+FUSE, MOUSE, MOUSE_LATE = int(os.environ.get('FUSE', 0)), [float(v) for v in os.environ.get('MOUSE', '0.03,0.06,0.01,0.2').split(',')], float(os.environ.get('MOUSE_LATE', 0.25))
 PITCH_SD = float(os.environ.get('PITCH_SD', 2.4))                 # deg, each of the fast and the slow part
 TRACE = bool(os.environ.get('TRACE'))
-POSTS, LOW = int(os.environ.get('POSTS', 4)), int(os.environ.get('LOW', 0))
+POSTS, LOW, LOW_KIND = int(os.environ.get('POSTS', 4)), int(os.environ.get('LOW', 0)), os.environ.get('LOW_KIND', 'rc')
 DROP = [float(v) for v in os.environ.get('DROP', '0.2,0.5').split(',')]                    # share of beams that give nothing, on top of open ground
 SOFT, ODO_WALLS = int(os.environ.get('SOFT', 1)), bool(int(os.environ.get('ODO_WALLS', 0)))      # soft places; may gyro_odom use the walls?
 ODO = {k: float(v) if '.' in v else int(v) for k, v in (q.split('=') for q in os.environ.get('ODO', '').split(',') if q)}         # gyro_odom's settings, e.g. min_pts=8
