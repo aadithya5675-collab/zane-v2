@@ -33,7 +33,13 @@ The command only writes down what the next run does. The rover drives when CH6 g
 
    One obstacle 1 m ahead, one 2 m ahead. Then the same with a board held over the lidar so that its head is in the shade.
 4. **CH6 out of AUTO**, then `sudo systemctl start zane-run`.
-5. **First drive: 4 m straight on open sand**, nobody near, one person at the transmitter: `bash ~/zane-v2/bench/arena_test.sh 4 '4,0'`. Measure the way with a tape.
+5. **Processor check** (still motors off, after the first run with the camera): `vcgencmd get_throttled` must say `0x0`. With fusion the Pi has one more busy program, and its load has not been measured yet.
+6. **First drive: 4 m straight on open sand**, nobody near, one person at the transmitter. Measure the way with a tape, once with each:
+
+       bash ~/zane-v2/bench/arena_test.sh 1 '4,0'
+       bash ~/zane-v2/bench/arena_test.sh 4 '4,0'
+
+   Good: 3.6 to 4.4 m by tape. If only the second one is wrong, the height of the camera lens is set wrong: 1 cm too much or too little makes about 4 %. It goes into `~/.zane/cam_tune.json` as `h`.
 
 ## The lidar in the sun
 
@@ -52,6 +58,10 @@ If another mode sees more in step 3, use it like this:
 - 11 m free ahead of the start and 6 m to the side for the long way. About 9 m by 5 m for the short one.
 - About 1 m free around the points where it digs and dumps: the turn before the bucket does not look at obstacles.
 - Nobody inside while it drives by itself.
+
+## Was the fusion really on in test 4?
+
+The log has to show `camera way: 11 of 12 pictures measured, ... ms each` every 5 s, and more than half of the pictures must be measured while it drives. If the line is missing or says 0, test 4 was only test 3.
 
 ## After each run, write down
 
@@ -76,10 +86,10 @@ Then copy the recordings before the battery goes. Every run is in `~/bags/run_<d
 | Test | Good light: clean / arrived | Sun: clean / arrived | Sun: dig spot off, typical / worst |
 |---|---|---|---|
 | 1 | 90 % / 100 % | 88 % / 80 % | 54 cm / 4.5 m |
+| 2 | 90 % / 100 % | 95 % / 85 % | 51 cm / 8.3 m |
 | 3 | 75 % / 95 % | 88 % / 82 % | 58 cm / 8.3 m |
 | 4 | 90 % / 100 % (10 drives) | 82 % / 78 % | 38 cm / 1.2 m |
 
 - In good light the fusion makes no difference. In the sun it stops the large misses. It does not make the rover touch less, and it does not help it to arrive more often.
-- Most drives that did not arrive ended with `the lidar sees nothing at all`. In the harsher sun setting that happened in nearly every drive.
-- Test 2 was not simulated on its own.
+- All but one of the drives in the sun that did not arrive ended with `the lidar sees nothing at all`. In the harsher sun setting that happened in nearly every drive, with or without fusion.
 - Real sand, real craters and the time the Pi needs for the fusion are still open. The log line `camera way: ... ms each` shows that time.
