@@ -1,7 +1,7 @@
 # Sand arena: why it got confused on 2026-12-22, and what was changed (2026-12-24)
 
 Everything here is switched on by `run.launch.py arena:=true` (`packages/zane_drive/config/forward_avoid_arena.yaml`). Without it the driver gives the
-same command as before in every one of 11,120 replayed steps (floor, floor with camera, floor route, sand with yesterday's settings).
+same command as before in every one of 11,276 replayed steps (floor, floor with camera, floor route, sand with yesterday's settings).
 
 ## Why it travelled well in the room and badly in the arena
 
@@ -44,76 +44,68 @@ round what the camera sees, a price per turn, driving slower, a wider least widt
 - The committed package ran through 174203 in ROS without an error, an earlier state of it through 171238 and 174038 too.
 
 ## In simulated arenas (`bench/arena_sim.py`)
-The real driver and `gyro_odom`, uneven sand, rocking as measured (1.7 deg), rocks 15-40 cm high, a turning centre that wanders. The sand was fitted to the
-table of point 4. **None of this has been driven yet.** About 3 of 48 runs is chance.
+The real driver, planner, position and camera map run on simulated scans and a simulated camera that misses craters and stones as often as the real network does on
+drawn pictures (but reports too few false craters, see the second table). Sand fitted to the arena runs (point 4), rocking 1.7 deg, waves of 8 cm, the lidar 27 cm high and level as it is mounted. Every row is on arenas that were
+never used to choose a setting. 10 x 7 m: 5 rocks 15-40 cm high, 2 heaps, 4 thin posts, and 3 low stones and 3 craters that only the camera can see; three waypoints, about 13 m, 240 s at most.
+**Nothing of this has been driven yet.**
 
-Routes of about 13 m with three waypoints and at least 360 deg of turns, 180 s at most, lidar 22 cm high and 2 deg nose-down unless it says otherwise:
+![one arena, three versions](arena_paths_2026-12-24.png)
 
-| | routes | no contact | arrived | time | turns | longest on one spot (median / 90 % / worst) |
-|---|---|---|---|---|---|---|
-| final settings | 96 | 86 | 96 | 76 s | 13.3 | 7 / 12 / 20 s |
-| yesterday's settings | 96 | 20 | 48 | 112 s | 29.1 | 51 / 146 / 180 s |
-| final, lidar 27 cm level (as now) | 96 | 70 | 96 | 65 s | 9.9 | 7 / 12 / 67 s |
-| final, heavier sand (0.0028 m/s per us from 110 us) | 96 | 82 | 91 | 92 s | 15.0 | 8 / 13 / 17 s |
-| final, rougher sand (waves 11 cm) | 96 | 83 | 65 | 118 s | 33.8 | 10 / 15 / 22 s |
-| final, lighter sand (0.0045 from 95 us) | 96 | 86 | 96 | 65 s | 12.5 | 6 / 11 / 17 s |
-| final, nearly empty 9x5 m arena | 96 | 90 | 96 | 64 s | 9.3 | 7 / 9 / 18 s |
-| room floor, indoor settings | 96 | 16 | 41 | 83 s | 25.9 | 75 / 158 / 177 s |
+One arena, three versions: 22 December not finished after 240 s (8 m, 40 turns), 23 December 120 s (19 m, 29 turns), 24 December 73 s (15 m, 13 turns).
 
-"Arrived" allows for passing within 0.5 m of a waypoint, or 0.8 m if something stands on it: the end was 44 cm off (median), 120 cm at worst. Yesterday's settings do not have that
-rule, and they were given the new position tracker, not yalio. The last row says that the indoor settings are no better in such a full arena: the room was easier.
-**Weak point: much rougher sand** (waves of 11 cm instead of 8): a third does not arrive in time.
+Clean: no rock or stone touched and no wheel more than 3 cm past the rim of a crater.
 
-No route, just drive and avoid, 60 s:
+| | routes | clean | arrived | time | rocks touched | low rocks touched | craters driven into | turns | driven |
+|---|---|---|---|---|---|---|---|---|---|
+| this version | 144 | 87 % (±3) | 99 % | 86 s | 0.01 | 0.04 | 0.08 | 10.8 | 17.7 m |
+| version of 23 December | 144 | 67 % (±4) | 86 % | 139 s | 0.03 | 0.16 | 0.17 | 20.0 | 24.1 m |
+| version of 22 December | 72 | 4 % (±2) | 17 % | 221 s | 0.89 | 0.61 | 0.25 | 24.3 | 8.6 m |
+| only part of a crater on the map | 72 | 88 % (±4) | 100 % | 80 s | 0.01 | 0.04 | 0.07 | 9.2 | 16.6 m |
+| four times as many false craters | 36 | 94 % (±4) | 100 % | 84 s | 0.00 | 0.03 | 0.03 | 10.2 | 17.5 m |
+| ten times as many false craters | 36 | 81 % (±7) | 100 % | 97 s | 0.03 | 0.14 | 0.08 | 14.5 | 19.5 m |
+| turns round a point 20 cm behind, not told | 14 | 57 % (±13) | 100 % | 76 s | 0.00 | 0.29 | 0.14 | 7.1 | 16.3 m |
+| rough sand, version of 23 December | 36 | 58 % (±8) | 78 % | 150 s | 0.08 | 0.19 | 0.28 | 20.8 | 26.0 m |
+| arena as in the rulebook, 9x5 m | 72 | 83 % (±4) | 100 % | 86 s | 0.00 | 0.11 | 0.10 | 10.5 | 17.2 m |
+| the same, without landmarks | 72 | 81 % (±5) | 100 % | 86 s | 0.01 | 0.11 | 0.08 | 11.5 | 17.1 m |
+| the same, version of 23 December | 36 | 69 % (±8) | 86 % | 125 s | 0.03 | 0.11 | 0.19 | 14.8 | 22.3 m |
+| the same, version of 22 December | 24 | 0 % (±0) | 29 % | 189 s | 0.96 | 0.83 | 0.42 | 12.7 | 9.0 m |
 
-| | runs | no contact | driven | turns | powered but not moving | longest on one spot |
-|---|---|---|---|---|---|---|
-| final settings | 120 | 117 | 15.5 m | 8.1 | 0.5 s | 5 / 8 / 12 s |
-| yesterday's settings | 120 | 57 | 11.6 m | 4.9 | 3.5 s | 10 / 35 / 56 s |
+**With a camera that also makes the real one's false craters** (`EYES=shape`, `bench/arena_shape.py`: the true shape of the sand, blurred as the network's answers are, goes through the
+rover's own camera program). 8.3 x 6.6 m, fewer things than above. This version of the driver in every row, only the crater rule differs:
 
-What still touches: rocks 20-24 cm high, at or just under the scan plane, mostly while it turns beside them.
+| | routes | clean | arrived | time | rocks touched | low rocks touched | craters driven into | turns | driven |
+|---|---|---|---|---|---|---|---|---|---|
+| sand as in the arena, old crater rule | 10 | 100 % (±0) | 100 % | 104 s | 0.00 | 0.00 | 0.00 | 15.9 | 20.8 m |
+| the same, **new rule** | 10 | 100 % (±0) | 100 % | 77 s | 0.00 | 0.00 | 0.00 | 9.1 | 15.8 m |
+| rougher sand, old rule | 18 | 89 % (±7) | 61 % | 178 s | 0.00 | 0.00 | 0.11 | 31.5 | 31.8 m |
+| the same, **new rule** | 18 | 89 % (±7) | 89 % | 119 s | 0.00 | 0.00 | 0.11 | 18.8 | 21.9 m |
+| sand as in the arena, other arenas, old rule | 12 | 83 % (±11) | 83 % | 137 s | 0.00 | 0.00 | 0.17 | 22.8 | 25.7 m |
+| the same, **new rule** | 12 | 75 % (±12) | 100 % | 95 s | 0.00 | 0.08 | 0.17 | 13.7 | 19.4 m |
+
+- The old rule took everything below the ground plane for a crater, also slopes, valleys and wide dips. On rough sand these joined to walls across the arena, and it turned to and fro.
+- All three pairs together, 40 routes each: 38 instead of 31 arrive, 35 instead of 36 are clean. So it gets there more often and faster, and touches things about as often.
+- "Sand as in the arena" has the tilt and relief that the camera measured in the recordings of 2026-12-22; the rougher sand about 1.5 times that. On sand twice as rough (8 cm waves) the new rule did not arrive either
+  (0 of 4 routes in 240 s; the old rule 0 of 4 with drawn pictures and the real network).
+
+- The version of 22 December is the one that drove in the arena (lidar only, 150 us), here even with the new position. Its result fits what was seen: it stands and turns.
+- Until 24 December the simulator took craters for walls. The older tables in the research note are from before that and do not compare with this one.
+- What it still touches (0.01 rocks, 0.04 low rocks and 0.08 craters a route) are mostly shallow craters and low stones the camera had in view and did not report, then things beside it while it turns, about 1 cm deep.
+  Better depth from the camera helps more than anything in the driving: with a perfect camera 88 %, with a perfect position 86 %.
+- Not in the simulator: sinking in, a wheel that slides back into a crater, sunlight on the lidar, people. A wheel in a crater costs nothing afterwards.
+- In the arena of the rulebook the landmarks make the position better (more than 10 cm off after 10 s: 11 instead of 17 %), but the routes are as clean without them.
 
 ## Low rocks and craters: the camera's job
-The lidar cannot see them. Simulated routes with six of them each and at most 240 s; the simulated camera misses some, as the real detector does:
-
-| 96 routes each | no contact with high things | low things hit per route | routes that hit none | arrived | time |
-|---|---|---|---|---|---|
-| no camera | 78 | 3.18 | 18 | 94 | 115 s |
-| camera, rocks as their front line, kept 6 s | 85 | 1.59 | 40 | 87 | 124 s |
-| rocks whole, kept 60 s, the planner knows them | 91 | 1.29 | 46 | 90 | 117 s |
-| **the same and an 8 cm ring round them (final)** | 94 | 0.88 | 55 | 90 | 133 s |
-| 15 cm ring (95 routes) | 86 | 0.94 | 52 | 74 | 140 s |
-
-So 41 of 96 routes still hit a low rock or crater. More than half of those hits are things the camera had not found, most of the rest are turns on the spot beside
-something it saw a while ago. Routes that did not arrive ran out of time.
-
-`docs/CAMERA_TUNING.md` has what the detector itself can do.
+The lidar cannot see them, and rocks up to 27 cm pass under its beam now and then. `docs/CAMERA_TUNING.md` has what the detector itself can do.
+Drawn drives straight at the thing, share on the map 60 / 40 / 20 / 0 cm before the bumper: low rocks 82 / 90 / 92 / 92 % (12 cm and higher 100 %), boulders and heaps 100 %, craters 49 / 69 / 84 / 86 %
+(7 cm and deeper and 30 cm and wider: 72 / 82 / 98 / 98 %). The shallow and narrow ones are missed. **No real crater has been tested yet.**
 
 ## Rules
 Arena walls may not be used for navigation. `gyro_odom` uses only short pieces of contour: of the points on walls 1 % are left in simulated arenas, on average 3 % of
 the points it uses (90 % of the scans: under 13 %). The avoidance still turns away from a wall it sees. Ask the organisers whether that is allowed.
 
 ## Lidar mount
-Realistic sand, contact-free runs without a route (of 55) and with one (of 33):
-
-| Height, tilt | no route | route |
-|---|---|---|
-| 27 cm, level (as now) | 47 | 21 |
-| 27 cm, 2 deg nose-down | 48 | 27 |
-| 22 cm, level | 53 | 27 |
-| 22 cm, 1 deg | 51 | 30 |
-| **22 cm, 2 deg** | 55 | 30 |
-
-Lower would be better, but **the mount stays at 27 cm and level** (operator 2026-12-23: no room to lower or tilt it). Rocks up to about 27 cm then pass under the scan
-plane, so **the camera has to be on**. Final settings on this mount, 96 routes each:
-
-| | no contact with high things | low things hit per route | arrived | time |
-|---|---|---|---|---|
-| camera off | 70 | 0.31 | 96 | 65 s |
-| **camera on** | 87 | 0.05 | 96 | 81 s |
-| camera on, six low rocks and craters more | 79 | 0.62 | 93 | 106 s |
-
-Simulated camera, not driven. Nothing in the lidar's view; a bracket at most 3 cm wide. Measure its angle, position and height again after the rebuild.
+**It stays 27 cm high and level** (operator 2026-12-23: no room to lower or tilt it), so the camera has to be on in the arena. Nothing in the lidar's view; a bracket at most
+3 cm wide. Measure its angle, position and height again after the rebuild.
 
 ## Before and at the first drive
 1. Motors off, after the rebuild: measure the lidar's angle, position and height (four sides against a wall) and the camera's position and tilt. Nothing of the new mechanism may stand

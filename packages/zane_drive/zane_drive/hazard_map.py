@@ -6,8 +6,8 @@ craters()   reads them off the heights of one depth picture. A crater's rim lies
 whole()     a rock from its front, all that is in view: round, as deep as it is wide.
 HazardMap   5 cm cells in the odometry frame. Every frame votes on the cells it sees: hazard +1, bare ground -0.7, or less where it often misses
             one that is there (BARE). A cell counts from `need` votes on, and every hit then leaves it 0.7 above that, so one wrong frame makes no
-            hazard and one blind frame removes none. A crater that reads deeper than `sure` has two votes: of such sightings 158 of 186 are true, of the
-            shallower ones 74 of 167 (bench/cam_approach.py, 2026-12-23).
+            hazard and one blind frame removes none. A crater that reads deeper than `sure` has two votes: with the crater rule of 2026-12-23 158 of 186
+            such sightings were true, of the shallower ones 74 of 167 (bench/cam_approach.py; not counted again since craters must be closed all round).
 things()    the map as a list: what, where, how wide, how deep or high."""
 import math
 

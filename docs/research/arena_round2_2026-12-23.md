@@ -61,6 +61,39 @@ Inside the craters of the training pairs (their true depth is known) the hint sa
 the steep far wall is in view; four of five pixels within -8 to +7 cm. So it can help with the shallow craters, which are the ones the camera misses, and does little for the deep ones,
 which it sees by their looks.
 
+## A loss that forgives small errors less (tried, not taken)
+The present network answers the median, so a crater that is only 30 % likely comes out flat. `ft_craters.py --soft 0.15` counts small errors by their square, which should give a shallow
+hollow instead. 3500 more steps from the present network, same test drives, same thresholds, craters on the map 60/40/20/0 cm before the bumper:
+
+| | present network | with `--soft 0.15` |
+|---|---|---|
+| craters, set 4 (40 drives) | 50/72/88/92 %, 18 stops for nothing in 95 m | 42/68/85/92 %, 17 |
+| craters, set 2 (40 drives) | 52/65/88/92 %, 14 in 93 m | 45/60/82/88 %, 19 |
+| empty sand (40 drives) | 15 in 93 m | 10 |
+
+Not better, so the present loss stays.
+
+## A finer picture and a second view for the network (tried, not taken yet)
+The near ground alone at 504x280 (288 patches instead of 312, each covering 1.5 times less ground), plus the height as it follows from an earlier picture (`parallax.py`) as a
+hint. Trained 6000 steps from the present network on 3860 drawn scenes, 940 real sand photos with a drawn crater, 560 look-alikes and 910 real photos. The hazards are still
+read from its depth picture alone. Judged as the file for the Pi, 40 drives at craters and 40 on empty sand:
+
+| | craters on the map 60/40/20/0 cm before the bumper | stops for nothing beside craters | on empty sand |
+|---|---|---|---|
+| present network, 2.4 pictures/s | 52/65/88/92 % | 14 in 93 m | 15 in 93 m |
+| fine with hint, 1.9 pictures/s | 42/70/82/88 % | 26 | 25 |
+| the same, hollows from 3 cm on | 42/70/80/85 % | 25 | 15 |
+| fine, hint left out, 1.9 pictures/s | 50/65/85/90 % | 17 | 14 |
+
+The hint makes the depth in craters 10 % better on the test pictures (1.41 against 1.55 cm off), but it is too noisy while driving (tilt known to about 1 deg only: 80 % of it
+within -8...+7 cm) and brings stops for nothing. Without it the fine network equals the present one, on 6,300 pictures (the present one has seen 22,000). So the present
+network stays. Worth another try only with some hours of the graphics card: 16,000 fine pictures (about 3 h to draw), no hint.
+
+## Caught between the planner and the driver (known, left as it is)
+In 5 of 360 routes the planner kept choosing a gap that the driver then refused as too tight ('wedged' three times or more; one route did not arrive in 240 s). There a false
+crater stood between a stone and a heap. Remembering the place as blocked for a minute (`wedge_keep`, tried on all 44 routes that had been wedged at least once): 118 s
+instead of 110 (+-5), wedged as often (67 against 66), as many clean. Not taken.
+
 ## Bumps that are none: pushing in soft sand
 With the camera on, the one stronger push was only 240 us. 21 of 27 "blocked, taken for a wall" in 36 routes were open sand, and each cost a detour of 20-30 s for a wall that was
 not there. GPT and agy: two steps, not the full power at once, no run-up, less power as soon as it moves. Now 240, then 290 us (`stuck_steps: 2`): 10 instead of 27, every route
@@ -177,6 +210,26 @@ single cause left to remove. Tried without gain: more room for turns, slower dri
 
   Stones agree. Of craters the network sometimes finds a part only, so there is a row "only part of a crater on the map" in the final table (`CAM_PART=.4,1`).
 - **The turning centre** (12 cm behind base_link) was measured before the rebuild. `bench/turn_centre.py` measures it again from any recordings with turns.
+
+## False craters (24 December)
+- With drawn pictures and the real network in the loop 0 of 4 routes arrived. The position was right (1-8 cm); false craters on broad dips and falling ground joined to walls 2-6 m long.
+  With the true shape of the sand instead of the network's answer the old rule claimed a crater in 82 % of the pictures, so the rule was wrong, not the network.
+- Rules compared on 80 craters, 93 m of empty sand and the 352 arena pictures (`hazard_map.craters`):
+
+| rule | on the map 60/40/20/0 cm before | stops for nothing | arena ground blocked for nothing |
+|---|---|---|---|
+| below the ground plane, 0.025 (old) | 51/69/88/92 | 15 | 4.7 % |
+| only deeper, 0.045 | 31/52/78/84 | 5 | 3.8 % |
+| not wider than 0.8 m and closed at the far end | 50/69/88/92 | 14 | 2.1 % |
+| closed all round, 0.025 | 42/64/76/79 | 3 | 1.0 % |
+| **closed all round, 0.018 (chosen)** | 49/69/84/86 | 8 | 1.1 % |
+| the same, level ground assumed outside the view | 49/68/86/94 | 18 | 1.7 % |
+| closed all round, 0.015 | 55/71/86/89 | 17 | 1.2 %, and a false crater beside a heap |
+
+- The drawn arenas used before were 2-4 times rougher than the real one. Measured the same way (ground ahead: pitch / roll, relief left): real 0.9-1.25 / 1.8-2.6 deg, 0.2-0.3 cm;
+  waves 0.045,1.0,0.010 with 1 deg rocking 2.3 / 2.2 deg, 0.25 cm; waves 0.08,1.0 3.4 / 4.7 deg, 0.7 cm.
+- The price: low rocks 82/90/92/92 instead of 88/95/98/98 %; the old rule caught some under 12 cm as craters.
+- Whole drives with both rules: second table of `docs/ANALYSIS_arena_2026-12-22.md`.
 
 ## Sources
 - Slip checks on Mars after the Purgatory dune: Biesiadecki and Maimone, 2006, https://robotics.jpl.nasa.gov/media/documents/biesiadecki_maimone06.pdf

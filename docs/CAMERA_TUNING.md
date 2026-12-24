@@ -27,7 +27,8 @@ the exported network gives the same numbers). Share of them on the map at the mo
 | 60 other drives | 50 | 72 | 88 | 92 | 18 in 95 m |
 | **two sets of 40 drives, a crater must be closed all round, 0.018 (as built now)** | 49 | 69 | 84 | 86 | 11 in 94 m |
 | **low rocks, level, 0.28 m/s** | 88 | 95 | 98 | 98 | 15 in 94 m |
-| low rocks, as built on 24 December | 88 | 95 | 98 | 98 | 30 in 93 m |
+| low rocks, 24 December with the old crater rule | 88 | 95 | 98 | 98 | 30 in 93 m |
+| **low rocks, as built now** (12 cm and higher: 100 % throughout; the old rule caught some lower ones as craters) | 82 | 90 | 92 | 92 | 23 in 93 m |
 | boulders 30-40 cm; heaps of sand (each 30 drives) | 100 | 100 | 100 | 100 | 18 and 22 in 70 m |
 | the same, 40 other drives | 82 | 92 | 92 | 95 | 17 in 95 m |
 | 40 others, daylight only | 85 | 95 | 98 | 98 | 16 in 94 m |
@@ -61,7 +62,7 @@ the exported network gives the same numbers). Share of them on the map at the mo
 - `pit_span`, `pit_deep`, `pit_rim`, `pit_area`: a crater is closed all round. On every line through it there is higher ground on both sides within `pit_span` (0.70 m; the rulebook's
   are 50 cm at most), so a slope, the ground behind a crest, a valley between heaps and a wide dip are none. `pit_deep` (0.018 m) is its depth below the lowest of these rims in the
   network's answer, which shows about 40 % of the true depth at 0.4-0.7 m and 20 % at 1 m. Not lower: from 0.015 on the flat sand beside a heap becomes a crater. Until 24 December everything
-  below the ground plane was one: on the 352 arena pictures 4.7 % of the ground was blocked for nothing, now 1.1 %, and stops for nothing on empty sand fell from 15 to 10 in 93 m.
+  below the ground plane was one: on the 352 arena pictures 4.7 % of the ground was blocked for nothing, now 1.1 %, and stops for nothing on empty sand fell from 15 to 8 in 93 m.
 - `bare_votes`, `bare_side`, `pit_sure`: how much a picture with bare ground at a place takes off the map there. Little from far away (nothing at 1.4 m, where craters are seldom
   seen), and only within the middle of the view. A hollow deeper than 3.5 cm counts fully. Before, pictures from too far off wiped craters away again.
 - Ground beside a heap: a row's usual ground comes from the sectors that agree with the one nearest to the ground plane (`prof_same`, 10 %), not from the middle of all nine.
