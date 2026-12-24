@@ -18,6 +18,15 @@ MEAN, STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224,
 EDGE, once = 0.1, {}                                        # m of the drawing before the arena begins; what every run of a process uses again
 
 
+def program(onnx):
+    """The rover's camera program, ready for R.node"""
+    kept = dict(sys.modules)                                # the driver has other stand-ins for ROS than the camera program
+    ch = R.stand_ins()
+    sys.modules.update({k: v for k, v in kept.items() if sys.modules.get(k) is not v})
+    R.over.update(model=onnx, bench_dir=str(R.ROOT / 'bench'), tune_file='none', overlay_port=0)
+    return ch
+
+
 def tools():
     import da3_batch as D
     import torch
@@ -31,11 +40,7 @@ def tools():
     def answer(_, feed):
         with torch.no_grad(), torch.autocast(dev, torch.bfloat16, enabled=dev == 'cuda'):
             return [net(*(torch.from_numpy(x).to(dev) for x in feed.values())).cpu().numpy()]
-    kept = dict(sys.modules)                                # the driver has other stand-ins for ROS than the camera program
-    ch = R.stand_ins()
-    sys.modules.update({k: v for k, v in kept.items() if sys.modules.get(k) is not v})
-    R.over.update(model=onnx, bench_dir=str(R.ROOT / 'bench'), tune_file='none', overlay_port=0)
-    return dict(ch=ch, answer=answer, torch=torch, S=SandScenes('', device=dev, H=high, W=wide, top=top, split='val'))
+    return dict(ch=program(onnx), answer=answer, torch=torch, S=SandScenes('', device=dev, H=high, W=wide, top=top, split='val'))
 
 
 class Eyes(Camera):

@@ -101,7 +101,7 @@ def test_rows_the_network_never_saw_are_no_hole():
     for first in (0, 153):
         _, _, st, dbg = detect(Z, sand(), g, dip, 1.0, True, first)
         pits.append(len(craters(dbg['Hl'], g, dip, dbg['inside'])[0]))
-    assert pits[0] and not pits[1] and st['ok'] and st['rocks'] == 0, (pits, st)
+    assert not any(pits) and st['ok'] and st['rocks'] == 0, (pits, st)
 
 
 def test_the_slope_of_a_heap_right_in_front_is_not_the_ground():

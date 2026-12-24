@@ -32,7 +32,7 @@ CFG = {
     # craters
     'crater_h': 0.04,                                    # lower than this beside the rover = not plain near ground (frame check)
     # hollows as the fine-tuned network shows them: about a third of their true depth. Chosen on rendered drives (bench/cam_approach.py)
-    'map_x': (0.30, 1.6), 'pit_deep': 0.025, 'pit_core': 40, 'pit_edge': 0.012, 'pit_area': 60, 'pit_width': 0.12,
+    'map_x': (0.30, 1.6), 'pit_span': 0.70, 'pit_deep': 0.018, 'pit_rim': 0.4, 'pit_area': 0.010, 'pit_width': 0.10, 'pit_top': 0.03, 'pit_edge': 0.012,
 }
 
 

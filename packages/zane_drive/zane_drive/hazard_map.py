@@ -22,23 +22,58 @@ def cells(x, y, cell):
     return np.unique(np.stack((np.round(x / cell), np.round(y / cell)), 1).astype(np.int32), axis=0)
 
 
+def lines(n):
+    """Lines n cells long in four directions, for cv2.morphologyEx"""
+    k, d = np.zeros((4, n, n), np.uint8), np.arange(n)
+    k[0, n // 2], k[1, :, n // 2] = 1, 1
+    s = d[n // 2 - int(n / 2 ** 1.5):n // 2 + int(n / 2 ** 1.5) + 1]
+    k[2, s, s], k[3, s, n - 1 - s] = 1, 1
+    return k
+
+
 def craters(Hl, g, cfg, inside):
-    """Hl: height of every pixel over the ground (m), levelled, inside: where there is picture (both from cam_detect.detect). A hollow with
-    pit_core pixels deeper than pit_deep is a crater, and it reaches as far as it is pit_edge deep.
+    """Hl: height of every pixel over the ground (m), levelled, inside: where there is picture (both from cam_detect.detect).
+    A crater is closed all round: on every line through it there is higher ground to both sides within pit_span. A slope, the ground behind a crest, a
+    valley between heaps and a dip wider than that are open in one direction. Its depth is how far it lies under the lowest of these rims; pit_area m2
+    deeper than pit_deep are a crater, and it reaches as far as it is pit_rim of its own depth.
     -> [(CRATER, points (N, 2) ahead of and left of the camera, height)], bare ground (N, 2) seen in this picture, the craters' pixels."""
-    X, Y = g.Xg, -g.a * g.Xg / np.maximum(g.forward, 1e-3)
-    view = inside & (X >= cfg['map_x'][0]) & (X <= cfg['map_x'][1])
-    low = cv2.morphologyEx(((Hl < -cfg['pit_edge']) & view).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    n, lab, stats, _ = cv2.connectedComponentsWithStats(low, connectivity=8)
-    core, found, pits = np.bincount(lab[Hl < -cfg['pit_deep']], minlength=n), [], np.zeros(Hl.shape, bool)
+    c, mid, (x0, x1) = 0.025, Hl.shape[1] // 2, cfg['map_x']
+    X, Y = np.arange(x0, x1 + 0.4, c), np.arange(-1.3, 1.3, c)             # the sand as a map, a little further for the rims behind
+    r = np.nonzero((g.Xg[:, mid] > 0) & (g.Xg[:, mid] < 8))[0][::-1]
+    v, f = np.interp(X, g.Xg[r, mid], r), np.interp(X, g.Xg[r, mid], g.forward[r, mid])
+    u = np.interp(-Y * f[:, None] / X[:, None], g.a[0], np.arange(Hl.shape[1]), left=-9, right=-9).astype(np.float32)
+    v = np.repeat(v[:, None], len(Y), 1).astype(np.float32)
+    seen = (u >= 0) & (cv2.remap(inside.astype(np.float32), u, v, cv2.INTER_LINEAR) > 0.5)
+    H = np.minimum(cv2.remap(np.where(inside, Hl, 0).astype(np.float32), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE), cfg['pit_top'])
+    for row, s in zip(H, seen):                              # beside the view it goes on as the last that was seen
+        s = np.nonzero(s)[0]
+        if len(s):
+            row[:s[0]], row[s[-1] + 1:] = row[s[0]], row[s[-1]]
+    n = int(cfg['pit_span'] / c) | 1
+    P = np.pad(H, n, mode='edge')
+    D = np.min([cv2.morphologyEx(P, cv2.MORPH_CLOSE, k) for k in lines(n)], axis=0)[n:-n, n:-n] - H
+    low = cv2.morphologyEx(((D > cfg['pit_deep'] * cfg['pit_rim']) & seen).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, lab = cv2.connectedComponents(low, connectivity=8)
+    found, pits = [], np.zeros(H.shape, np.uint8)
     for i in range(1, n):
         m = lab == i
-        if core[i] < cfg['pit_core'] or stats[i][4] < cfg['pit_area'] or np.ptp(np.percentile(Y[m], (3, 97))) < cfg['pit_width']:
+        deep = float(np.percentile(D[m], 90))
+        if (D[m] > cfg['pit_deep']).sum() * c * c < cfg['pit_area']:
             continue
-        found.append((CRATER, np.stack((X[m], Y[m]), 1), float(np.percentile(Hl[m], 10))))
-        pits |= m
+        m &= D > deep * cfg['pit_rim']
+        ij = np.nonzero(m)
+        if np.ptp(ij[1]) * c < cfg['pit_width'] or np.ptp(ij[0]) * c < 0.6 * cfg['pit_width']:
+            continue
+        m[X > x1] = False
+        if m.sum() >= 3:
+            ij = np.nonzero(m)
+            found.append((CRATER, np.stack((X[ij[0]], Y[ij[1]]), 1), -deep))
+            pits |= m
+    Xp, Yp = g.Xg, -g.a * g.Xg / np.maximum(g.forward, 1e-3)
+    view = inside & (Xp >= x0) & (Xp <= x1)
     bare = view & (np.abs(Hl) < cfg['pit_edge'])
-    return found, np.stack((X[bare], Y[bare]), 1), pits
+    at = ((np.where(view, q, -9) - q0) / c for q, q0 in ((Yp, Y[0]), (Xp, x0)))
+    return found, np.stack((Xp[bare], Yp[bare]), 1), cv2.remap(pits, *(q.astype(np.float32) for q in at), cv2.INTER_NEAREST) > 0
 
 
 def whole(q, cam_x, most=0.5):

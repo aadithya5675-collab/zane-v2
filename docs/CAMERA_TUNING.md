@@ -25,6 +25,7 @@ the exported network gives the same numbers). Share of them on the map at the mo
 | 17 deg down, 0.28 m/s, 0.045 / 0.02 | 8 | 28 | 62 | 92 | 8 |
 | **the same settings with the votes and the ground of 24 December (as built)** | 52 | 65 | 88 | 92 | 14 in 93 m |
 | 60 other drives | 50 | 72 | 88 | 92 | 18 in 95 m |
+| **two sets of 40 drives, a crater must be closed all round, 0.018 (as built now)** | 49 | 69 | 84 | 86 | 11 in 94 m |
 | **low rocks, level, 0.28 m/s** | 88 | 95 | 98 | 98 | 15 in 94 m |
 | low rocks, as built on 24 December | 88 | 95 | 98 | 98 | 30 in 93 m |
 | boulders 30-40 cm; heaps of sand (each 30 drives) | 100 | 100 | 100 | 100 | 18 and 22 in 70 m |
@@ -57,6 +58,10 @@ the exported network gives the same numbers). Share of them on the map at the mo
 `camera:=true`, `camera_speed:=0.25`, `min_us:=145` (x0.7 in the steer zone must stay above the ~93 us stall), `escape:=false`. Both are read at the next run start.
 
 **New on 24 December** (parameters of `camera_hazards`; research note `docs/research/arena_round2_2026-12-23.md`):
+- `pit_span`, `pit_deep`, `pit_rim`, `pit_area`: a crater is closed all round. On every line through it there is higher ground on both sides within `pit_span` (0.70 m; the rulebook's
+  are 50 cm at most), so a slope, the ground behind a crest, a valley between heaps and a wide dip are none. `pit_deep` (0.018 m) is its depth below the lowest of these rims in the
+  network's answer, which shows about 40 % of the true depth at 0.4-0.7 m and 20 % at 1 m. Not lower: from 0.015 on the flat sand beside a heap becomes a crater. Until 24 December everything
+  below the ground plane was one: on the 352 arena pictures 4.7 % of the ground was blocked for nothing, now 1.1 %, and stops for nothing on empty sand fell from 15 to 10 in 93 m.
 - `bare_votes`, `bare_side`, `pit_sure`: how much a picture with bare ground at a place takes off the map there. Little from far away (nothing at 1.4 m, where craters are seldom
   seen), and only within the middle of the view. A hollow deeper than 3.5 cm counts fully. Before, pictures from too far off wiped craters away again.
 - Ground beside a heap: a row's usual ground comes from the sectors that agree with the one nearest to the ground plane (`prof_same`, 10 %), not from the middle of all nine.
@@ -76,11 +81,11 @@ tolerable, 4 deg is not.
 | A | motors off, bare sand, `bash ~/zane-v2/bench/cam_check.sh` | usable >= 90 %, no rocks / craters | "near ground not flat": `near_mad_h` 0.04. "ground fit rejected": tell Claude (`min_inliers`) |
 | B | motors off, tilt checked against a lidar wall: 10 cm rock at 0.6 / 1.0 / 1.4 m from the bumper, then a dug crater, then the rover's shadow | logged "nearest" - 0.31 = tape | `pitch_deg` until 0.6 and 1.0 agree within 5 cm (about 8 cm per degree at 1 m) |
 | C | camera off, clear lane, 3 m | does it move at about 127 us? real speed | `camera_speed` = lowest us that moves reliably x 0.00197; `min_us` = stall us + 15 |
-| D | camera on, empty lane, 3 runs | any turn = false hazard, open its `_ov.jpg` | false rocks: `rock_h` 0.06, `rock_p90` 0.075. False craters: `pit_deep` 0.035, `pit_edge` 0.015 |
+| D | camera on, empty lane, 3 runs | any turn = false hazard, open its `_ov.jpg` | false rocks: `rock_h` 0.06, `rock_p90` 0.075. False craters: `pit_deep` 0.025 |
 | E | one rock on the line, then one crater, 3 runs each from 3 m | first-seen and turn distance | missed rock: `rock_p90` 0.05, `face_slope` 0.35. Missed crater: `camera_speed` lower |
 | F | after E passes | mixed obstacles | `escape:=true` |
 
 **Known limits.** Objects under ~7 cm are often missed. The camera adds hazards to the lidar's, it never removes one. "BLOCKED: no ground in
 view" = something fills the picture: it turns away; after 3 s of that the camera counts as not ok and only the lidar steers. A
-`cam_tune.json` from before 2026-12-23 may hold names that are gone (`crater_deep_h`, `crater_x`, `jump_*`, `dark_*`, `step`): the camera node then stops at once,
+`cam_tune.json` from before 2026-12-24 may hold `pit_area` in pixels (60; it is m2 now: 0.010) or names that are gone (`pit_core`, `crater_deep_h`, `crater_x`, `jump_*`, `dark_*`, `step`): the camera node then stops at once,
 delete them.

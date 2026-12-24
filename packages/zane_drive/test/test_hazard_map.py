@@ -25,7 +25,7 @@ def look(Z):
     _, _, st, dbg = detect(Z, np.zeros((H, W, 3), np.uint8), G, trusted=True)
     assert st['ok'], st
     found, bare, pits = craters(dbg['Hl'], G, CFG, dbg['inside'])
-    assert pits.any() == bool(found)
+    assert found or not pits.any()
     return [(kind, q + OFF, h) for kind, q, h in found] + [(ROCK, whole(q, OFF[0]), h) for q, h in dbg['rocks']], bare + OFF
 
 
@@ -66,6 +66,16 @@ def test_flat_and_wavy_sand_has_no_crater():
     # 2 cm waves as the network shows them: about a third of a hollow's depth, which is what pit_deep is set for
     for ground in (lambda x, y: np.zeros_like(x), lambda x, y: 0.007 * np.sin(x * 12) * np.sin(y * 9 + 1)):
         assert not look(depth(ground, (0.0, 0.0, 0.0), rng))[0]
+
+
+def test_a_hole_is_closed_all_round():
+    rng, r = np.random.default_rng(2), lambda x, y: np.hypot(x - 1.0, y)
+    scenes = {'a hole 40 cm wide': (lambda x, y: np.where(r(x, y) < 0.2, -0.10, 0.0), 1), 'ground falling away': (lambda x, y: -0.12 * np.clip(x - 1.0, 0, 1), 0),
+              'a valley': (lambda x, y: -0.06 * np.exp(-((y - x + 0.7) / 0.12) ** 2), 0), 'a dip 1.6 m wide': (lambda x, y: -0.08 * np.clip(1 - (r(x, y) / 0.8) ** 2, 0, 1), 0),
+              'sand beside a stone': (lambda x, y: np.where((np.abs(x - 1.0) < 0.1) & (np.abs(y - 0.3) < 0.1), 0.15, 0.0), 0)}
+    for name, (ground, n) in scenes.items():
+        found = [q for q in look(depth(ground, (0.0, 0.0, 0.0), rng))[0] if q[0] == CRATER]
+        assert len(found) == n, (name, [(q.min(0), q.max(0), h) for _, q, h in found])
 
 
 def test_first_look_from_close_counts_at_once_and_old_cells_go():

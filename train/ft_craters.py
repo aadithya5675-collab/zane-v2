@@ -233,7 +233,7 @@ def main():
     i = lost = 0
     state = a.out + '.state'
     if os.path.exists(state):                                    # it was stopped: go on from there
-        s = torch.load(state, map_location=dev)
+        s = torch.load(state, map_location=dev, weights_only=False)                # its own file
         for part in ('model', 'mean', 'opt', 'rate'):
             {'model': model, 'mean': mean, 'opt': opt, 'rate': rate}[part].load_state_dict(s[part])
         i = s['i']

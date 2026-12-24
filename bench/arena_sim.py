@@ -46,7 +46,7 @@ COLUMN, ANYWHERE = int(os.environ.get('COLUMN', 0)), int(os.environ.get('ANYWHER
 # the rulebook's emptiest arena: SIZE=9,5 MANY=3,0 POSTS=0 COLUMN=1 ANYWHERE=1 ROCK=0.15,0.2,0.15,0.40
 BEAMS = np.radians(np.arange(0, 360, 0.5))
 FAR = np.arange(0.35, 8.0, 0.05)
-WAVES = [float(v) for v in os.environ.get('WAVES', '0,0.5').split(',')]      # the sand is not flat: SD of its height, size of the waves, m
+WAVES = [float(v) for v in os.environ.get('WAVES', '0,0.5').split(',')]      # the sand is not flat: SD of its height, size of the waves, m; SD of the small relief (a third)
 # BLOCK: deg to each side of the camera (27 cm ahead of the lidar, 5 cm to its right) in which the lidar sees nothing but the camera
 FREE = np.abs(np.remainder(BEAMS - math.atan2(-LY, 0.269) + math.pi, 2 * math.pi) - math.pi) >= math.radians(float(os.environ.get('BLOCK', 0)))
 
@@ -143,7 +143,7 @@ def crossed(obs, x, y, th):
 def dunes(rng):
     """Height of the sand (m) in 5 cm cells, 1 m more than the arena on every side."""
     out = 0.0
-    for sd, size in ((WAVES[0], WAVES[1]), (WAVES[0] / 3, 0.1)):               # undulation, tracks
+    for sd, size in ((WAVES[0], WAVES[1]), (WAVES[2] if len(WAVES) > 2 else WAVES[0] / 3, 0.1)):               # undulation, tracks
         f = cv2.GaussianBlur(rng.normal(size=(int(20 * H) + 40, int(20 * W) + 40)), (0, 0), 20 * size)
         out = out + f * sd / f.std()
     return out
@@ -284,7 +284,10 @@ def run(args):
         srng = np.random.default_rng(seed + 3 * 10 ** 6)
         lean, sand = 0.0, dunes(srng) if WAVES[0] or os.environ.get('EYES') else None
         if os.environ.get('EYES'):                                # pictures instead of a model of the camera
-            from arena_eyes import Eyes
+            if os.environ['EYES'] == 'shape':                     # or the true shape of the sand
+                from arena_shape import Shape as Eyes
+            else:
+                from arena_eyes import Eyes
             cam = Eyes(np.random.default_rng(seed + 10 ** 6), obs, sand)
             sand = cam.sand
         clock, vel, pivot, prng = NS(t=t), 0.0, (0.0, 0.0), np.random.default_rng(seed + 2 * 10 ** 6)
