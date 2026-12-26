@@ -34,11 +34,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'packages', 'zane_drive'))
 CONF = os.path.join(HERE, '..', 'packages', 'zane_drive', 'config')
 YAML = os.path.join(CONF, 'forward_avoid.yaml')
-DT, LZ, LY = 0.077, float(os.environ.get('LZ', 0.27)), 0.053            # LZ: height of the scan plane
+DT, LZ, LY = 0.077, float(os.environ.get('LZ', 0.27)), 0.0            # LZ: height of the scan plane
 MOUNT = math.radians(float(os.environ.get('MOUNT', 0)))              # deg the lidar is mounted nose down
 ROCK = [float(v) for v in os.environ.get('ROCK', '0.1,0.2,0.30,0.45').split(',')]        # rocks: radius from, to, height from, to (rulebook: 0.15,0.2 and 'random heights')
 SAND_K, SAND_DEAD = [float(v) for v in os.environ.get('LAW', '0.0037,104').split(',')]        # m/s = K * (us - DEAD) once it moves; hard floor: 0.0034,63
-X0, X1, HW = -0.54, 0.31, 0.24                      # rover outline
+X0, X1, HW = -0.55, 0.31, 0.24                      # rover outline
 WHEELS = -0.32                                      # end of the rear tyres; behind them the bucket, above the ground
 W, H = [float(v) for v in os.environ.get('SIZE', '10,7').split(',')]        # arena
 MANY = [int(v) for v in os.environ.get('MANY', '5,2').split(',')]           # rocks, mounds
@@ -264,7 +264,7 @@ class Camera:
                     deep = -0.043 - 0.010 * self.reads[k] - 0.008 * self.rng.normal() if k < len(obs) else -0.031 - 0.004 * self.reads[k] - 0.004 * self.rng.normal()
                     found.append((self.H.CRATER, p, deep) if h < 0 else (self.H.ROCK, p if ROCK_FULL else p[p[:, 0] < p[:, 0].min() + 0.06], h))
                     bare &= ~on
-            self.wait.append((t, odo, [(kind, p + (0.23, 0.0), h) for kind, p, h in found], self.view[bare] + (0.23, 0.0)))          # the node's cam_x
+            self.wait.append((t, odo, [(kind, p + (0.18, 0.0), h) for kind, p, h in found], self.view[bare] + (0.18, 0.0)))          # the node's cam_x
         while self.wait and t - self.wait[0][0] > CAM_LATE:
             self.map.add(*self.wait.pop(0))
         return np.vstack((self.map.points(self.H.CRATER, t, CAM_KEEP, odo), self.map.points(self.H.ROCK, t, ROCK_KEEP, odo))).ravel().tolist()
@@ -337,7 +337,7 @@ def run(args):
         tf = NS(transform=NS(translation=NS(x=0.0, y=LY, z=LZ), rotation=NS(x=0.0, y=math.sin(MOUNT / 2), z=0.0, w=math.cos(MOUNT / 2))))
         n.tf = NS(lookup_transform=lambda *a, **k: tf)
         n.stm_mode = 'A'
-        buck = NS(cmd='', t=0.0)                                 # the STM32's routine: excavate backs up 3 s at 95 and 9 s at 150 us, 14 s in all; dump 10.5 s standing
+        buck = NS(cmd='', t=0.0)                                 # the STM32's routine: excavate backs up 3 s at 95 and 9 s at 150 us, 16 s in all; dump 9.7 s standing (2026-12-26)
 
         def bucket(m):
             buck.cmd, buck.t = m.data, clock.t
@@ -414,8 +414,9 @@ def run(args):
                 S['void'] += not (((bx - obs[:, 2] < e) & (bx > 0) & (np.abs(by) < HW + n.cfg['side_margin'] + 0.05 + obs[:, 2]) & (obs[:, 3] > 0)).any()
                                   or not (0 < x + e * c < W and 0 < y + e * s < H) or n.cfg['use_camera'])
             if route and n.goal_done and not S['goal']:
-                e = [float(v) for v in route.split(';')[-1].split(',')[:2]]
-                S['goal'], S['time'], S['end'] = 1, clock.t - 100, math.hypot(gx - e[0], gy - e[1])
+                e = [float(v) for v in route.replace('back', '0,0').split(';')[-1].split(',')[:2]]
+                whole = n.leg == len(n.route) - 1 and n.bucket_state != 'failed'               # else it stopped for good at a turn or routine that failed
+                S['goal'], S['time'], S['end'] = int(whole), clock.t - 100, math.hypot(gx - e[0], gy - e[1]) if whole else np.nan
                 break
             if turn.on:                                           # STM32 turn on the spot, ~30 deg/s in sand
                 us = last_real = vel = 0.0
@@ -445,11 +446,11 @@ def run(args):
                 continue
             if buck.cmd:
                 e = clock.t - buck.t
-                if e > (14.0 if buck.cmd == 'EXCAVATE' else 10.5):
+                if e > (16.0 if buck.cmd == 'EXCAVATE' else 9.7):
                     name, buck.cmd, out.v = buck.cmd, '', 0.0
                     n._on_bucket_done(NS(data=name + ' OK'))
                 else:
-                    out.v = -(95.0 if e < 4.0 else 150.0) / US_PER_MPS if buck.cmd == 'EXCAVATE' and 1.0 < e < 13.0 else 0.0
+                    out.v = -(95.0 if e < 5.0 else 150.0) / US_PER_MPS if buck.cmd == 'EXCAVATE' and 2.0 < e < 14.0 else 0.0
             # collision monitor (approach): slow so that contact with a point it sees now is at least 0.8 s away
             us = out.v * US_PER_MPS * (clock.t - bad.last < 0.5)                   # (stm_bridge, cmd_timeout_s)
             brake = min(1.0, max(d, 0.0) / 0.8 / max(out.v, 1e-6)) if us > 0 and np.isfinite(d) else 1.0       # it believes /cmd_vel: planner units, 205 us = 0.17 m/s
@@ -526,7 +527,7 @@ CAM_PART = [float(v) for v in os.environ.get('CAM_PART', '1,1').split(',')]     
 CAM_SURE = float(os.environ.get('CAM_SURE', 0.035))                  # camera_hazards pit_sure
 TURN_ERR = tuple(map(float, os.environ.get('TURN_ERR', '0,0').split(',')))         # deg a turn ends beyond what was asked, and spread: 3.4,3.1 on a floor; the two in the arena's sand -0.3
 CAM_LUCK = float(os.environ.get('CAM_LUCK', 0.7))                  # how unlike the things are: a share p becomes p ** exp(CAM_LUCK * N(0, 1)); 0.7 fits the rendered drives
-CAM_LENS, CAM_NEAR = 0.269, float(os.environ.get('CAM_NEAR', 0.55))        # m ahead of base_link; the nearest ground in the picture (24 cm up, level), from there
+CAM_LENS, CAM_NEAR = 0.219, float(os.environ.get('CAM_NEAR', 0.55))        # m ahead of base_link; the nearest ground in the picture (24 cm up, level), from there
 GHOSTS = float(os.environ.get('GHOSTS', 0.015))                    # natural hollows per m2 taken for craters: what the arena pictures show (rendered sand: 0.1)
 BESIDE = float(os.environ.get('BESIDE', 0.25))                    # share of the stones with one beside them
 CAM_DT, CAM_LATE = float(os.environ.get('CAM_DT', 0.42)), float(os.environ.get('CAM_LATE', 0.6))      # s from picture to picture, and until its answer is there

@@ -4,14 +4,14 @@
      Lidar pose is approximate until measured on the real rover: pass lidar_x/y/z/yaw to override. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="zane">
   <xacro:arg name="lidar_x" default="0.0"/>    <!-- 4-face test 2026-12-19 (lidar remounted) -->
-  <xacro:arg name="lidar_y" default="0.053"/>  <!-- 4-face test 2026-12-21 -->
-  <xacro:arg name="lidar_z" default="0.27"/>
-  <xacro:arg name="lidar_yaw" default="-0.583"/> <!-- -33.4 deg, 4-face test 2026-12-21 (lidar remounted) -->
+  <xacro:arg name="lidar_y" default="0.0"/>  <!-- 4-face test 2026-12-26 -->
+  <xacro:arg name="lidar_z" default="0.28"/>
+  <xacro:arg name="lidar_yaw" default="-2.950"/> <!-- -169.0 deg, 4-face test 2026-12-26 (lidar remounted) -->
 
   <link name="base_link">
     <visual>
-      <origin xyz="-0.115 0 0.155"/>
-      <geometry><box size="0.85 0.48 0.31"/></geometry>  <!-- x -0.54..0.31, y +-0.24: measured 2026-12-19 -->
+      <origin xyz="-0.12 0 0.155"/>
+      <geometry><box size="0.86 0.48 0.31"/></geometry>  <!-- x -0.55..0.31, y +-0.24: measured 2026-12-26 -->
     </visual>
   </link>
 

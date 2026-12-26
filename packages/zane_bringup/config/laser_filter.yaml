@@ -24,7 +24,7 @@ scan_to_scan_filter_chain:
       # the two boxes had points in only 1-4 scans per run, never in one place: passing obstacles, not the rover.
       params:
         box_frame: base_link
-        min_x: -0.535
+        min_x: -0.555
         max_x: 0.325
         min_y: -0.245
         max_y: 0.245

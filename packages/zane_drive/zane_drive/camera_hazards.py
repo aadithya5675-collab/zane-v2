@@ -52,7 +52,8 @@ from zane_drive.gyro_odom import add_yaw, heading_at  # noqa: E402
 cv2.setNumThreads(1)
 DA3_SEEN = {(448, 252): -2.8, (392, 224): -2.6, (350, 196): -3.9, (336, 182): -5.0}   # deg: how much steeper than the real tilt DA3's
 #   ground plane reads on a level floor at this input size (336x182: 5.1 +- 0.8, tilt checked against lidar walls 2026-12-22)
-DA3_SEEN_TUNED = 0.0           # the same for the fine-tuned model: it was trained to show the ground as it is
+DA3_SEEN_TUNED = 7.0           # the same for the fine-tuned model: right for a level camera, too flat for one that looks down. 13 deg: 5 on sand, 7 on a floor
+#   (recorded pictures turned to it), 10 in the room with the mount of 2026-12-26; 22.9 deg: 5
 DAV2_PRIOR = (13.8, 0.02)      # DAv2 Metric Small, this camera and pose: scale and shift on a bare floor (13.4-14.5)
 STOCK_TUNING = '/usr/local/share/libcamera/ipa/rpi/pisp/imx708_wide_noir.json'
 
@@ -85,14 +86,14 @@ class CameraHazards(Node):
     def __init__(self):
         super().__init__('camera_hazards')
         p = {'model': os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx'), 'width': 448, 'height': 252,
-             'threads': 2, 'pitch_deg': 14.0, 'cam_h': 0.24, 'cam_x': 0.23, 'latency_s': 0.08,
+             'threads': 2, 'pitch_deg': 13.0, 'cam_h': 0.24, 'cam_x': 0.18, 'latency_s': 0.08,
              'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'), 'meter_ground': False, 'shutter_ms': 20.0,       # others: not tried on the Pi yet
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
              'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'front_ttl': 1.5, 'blocked_max_s': 3.0,
              'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True,
              'fusion': False,                                  # measure the way driven too (cam_odom.py), for gyro_odom
-             'own_tilt': True, 'map_ttl': 60.0,               # only with the fine-tuned model: tilt read from every picture; s a crater or rock stays
+             'own_tilt': False, 'map_ttl': 60.0,              # only with the fine-tuned model and a level camera: tilt read from every picture (at 13 deg down a wall 1.1 m ahead came out at 3 m); s a crater or rock stays
              'pair_m': 0.22, 'bare_votes': [0.3, 0.25, 0.15, 0.05, 0.0], 'bare_side': 0.62, 'pit_sure': 0.035}          # what bare ground takes off the map, by distance (hazard_map.BARE) and to the side
         for k, v in p.items():
             self.declare_parameter(k, v)

@@ -247,7 +247,8 @@ class StmBridge(Node):
                                        f"i2c_error={d['i2c_error']}")
             self.mode_pub.publish(String(data=d['mode']))
             self.yaw_pub.publish(Float32(data=float(d['yaw'])))
-            self.pulse_pub.publish(Int32MultiArray(data=[d['right_us'], d['left_us']]))
+            # the topic keeps forward = below 1500 (forward_avoid, gyro_odom, old bags); the ESCs are the other way since 2026-12-26
+            self.pulse_pub.publish(Int32MultiArray(data=[3000 - d['right_us'], 3000 - d['left_us']]))
 
     def stop(self):
         try:

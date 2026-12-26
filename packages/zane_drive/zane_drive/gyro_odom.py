@@ -93,7 +93,7 @@ def things(p, lidar, gap=0.10, most=0.35):
 class GyroOdom:
     def __init__(self, keys=15, key_m=0.12, key_scans=8, max_pts=250, trunc=0.12, prior=0.01, min_pts=5, side=0.03, side_straight=0.01, pivot_x=-0.12,
                  min_us=80.0, fault_deg=8, fault_checks=8, min_share=0.15, max_lost_s=3.0, link=0.30, walls=False,
-                 marks=True, gate=0.30, born=0.30, lidar=(0.0, 0.053), cam_share=0.6):
+                 marks=True, gate=0.30, born=0.30, lidar=(0.0, 0.0), cam_share=0.6):
         self.key_m, self.key_scans, self.max_pts, self.trunc, self.prior = key_m, key_scans, max_pts, trunc, prior
         self.min_pts, self.side, self.min_us, self.link = min_pts, side, min_us, link
         self.side_straight, self.pivot_x, self.walls = side_straight, pivot_x, walls

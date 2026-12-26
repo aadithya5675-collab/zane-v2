@@ -10,8 +10,8 @@ yalio:
       publish_tf: false
       # laser pose on the rover: must match the lidar_* arguments of run.launch.py (calibration 2026-12-19)
       laser_x: 0.0
-      laser_y: 0.053
-      laser_yaw: -0.583
+      laser_y: 0.0
+      laser_yaw: -2.950
     preproc:
       range_min: 0.30     # the self filter already drops the rover body
       range_max: 6.0      # as in the bench tests; the A2M8 is noisier far out

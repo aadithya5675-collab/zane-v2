@@ -7,8 +7,9 @@ import sys
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import LaunchConfigurationEquals
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 sys.path.insert(0, os.path.dirname(__file__))
 from common import RT_PREFIX, cfg  # noqa: E402
@@ -28,9 +29,11 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('imu', default_value='pi'),
         DeclareLaunchArgument('lidar_mode', default_value='Sensitivity'),
+        DeclareLaunchArgument('lidar', default_value='true'),   # false: /scan is empty for everything that drives, /scan_raw is still recorded
         lidar,
         Node(package='laser_filters', executable='scan_to_scan_filter_chain',
-             parameters=[cfg('laser_filter.yaml')],
+             parameters=[cfg('laser_filter.yaml'), {'filter1.params.upper_threshold': ParameterValue(
+                 PythonExpression(["8.0 if '", LaunchConfiguration('lidar'), "' == 'true' else 0.151"]), value_type=float)}],
              remappings=[('scan', 'scan_raw'), ('scan_filtered', 'scan')], prefix=RT_PREFIX),
         Node(package='ros2_mpu6050', executable='ros2_mpu6050', name='mpu6050_sensor',
              parameters=[cfg('imu.yaml')], prefix=RT_PREFIX, condition=LaunchConfigurationEquals('imu', 'pi')),

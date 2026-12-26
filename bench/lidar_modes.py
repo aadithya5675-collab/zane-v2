@@ -18,10 +18,10 @@ import time
 import numpy as np
 
 MODES = 'Sensitivity', 'Stability', 'Boost', 'Express', 'Standard'
-BODY = (-0.535, 0.325, 0.245)                                   # laser_filter.yaml: its own parts
+BODY = (-0.555, 0.325, 0.245)                                   # laser_filter.yaml: its own parts
 
 
-def look(r, a, lidar_y=0.053):
+def look(r, a, lidar_y=0.0):
     """Ranges and their directions in the rover's frame -> degrees that see something: all round, ahead at 0.5-1.5 m, ahead at 1.5-3 m. Degrees and not
     beams: the modes have 360 to 1080 beams."""
     k = np.isfinite(r) & (r > 0.3) & (r < 8.0)

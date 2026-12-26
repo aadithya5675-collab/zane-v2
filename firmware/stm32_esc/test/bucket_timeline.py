@@ -23,6 +23,7 @@ int out_tilt = 0, out_lift = 0, pi_tilt = 0, pi_lift = 0; char pi_drive = 'S'; b
 float last_r = 0; char sent[64] = "";
 void write_esc(float r, float) { last_r = r; }
 float steer_pid(float, bool, float, float) { return 0.0f; }
+int lift_now_us() { return 1765; }
 void send(const char *b) { snprintf(sent, sizeof sent, "%s", b); }
 ''' + consts + funcs + r'''
 int main() {

@@ -50,7 +50,7 @@ class ForwardAvoid(Node):
         super().__init__('forward_avoid')
         defaults = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.24, 'side_margin': 0.05,
                     'front_x': 0.31, 'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60,
-                    'camera_grow_m': 0.0, 'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'back_x': -0.54, 'body_margin': 0.03,
+                    'camera_grow_m': 0.0, 'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'back_x': -0.55, 'body_margin': 0.03,
                     'step_deg': 5.0, 'max_turn_deg': 120.0, 'max_range': 3.0,
                     'variable_speed': False, 'speed_file': '~/.zane/last_speed.json', 'start_us': 178.0,
                     'min_us': 110.0, 'cap_us': 230.0, 'ramp_up_us_per_s': 10.0, 'free_distance': 2.0,
@@ -560,7 +560,7 @@ class ForwardAvoid(Node):
             # shortcut: metres from the pulses (floor calibration), so slip on sand counts as driven; wheel encoders fix it
             if self.stm_mode == 'A' and now - self.real_speed_t < 0.5:
                 self.seq_d += self.real_speed * dt           # escape reverses count back
-            if self.seq_d < self.cfg['seq_m']:
+            if self.seq_d + 0.01 < self.cfg['seq_m']:         # 0.01 = the bucket only, no driving before it
                 return False
             self.seq_i = 0
             self.get_logger().info(f'sequence: {self.seq_d:.1f} m driven, stopping')

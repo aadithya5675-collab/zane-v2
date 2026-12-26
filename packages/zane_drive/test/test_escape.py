@@ -176,4 +176,4 @@ def test_arena_right_beside_rocks_it_backs_out_straight():
             e.retry = True                                  # escape_retry: the sand arena's settings
             e.enter(0.0, pose[2], pose[:2])
             act = e.next_action(0.1, g, pose)
-            assert act == (('drive', 0.1) if (heading, gap) == (-127, 0.28) else ('reverse', 0.25, 0.0)), (heading, gap, act)      # no turn, no waiting
+            assert act == ('reverse', 0.25, 0.0), (heading, gap, act)      # no turn, no waiting

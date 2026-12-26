@@ -53,3 +53,11 @@ def test_no_distance_outside_auto():
         n.real_speed_t = k * 0.075
         assert not F._sequence(n, k * 0.075)
     assert n.seq_d == 0.0
+
+
+def test_bucket_only_never_drives():
+    n = rover(speed=0.0)
+    n.cfg['seq_m'] = 0.01                            # bench/arena_test.sh 0
+    assert F._sequence(n, 0.0) and n.sent == ['EXCAVATE']
+    F._on_bucket_done(n, NS(data='EXCAVATE OK'))
+    assert F._sequence(n, 16.0) and n.sent == ['EXCAVATE', 'DUMP']

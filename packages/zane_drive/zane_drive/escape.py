@@ -17,7 +17,7 @@ import math
 import numpy as np
 
 # rover outline in base_link (m): bucket at the back
-BACK_X, FRONT_X, HALF_W = -0.54, 0.31, 0.24     # measured outline (4-face wall test 2026-12-19)
+BACK_X, FRONT_X, HALF_W = -0.55, 0.31, 0.24     # measured outline (4-face wall test 2026-12-26)
 
 
 def wrap(a):
@@ -48,7 +48,7 @@ class LocalGrid:
         new[max(-sx, 0):max(-sx, 0) + src.shape[0], max(-sy, 0):max(-sy, 0) + src.shape[1]] = src
         self.occ, self.ox, self.oy = new, self.ox + sx * self.res, self.oy + sy * self.res
 
-    def update(self, t, pose, pts_base, lidar_xy=(0.0, 0.04)):
+    def update(self, t, pose, pts_base, lidar_xy=(0.0, 0.0)):
         """pose = (x, y, yaw) of base_link in the local frame; pts_base = valid returns (N, 2) in base_link."""
         x, y, th = pose
         self.recentre(x, y)

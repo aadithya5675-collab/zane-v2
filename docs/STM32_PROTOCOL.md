@@ -35,7 +35,7 @@ Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
 | `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release |
 | `$K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX` | yaw PID gains (sent by the bridge at start) |
 | `$T,<seq>,<id>,<effort_us>,<angle_mrad>*XX` | turn on the spot by angle (+ left) at effort_us; the STM32 measures it with its gyro, stops a little early for the coast, reports `#D`. Repeat the same id as keep-alive; a repeat after it finished re-sends the report; any `$C` cancels it |
-| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32 (2026-12-22): E excavate (tilt 1799 → lift 1085 → back 95 µs 3 s → back 150 µs 9 s, tilt 1799→1947 shaking ±222 µs at 2.5 Hz → tilt and lift together to idle 1664/1858), D dump (idle → lift 1515 → tilt 1094, hold 1 s, forward 95 µs 4 s → idle). Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
+| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32 (2026-12-22): E excavate (tilt 1221 → lift 901 → back 95 µs 3 s → back 150 µs 9 s, tilt 1221→1073 shaking ±222 µs at 2.5 Hz, never below 902 → tilt and lift together to idle 1227/1765; poses of 2026-12-26, lift 900–1800 µs = 0–450°), D dump (idle → lift 1448 → tilt 2100, hold 1 s, forward 95 µs 4 s → idle). Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
 
 STM32 → Pi:
 

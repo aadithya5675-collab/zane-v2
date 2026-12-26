@@ -90,3 +90,5 @@ tolerable, 4 deg is not.
 view" = something fills the picture: it turns away; after 3 s of that the camera counts as not ok and only the lidar steers. A
 `cam_tune.json` from before 2026-12-24 may hold `pit_area` in pixels (60; it is m2 now: 0.010) or names that are gone (`pit_core`, `crater_deep_h`, `crater_x`, `jump_*`, `dark_*`, `step`): the camera node then stops at once,
 delete them.
+
+**26 December 2026, mount 13 degrees down:** `own_tilt` is off, the measured tilt counts (docs/ARENA_TESTS.md, two faults). The network reads 13 degrees as 3 to 8.

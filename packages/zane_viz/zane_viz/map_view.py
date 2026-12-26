@@ -42,7 +42,7 @@ class MapView(Node):
         self.declare_parameter('port', 8081)
         self.declare_parameter('view_m', 6.0)
         self.declare_parameter('px_per_m', 110.0)
-        self.declare_parameter('footprint', [0.31, 0.24, 0.31, -0.24, -0.54, -0.24, -0.54, 0.24])
+        self.declare_parameter('footprint', [0.31, 0.24, 0.31, -0.24, -0.55, -0.24, -0.55, 0.24])
         self.view = self.get_parameter('view_m').value
         self.scale = self.get_parameter('px_per_m').value
         f = self.get_parameter('footprint').value

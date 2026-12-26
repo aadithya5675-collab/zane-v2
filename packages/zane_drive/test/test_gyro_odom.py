@@ -128,7 +128,7 @@ def test_heading_in_the_middle_of_the_scan():
 
 
 def test_the_middle_of_a_dome_stays_when_the_scan_cuts_it_higher():
-    lidar, at = np.array([0.0, 0.053]), np.array([[2.0, 1.0], [-2.5, 0.06], [1.0, -2.0]])           # one of them where the scan begins and ends
+    lidar, at = np.array([0.0, 0.0]), np.array([[2.0, 1.0], [-2.5, 0.06], [1.0, -2.0]])           # one of them where the scan begins and ends
     for size in (0.10, 0.15, 0.25):
         a = np.radians(np.arange(-180, 180, 0.5))
         u, r = np.column_stack((np.cos(a), np.sin(a))), np.full(720, np.inf)

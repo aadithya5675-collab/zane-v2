@@ -13,7 +13,7 @@ forward_avoid:
     steer_distance: 0.60    # steer zone beyond the stop zone -> curve away while driving
     steer_rate: 0.3         # rad/s for that curve
     steer_speed_factor: 0.7 # drive at 70 % speed while curving away
-    back_x: -0.54           # back of the bucket behind base_link (wall test 2026-12-19: -0.532; was -0.52 from the STL)
+    back_x: -0.55           # back of the bucket behind base_link (wall test 2026-12-26: -0.539; was -0.52 from the STL)
     body_margin: 0.0        # 0 (operator 2026-12-19): curves and, since pivot_margin is not read, turning on the spot too
     pivot_margin: 0.03      # NOT READ by the node (found 2026-12-23): every run since a7b0cf9 turned with body_margin (5 cm made it rock, run 23:44)
     step_deg: 5.0           # gap search: rotate the outline in 5 deg steps

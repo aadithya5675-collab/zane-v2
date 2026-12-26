@@ -14,8 +14,10 @@
 //
 // Pins (docs/STM32_WIRING.md, operator 2026-12-17):
 //   i-BUS in PA3 (USART2 RX) | Pi: PA9 TX -> Pi GPIO15 RX, PA10 RX <- Pi GPIO14 TX (USART1, 115200)
-//   MPU6050 I2C1 PB6 SCL / PB7 SDA (0x68) | ESC right PB0 (TIM3 CH3), left PB1 (TIM3 CH4)
-//   lift servo PB4 (TIM3 CH1), tilt servo PB5 (TIM3 CH2) (re-soldered 2026-12-22). ESC forward = below 1500 us on this rover.
+//   MPU6050 I2C1 PB6 SCL / PB7 SDA (0x68) | ESC left PB9 (TIM4 CH4; PB0 died 2026-12-25), right PB1 (TIM3 CH4)
+//   lift encoder AS5600 on the same I2C1 (0x36, operator 2026-12-25; the lift's servo board is gone); the lift motor's
+//   signal on PB5 runs until the encoder shows the wanted angle (lift.h). MANUAL: CH5; AUTO: the bucket routines and $V.
+//   tilt servo PB4 (TIM3 CH1), lift PB5 (TIM3 CH2) (swapped by the operator 2026-12-25). ESC forward = above 1500 us (2026-12-26).
 //
 // Pi -> STM32 (ASCII line, '*XX' = XOR of the chars between '$' and '*'):
 //   $C,<seq>,<mode>,<effort_us>,<arg>*XX   drive: S stop | D drive forward effort_us at yaw rate arg mrad/s (+ left;
@@ -39,6 +41,9 @@
 //                                           the servos are held at the pulses given. Sent 3 times.
 //   #M,<ms>,<mode>,<rx>,<fs>,<right_us>,<left_us>,<tilt_us>,<lift_us>,<yaw_mrad>,<flags>*XX   10 Hz + on mode change
 //   #R,<ms>,<ch1>,...,<ch6>*XX             10 Hz: receiver channels in us (0 = receiver lost), for checking the transmitter
+//   #L,<ms>,<raw>,<status>,<agc>,<enc_errors>,<mpu_errors>,<lift_pulse>,<lift_stuck>,<lift_deg>*XX   10 Hz: lift encoder AS5600: raw angle 0..4095 (-1 = no
+//                                           answer), status 32 magnet seen | 16 too weak | 8 too strong, agc gain, failed
+//                                           reads of the encoder and of the MPU since start (same I2C bus)
 //   #E,<ms>,<mode>*XX                       on every mode change, sent 3 times (O off, M manual, A auto: Pi takes over)
 //        mode O/M/A, rx 1 = receiver frames ok, fs 1 = Pi link failsafe, flags: 1 gyro calibrated, 2 I2C error,
 //        4 steering saturated, 8 the last reset was the watchdog, 16 MPU configuration was found wrong and re-applied
@@ -49,11 +54,12 @@
 #include <Arduino.h>
 #include <IWatchdog.h>
 #include <Wire.h>
+#include "lift.h"
 
 // ---------------- configuration ----------------
 static const int NEUTRAL = 1500;
 static const int ESC_MAX_OFFSET = 300;         // us from neutral, hard clamp on the drive
-static const float FWD_SIGN = -1.0f;           // forward effort -> pulse below 1500 on this rover's ESC wiring
+static const float FWD_SIGN = 1.0f;            // forward effort -> pulse above 1500 (operator 2026-12-26: it drove backwards)
 static const int SERVO_MIN = 500, SERVO_MAX = 2500;
 static const uint32_t RX_TIMEOUT_MS = 100;     // i-BUS frames every ~7 ms
 static const uint32_t MANUAL_ENTER_MS = 25, AUTO_ENTER_MS = 50;   // switch must settle this long (OFF is immediate)
@@ -69,7 +75,8 @@ static const float MANUAL_SCALE = 0.6f;        // full stick (500 us) -> 300 us 
 static const float MANUAL_W_MAX = 2.0f;        // rad/s for full steer stick
 
 // ---------------- hardware ----------------
-HardwareTimer pwm(TIM3);                       // CH1 PB4 lift, CH2 PB5 tilt, CH3 PB0 ESC right, CH4 PB1 ESC left
+HardwareTimer pwm(TIM3);                       // CH1 PB4 tilt, CH2 PB5 lift, CH4 PB1 ESC right
+HardwareTimer pwm_right(TIM4);                 // CH4 PB9 ESC left
 HardwareSerial &pi = Serial1;                  // USART1 RX PA10 / TX PA9 (the core's own instance)
 HardwareSerial rx(PA3, PA2);                   // USART2: i-BUS on PA3 (PA2 = its TX, unused, left unconnected)
 
@@ -102,10 +109,11 @@ void finish_turn(const char *result);
 // bucket routines (operator 2026-12-22): the v1 EXCAVATE / DUMP sequence (zane_v1 rover-core bucket_routines.py, tuned
 // on sand 2026-12-09) with the v2 poses the operator set by transmitter 2026-12-22. Pulses in us; drive offsets + forward.
 static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
-static const int B_IDLE_T = 1664, B_IDLE_L = 1858;    // idle / carry pose (three poses: transmitter, 2026-12-22 17:00)
-static const int B_DIG_T = 1799, B_DIG_L = 1085;      // excavate entry pose
-static const int B_DUMP_T = 1094, B_DUMP_L = 1515;    // dump pose
-static const int B_DIG_END_T = B_DIG_T + (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (more us = curl, less = tip)
+static const int B_IDLE_T = 1227, B_IDLE_L = 1765;    // idle / carry pose, lift 434 deg (three poses: operator, transmitter, 2026-12-26)
+static const int B_DIG_T = 1221, B_DIG_L = 901;       // excavate entry pose, lift 2 deg
+static const int B_DUMP_T = 2100, B_DUMP_L = 1448;    // dump pose, lift 275 deg
+static const int B_DIG_END_T = B_DIG_T - (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (less us = curl, more = tip since 2026-12-26)
+static const int B_TILT_MIN = 902;             // lowest tilt the operator has driven; the shake stays above it
 static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
 static const float B_MOVE_US_S = 60 * B_US_PER_DEG;   // v1: 60 deg/s repositioning moves
 static const int B_ENTRY_US = -95, B_SCOOP_US = -150, B_DUMP_US = 95;   // v1 -0.12 / -1.2 / +0.12 m/s: 95 is the least
@@ -131,24 +139,32 @@ uint32_t last_imu_us = 0;
 bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
+Lift lift_ctl;
+static const float LIFT_ZERO = 268.0f;         // encoder angle that is lift 0 (magnet glued 2026-12-26); measure again if it moves
+int lift_sig = 0;                              // pulse on PB5, 0 = none
+extern int enc_raw, enc_status;
 int out_right = NEUTRAL, out_left = NEUTRAL, out_tilt = 0, out_lift = 0;
 
 // ---------------- outputs ----------------
 void set_channel(int c, int us) {              // us == 0 -> no pulses
-  pwm.setCaptureCompare(c, us, MICROSEC_COMPARE_FORMAT);
+  if (c == 3) pwm_right.setCaptureCompare(4, us, MICROSEC_COMPARE_FORMAT);   // left ESC: TIM4 CH4
+  else pwm.setCaptureCompare(c, us, MICROSEC_COMPARE_FORMAT);
 }
 void write_esc(float right_off, float left_off) {   // forward offsets in us (+ forward)
   out_right = constrain(NEUTRAL + (int)lroundf(FWD_SIGN * right_off), NEUTRAL - ESC_MAX_OFFSET, NEUTRAL + ESC_MAX_OFFSET);
   out_left = constrain(NEUTRAL + (int)lroundf(FWD_SIGN * left_off), NEUTRAL - ESC_MAX_OFFSET, NEUTRAL + ESC_MAX_OFFSET);
-  set_channel(3, out_right);
-  set_channel(4, out_left);
+  set_channel(4, out_right);                   // 2026-12-26: turning was right while forward was reversed, so the ESC on PB1
+  set_channel(3, out_left);                    // drives the right side and the one on PB9 the left
 }
 void write_servos(int tilt, int lift) {
   out_tilt = tilt ? constrain(tilt, SERVO_MIN, SERVO_MAX) : 0;
   out_lift = lift ? constrain(lift, SERVO_MIN, SERVO_MAX) : 0;
-  set_channel(1, out_lift);                    // PB4 lift, PB5 tilt (re-soldered 2026-12-22)
-  set_channel(2, out_tilt);
+  lift_sig = lift_ctl.step(out_lift, fmodf(LIFT_ZERO + 360.0f - enc_raw * (360.0f / 4096), 360.0f), enc_raw >= 0 && (enc_status & 32), millis());
+  if (lift_sig) lift_sig = 2 * NEUTRAL - lift_sig;   // motor turns the other way (operator 2026-12-26); the angle above is counted that way too
+  set_channel(2, lift_sig);
+  set_channel(1, out_tilt);
 }
+int lift_now_us() { return constrain(900 + (int)lroundf(lift_ctl.pos * 2), 900, 1800); }   // the command that is where the lift stands
 void all_safe() { write_esc(0, 0); write_servos(0, 0); }
 
 // ---------------- MPU6050 ----------------
@@ -206,6 +222,25 @@ bool imu_read(float g[3], float a[3]) {
   a[0] = v[0] * A; a[1] = f * v[1] * A; a[2] = f * v[2] * A;
   g[0] = v[4] * G; g[1] = f * v[5] * G; g[2] = f * v[6] * G;
   return true;
+}
+
+// ---------------- AS5600 lift encoder ----------------
+static const uint8_t ENC_ADDR = 0x36;
+int enc_raw = -1, enc_status = 0, enc_agc = 0;
+uint32_t enc_errors = 0, mpu_errors = 0, enc_next_ms = 0;
+bool enc_read_regs(uint8_t reg, uint8_t *b, int n) {
+  Wire.beginTransmission(ENC_ADDR); Wire.write(reg);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((int)ENC_ADDR, n) != n) return false;
+  for (int i = 0; i < n; i++) b[i] = Wire.read();
+  return true;
+}
+void enc_read(uint32_t now) {                  // 100 Hz; a missing encoder is asked only 5x a second, so the gyro keeps its time
+  if ((int32_t)(now - enc_next_ms) < 0) return;
+  uint8_t b[3], g;
+  bool ok = enc_read_regs(0x0B, b, 3) && enc_read_regs(0x1A, &g, 1);   // status, raw angle high / low; gain
+  if (ok) { enc_status = b[0] & 0x38; enc_raw = ((b[1] & 0x0F) << 8) | b[2]; enc_agc = g; }
+  else { enc_raw = -1; enc_status = enc_agc = 0; enc_errors++; }
+  enc_next_ms = now + (ok ? 10 : 200);
 }
 
 // Madgwick 6-axis filter (Madgwick 2010, IMU update; rad/s, accel any unit). beta 0.033 = the paper's 6-axis value,
@@ -498,7 +533,7 @@ void bseg_move(int &t, int &l, int t1, int l1) {   // both servos arrive togethe
 }
 
 void start_bucket(long id, char routine) {
-  int t = out_tilt ? out_tilt : B_IDLE_T, l = out_lift ? out_lift : B_IDLE_L;   // shortcut: released = assume idle
+  int t = out_tilt ? out_tilt : B_IDLE_T, l = out_lift ? out_lift : lift_now_us();   // shortcut: released tilt = assume idle
   bseg_n = 0;
   if (routine == 'E') {
     bseg_move(t, l, B_DIG_T, l);                                  // tilt to the dig angle first
@@ -541,7 +576,7 @@ void run_bucket(float dt, uint32_t now) {
   float f = (float)el / s.ms;
   float t = s.t0 + (s.t1 - s.t0) * f, l = s.l0 + (s.l1 - s.l0) * f;
   if (s.shake) t += B_SHAKE_US * sinf(6.2831853f * B_SHAKE_HZ * el * 0.001f);
-  pi_tilt = constrain((int)lroundf(t), SERVO_MIN, SERVO_MAX);
+  pi_tilt = constrain((int)lroundf(t), B_TILT_MIN, SERVO_MAX);
   pi_lift = constrain((int)lroundf(l), SERVO_MIN, SERVO_MAX);
   if (s.drive) {                               // straight, holding the heading like D / B
     float steer = steer_pid(0.0f, true, (float)abs(s.drive), dt);
@@ -620,11 +655,13 @@ uint32_t next_loop = 0;
 void setup() {
   pwm.setMode(1, TIMER_OUTPUT_COMPARE_PWM1, PB4);
   pwm.setMode(2, TIMER_OUTPUT_COMPARE_PWM1, PB5);
-  pwm.setMode(3, TIMER_OUTPUT_COMPARE_PWM1, PB0);
+  pwm_right.setMode(4, TIMER_OUTPUT_COMPARE_PWM1, PB9);
   pwm.setMode(4, TIMER_OUTPUT_COMPARE_PWM1, PB1);
   pwm.setOverflow(20000, MICROSEC_FORMAT);     // 50 Hz
+  pwm_right.setOverflow(20000, MICROSEC_FORMAT);
   all_safe();                                  // neutral / released before anything else
   pwm.resume();
+  pwm_right.resume();
   pinMode(PC13, OUTPUT);
   pi.begin(115200);
   rx.begin(115200);
@@ -695,9 +732,12 @@ void loop() {
     yaw_prev_wrapped = w;
   } else {
     i2c_error = true;
+    mpu_errors++;
     gz = 0.0f;                                 // no gyro this tick: feed-forward only
     i2c_recover(); mpu_init();
   }
+
+  enc_read(now);                               // after the gyro: that one always goes first
 
   update_mode(now);
   if (mode == M_AUTO && !pi_failsafe && now - last_pi_ms > PI_TIMEOUT_MS) { pi_failsafe = true; pi_drive = 'S'; }
@@ -711,6 +751,9 @@ void loop() {
     char b[80];
     if (rx_ok) snprintf(b, sizeof b, "R,%lu,%u,%u,%u,%u,%u,%u", (unsigned long)now, ch[0], ch[1], ch[2], ch[3], ch[4], ch[5]);
     else snprintf(b, sizeof b, "R,%lu,0,0,0,0,0,0", (unsigned long)now);
+    send(b);
+    snprintf(b, sizeof b, "L,%lu,%d,%d,%d,%lu,%lu,%d,%d,%d", (unsigned long)now, enc_raw, enc_status, enc_agc,
+             (unsigned long)enc_errors, (unsigned long)mpu_errors, lift_sig, lift_ctl.fault ? 1 : 0, (int)lroundf(lift_ctl.pos));
     send(b);
   }
   // LED: off = OFF, slow blink = MANUAL, fast blink = AUTO (active low)
