@@ -308,6 +308,24 @@ def test_without_a_report_of_the_turn_there_is_no_digging():
         r.close()
 
 
+def test_a_turn_only_point_turns_once_and_drives_on_without_the_bucket():
+    r = Rover("route:='1.0,0.0,T180;0.0,0.0'")
+    try:
+        bucket, turns, r.post = [], [], (9.0, 9.0)
+        r.n.bucket_pub = NS(publish=lambda m: bucket.append(m.data))
+        r.n.turn_pub = NS(publish=lambda m: turns.append(m.data))
+        while not turns:
+            r.step(v=0.4 if r.n.last_v > 0.0 else 0.0)
+            assert r.t < 112
+        assert abs(turns[0] - math.pi) < 1e-3 and r.n.leg == 0
+        r.n._on_turn_done(Float32MultiArray(data=[turns[0], turns[0], 1.0]))
+        for _ in range(int(3.0 / DT)):
+            r.step(v=0.0)
+        assert r.n.leg == 1 and not r.n.goal_done and not bucket
+    finally:
+        r.close()
+
+
 def test_after_the_first_turn_of_a_detour_it_drives_a_while(monkeypatch):
     import zane_drive.forward_avoid as fa
     r = Rover("route:='6.0,0.0'", 'route_plan:=true')

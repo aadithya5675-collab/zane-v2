@@ -14,7 +14,7 @@ frame of where AUTO started (x ahead, y left; route 'x,y[,hold_s];...', goal_m X
 A last step 'back' retraces the path it actually drove (breadcrumbs, loops cut, simplified to corners) to the start.
 A waypoint 'x,y,E' / 'x,y,D' (operator 2026-12-22) stops there and runs the bucket's EXCAVATE / DUMP routine on the
 STM32 (/bucket_cmd -> /bucket_done) instead of a hold, then turns on; a failed routine ends the route. 'E180' / 'D180':
-first turn that many degrees on the spot (+ left; the bucket is at the back), then the routine.
+first turn that many degrees on the spot (+ left; the bucket is at the back), then the routine. 'T180': only the turn.
 zane_drive.goal steers only while decide() says the way ahead is clear.
 seq_m (operator 2026-12-22, arena: yalio got lost with few lidar returns and the route turned the wrong way): plain
 forward + avoid, no position and no goal turns; after seq_m driven metres (from the pulses) stop, EXCAVATE, DUMP, stay."""
@@ -216,8 +216,8 @@ class ForwardAvoid(Node):
     def _parse_route(text):
         """'5.8,0;5.8,-4,5;0,0' -> [(5.8, 0, 0), (5.8, -4, 5), (0, 0, 0)]: x ahead, y left of the start, hold s.
         A last 'back' -> ('back',): retrace the driven path to the start. A third field E / D instead of the hold:
-        excavate / dump there, 'E180' / 'D-90': turn that many degrees (+ left) first.
-        Returns (waypoints, {waypoint index: ('EXCAVATE' | 'DUMP', turn deg)})."""
+        excavate / dump there, 'E180' / 'D-90': turn that many degrees (+ left) first; 'T180': only turn.
+        Returns (waypoints, {waypoint index: ('EXCAVATE' | 'DUMP' | 'TURN', turn deg)})."""
         out, actions = [], {}
         parts = [q for q in text.replace(' ', '').split(';') if q]
         for i, part in enumerate(parts):
@@ -228,12 +228,14 @@ class ForwardAvoid(Node):
                 continue
             if part:
                 f = part.split(',')
-                if len(f) == 3 and f[2][:1].upper() in ('E', 'D'):
-                    actions[len(out)] = ({'E': 'EXCAVATE', 'D': 'DUMP'}[f[2][:1].upper()], float(f[2][1:] or 0.0))
+                if len(f) == 3 and f[2][:1].upper() in ('E', 'D', 'T'):
+                    actions[len(out)] = ({'E': 'EXCAVATE', 'D': 'DUMP', 'T': 'TURN'}[f[2][:1].upper()], float(f[2][1:] or 0.0))
+                    if actions[len(out)] == ('TURN', 0.0):
+                        raise ValueError(f'route waypoint {part!r}: T needs an angle, e.g. T180')
                     f[2] = '0'
                 v = [float(x) for x in f]
                 if len(v) not in (2, 3):
-                    raise ValueError(f'route waypoint {part!r}: want x,y or x,y,hold_s or x,y,E|D[turn_deg]')
+                    raise ValueError(f'route waypoint {part!r}: want x,y or x,y,hold_s or x,y,E|D|T[turn_deg]')
                 out.append((v[0], v[1], v[2] if len(v) == 3 else 0.0))
         return out, actions
 
@@ -697,10 +699,10 @@ class ForwardAvoid(Node):
                 if self.bucket_state is None and turn_deg:
                     if self.stm_mode != 'A' or not self._still(now):
                         return                           # stop fully before turning (research item 1)
-                    self.bucket_state = 'turned'         # shortcut: no clearance check, it came from there
+                    self.bucket_state = 'done' if act == 'TURN' else 'turned'         # shortcut: no clearance check, it came from there
                     self.turn_pub.publish(Float32(data=math.radians(turn_deg)))
                     self.turn_pending_since = now
-                    self.get_logger().info(f'route: at waypoint {self.leg + 1}, turning {turn_deg:+g} deg before {act}')
+                    self.get_logger().info(f'route: at waypoint {self.leg + 1}, turning {turn_deg:+g} deg' + ('' if act == 'TURN' else f' before {act}'))
                     return
                 if self.bucket_state in (None, 'turned'):
                     if self.stm_mode != 'A' or not self._still(now):

@@ -1,3 +1,4 @@
+import pytest
 import math
 
 import numpy as np
@@ -178,6 +179,9 @@ def test_route_bucket_actions_parse():
     assert actions == {0: ('EXCAVATE', 180.0), 1: ('DUMP', 180.0)}
     route, actions = ForwardAvoid._parse_route('5.5,0;5.5,-4.5,5;back')
     assert route[1] == (5.5, -4.5, 5.0) and actions == {}
+    assert ForwardAvoid._parse_route('8,0,T180;0,0')[1] == {0: ('TURN', 180.0)}
+    with pytest.raises(ValueError):
+        ForwardAvoid._parse_route('8,0,T;0,0')
 
 
 def test_a_pivot_turns_round_the_real_centre():
