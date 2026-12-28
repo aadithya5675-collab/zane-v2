@@ -99,7 +99,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
         DeclareLaunchArgument('lidar_y', default_value='0.0'),
         DeclareLaunchArgument('lidar_z', default_value='0.28'),
-        DeclareLaunchArgument('lidar_yaw', default_value='-1.286'),  # -73.7 deg, left wall only 2026-12-27 (lidar turned)
+        DeclareLaunchArgument('lidar_yaw', default_value='-1.971'),  # -112.9 deg, right and front wall 2026-12-28 (after the rebuild)
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py', {'imu': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'pi'"]),
                                                   'lidar_mode': LaunchConfiguration('lidar_mode'), 'lidar': LaunchConfiguration('lidar'),
