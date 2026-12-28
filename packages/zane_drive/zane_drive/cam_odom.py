@@ -22,7 +22,7 @@ def half(jpg):
 
 class CamOdom:
     """width: of the pictures it works with; top: share of their rows left out (level, the ground nearer than 2 m is in the lower half); tilt: deg nose down."""
-    def __init__(self, cam_h=0.24, lens=(0.269, 0.0), tilt=0.0, width=768, top=0.5, far=2.0, step=0.15, turn=0.14, keep_s=1.5, alike=0.45, points=25, share=0.5):
+    def __init__(self, cam_h=0.24, lens=(0.269, 0.0), tilt=0.0, width=768, top=0.36, far=2.0, step=0.15, turn=0.14, keep_s=1.5, alike=0.6, points=12, share=0.12):
         self.size = int(width), int(width) * 9 // 16
         self.top, self.lens = int(self.size[1] * top), np.array(lens, float)
         self.view = View(*self.size, self.top, cam_h, far=far, sure=SURE)

@@ -11,6 +11,8 @@ After=network.target
 User=zane
 WorkingDirectory=/home/zane
 Environment=HOME=/home/zane
+# ROS stays inside the Pi: when the Wi-Fi went away the programs lost each other and the run was cut off after 23 s (27 December 2026)
+Environment=FASTRTPS_DEFAULT_PROFILES_FILE=/home/zane/zane-v2/systemd/ros_local.xml
 # the run starts its sensor/drive nodes with chrt -f 40; systemd ignores /etc/security/limits.d, so allow it here
 LimitRTPRIO=50
 ExecStart=/bin/bash -c 'source /opt/ros/jazzy/setup.bash && source /home/zane/zane-v2/install/setup.bash && exec ros2 run zane_drive auto_launcher'

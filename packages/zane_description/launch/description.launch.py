@@ -8,7 +8,7 @@ from launch_ros.substitutions import FindPackageShare
 
 def generate_launch_description():
     args = ['lidar_x', 'lidar_y', 'lidar_z', 'lidar_yaw']
-    defaults = {'lidar_x': '0.0', 'lidar_y': '0.0', 'lidar_z': '0.28', 'lidar_yaw': '-2.950'}   # 4-face test 2026-12-26
+    defaults = {'lidar_x': '0.0', 'lidar_y': '0.0', 'lidar_z': '0.28', 'lidar_yaw': '-1.286'}   # yaw: left wall 2026-12-27
     xacro_file = PathJoinSubstitution([FindPackageShare('zane_description'), 'urdf', 'zane.urdf.xacro'])
     cmd = ['xacro ', xacro_file]
     for a in args:

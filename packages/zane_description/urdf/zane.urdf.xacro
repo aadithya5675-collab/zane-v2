@@ -6,7 +6,7 @@
   <xacro:arg name="lidar_x" default="0.0"/>    <!-- 4-face test 2026-12-19 (lidar remounted) -->
   <xacro:arg name="lidar_y" default="0.0"/>  <!-- 4-face test 2026-12-26 -->
   <xacro:arg name="lidar_z" default="0.28"/>
-  <xacro:arg name="lidar_yaw" default="-2.950"/> <!-- -169.0 deg, 4-face test 2026-12-26 (lidar remounted) -->
+  <xacro:arg name="lidar_yaw" default="-1.286"/> <!-- -73.7 deg, left wall only 2026-12-27 (lidar turned) -->
 
   <link name="base_link">
     <visual>

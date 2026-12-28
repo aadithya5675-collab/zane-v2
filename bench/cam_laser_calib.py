@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 FX, CX, CY = 982.0, 768.0, 452.0
-CAM_X, CAM_Z, LID = 0.18, 0.24, (0.0, 0.0, 0.28, -2.950)       # camera and lidar (x, y, z, yaw) in base_link
+CAM_X, CAM_Z, LID = 0.18, 0.24, (0.0, 0.0, 0.28, -1.286)       # camera and lidar (x, y, z, yaw) in base_link
 LAG = 0.08                                                        # frame stamps are arrival times
 
 
