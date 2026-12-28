@@ -27,7 +27,7 @@ A smaller way for tests 2, 4 and 5, here 6 m and 3 m:
        sudo systemctl stop zane-run
        python3 ~/zane-v2/bench/lift_pose.py
 
-   It must say `OK: close to dig`, `dump` or `idle`. The encoder knows one turn only: anywhere else the STM32 may count one turn wrong and run the lift past its end. On 26 December it was switched off at 351 degrees, which is no pose. If it says `NOT IN A POSE`, leave the transmitter off and ask Claude first. A magnet gain of 128 means the magnet is too far away or has slipped; then the three poses have to be set again.
+   Since 28 December the travel fits into one turn. The count it prints must fit what you see: 0 excavate, 344 idle and dump. If it does not (the lift stood below -8 or above 352 deg at power-on, or the magnet slipped), leave the transmitter off: driving the lift would run it past its end.
 3. **Lidar check in the sun** (one minute, motors off):
 
        sudo systemctl stop zane-run

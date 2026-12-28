@@ -109,9 +109,9 @@ void finish_turn(const char *result);
 // bucket routines (operator 2026-12-22): the v1 EXCAVATE / DUMP sequence (zane_v1 rover-core bucket_routines.py, tuned
 // on sand 2026-12-09) with the v2 poses the operator set by transmitter 2026-12-22. Pulses in us; drive offsets + forward.
 static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
-static const int B_IDLE_T = 1227, B_IDLE_L = 1765;    // idle / carry pose, lift 434 deg (three poses: operator, transmitter, 2026-12-26)
-static const int B_DIG_T = 1221, B_DIG_L = 901;       // excavate entry pose, lift 2 deg
-static const int B_DUMP_T = 2100, B_DUMP_L = 1448;    // dump pose, lift 275 deg
+static const int B_IDLE_T = 1137, B_IDLE_L = 1588;    // idle / carry pose, lift 344 deg (lift: operator 2026-12-28, tilt 2026-12-27)
+static const int B_DIG_T = 1110, B_DIG_L = 900;       // excavate entry pose, lift 0 deg
+static const int B_DUMP_T = 2100, B_DUMP_L = 1588;    // dump pose, lift 344 deg as in idle
 static const int B_DIG_END_T = B_DIG_T - (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (less us = curl, more = tip since 2026-12-26)
 static const int B_TILT_MIN = 902;             // lowest tilt the operator has driven; the shake stays above it
 static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
@@ -140,7 +140,7 @@ bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
 Lift lift_ctl;
-static const float LIFT_ZERO = 268.0f;         // encoder angle that is lift 0 (magnet glued 2026-12-26); measure again if it moves
+static const float LIFT_ZERO = 4059 * 360.0f / 4096;   // encoder angle that is lift 0 = excavate (operator 2026-12-28); measure again if the magnet moves
 int lift_sig = 0;                              // pulse on PB5, 0 = none
 extern int enc_raw, enc_status;
 int out_right = NEUTRAL, out_left = NEUTRAL, out_tilt = 0, out_lift = 0;
@@ -164,7 +164,7 @@ void write_servos(int tilt, int lift) {
   set_channel(2, lift_sig);
   set_channel(1, out_tilt);
 }
-int lift_now_us() { return constrain(900 + (int)lroundf(lift_ctl.pos * 2), 900, 1800); }   // the command that is where the lift stands
+int lift_now_us() { return constrain(900 + (int)lroundf((lift_ctl.pos - lift_ctl.low) * 2), 900, 1800); }   // the command that is where the lift stands
 void all_safe() { write_esc(0, 0); write_servos(0, 0); }
 
 // ---------------- MPU6050 ----------------

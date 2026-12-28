@@ -1,10 +1,10 @@
 """Where the lift stands, before the transmitter goes on (Pi, zane-run stopped; it only listens, nothing moves): python3 bench/lift_pose.py [seconds]
-The encoder knows one turn only. The STM32 counts right after a start only when the lift stood close to dig, dump or idle."""
+The travel (0..344 deg) fits into one turn (2026-12-28), so the STM32 count is right if the lift stood between -8 and 352 deg at power-on."""
 import sys
 import time
 
-ZERO = 268.0                                     # LIFT_ZERO in firmware/stm32_esc/src/main.cpp
-POSES = {'dig': 2.0, 'dump': 275.0, 'idle': 434.0}
+ZERO = 4059 * 360 / 4096                            # LIFT_ZERO in firmware/stm32_esc/src/main.cpp
+POSES = {'dig': 0.0, 'idle / dump': 344.0}
 
 
 def place(raw):
@@ -13,7 +13,6 @@ def place(raw):
     return deg, next((k for k, p in POSES.items() if abs((deg - p + 180) % 360 - 180) <= 8), None)
 
 
-assert place(round(276.6 * 4096 / 360))[1] is None      # 26 December, 351 deg: 11 deg from dig, but nearly a turn above it
 
 if __name__ == '__main__':
     import serial
@@ -26,4 +25,4 @@ if __name__ == '__main__':
         sys.exit('no lift reading: is zane-run stopped, is the STM32 on, is the encoder connected?')
     deg, pose = place(int(last[2]))
     print(f'lift {deg:.0f} deg within its turn, the STM32 counts {last[9]}; magnet gain {last[4]} (82-91 was good, 128 = too weak)')
-    print(f'OK: close to {pose}' if pose else 'NOT IN A POSE: do not switch the transmitter on, it may turn one turn too far')
+    print(f'the angle fits {pose}: OK only if the lift really stands there AND the STM32 count fits (dig 0, idle and dump 344), else it is a turn off' if pose else 'not in a pose: fine if the STM32 count fits what you see (0 = lowest, 344 = top)')

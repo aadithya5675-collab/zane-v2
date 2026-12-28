@@ -1,7 +1,7 @@
 // Lift motor on one servo-type signal (1500 us = stop, above = angle up, recorded 2026-12-25), driven until the AS5600
-// shows the wanted angle (operator 2026-12-25). Command 900..1800 us (all that CH5 sends) = 0..450 deg, 0 = LIFT_ZERO, a little below idle (operator
-// 2026-12-26: 360 was not enough). The AS5600 knows only one turn, so the angle is counted on, also in OFF; after a
-// start it must stand near one of the poses (dig 2, dump 275, idle 434; 38..120 is taken as 398..480), else the count is one turn off.
+// shows the wanted angle (operator 2026-12-25). Command 900..1588 us (CH5) = 0..344 deg, 0 = LIFT_ZERO; more stays at 344.
+// The travel fits into one turn (operator 2026-12-28), so a start needs no memory: the encoder angle is taken as -8..352 deg.
+// Outside that at power-on it is a turn off; while powered it counts on past the ends.
 #pragma once
 #include <math.h>
 #include <stdint.h>
@@ -11,6 +11,8 @@ struct Lift {
   static const int STOP = 1500, MAX_OFF = 500;   // us, full speed (operator 2026-12-25)
   static constexpr float KP = 5, KD = 0.6f, KF = 0.4f, START = 50;   // us per deg, us per deg/s of the lift, of the
                                                // stick, us to get it moving (fitted to three recordings: 30 ms dead time, no motion below ~45 us)
+  float top = 344, low = 0;                    // deg, never driven outside: idle / dump and excavate, set by the operator 2026-12-28
+  float mid = 172;                             // a start takes the turn nearest to this, the middle of the travel
   bool seen = false, following = false;        // pos and prev are real; want is real
   bool driving = false, fault = false;         // fault: 0.5 s of signal without movement, or 60 deg the wrong way
   int dir = 0, fault_cmd = 0;                  // (motor wires swapped); cleared by moving the command
@@ -20,7 +22,7 @@ struct Lift {
 
   int step(int cmd, float deg, bool enc_ok, uint32_t now) {   // returns the pulse, 0 = no signal
     if (enc_ok) {
-      if (!seen) { seen = true; prev = deg; pos = deg > 340 ? deg - 360 : deg > 38 && deg < 120 ? deg + 360 : deg; }
+      if (!seen) { seen = true; prev = deg; pos = deg + 360 * roundf((mid - deg) / 360); }
       float step_deg = remainderf(deg - prev, 360.0f);
       if (now != last) vel += 0.2f * (step_deg * 1000.0f / (now - last) - vel);
       pos += step_deg; prev = deg;
@@ -31,7 +33,7 @@ struct Lift {
     if (!cmd) { driving = fault = following = false; return 0; }
     if (!enc_ok) { driving = false; return STOP; }
     cmd = cmd < 900 ? 900 : cmd > 1800 ? 1800 : cmd;
-    float target = (cmd - 900) * 0.5f;
+    float target = fminf(low + (cmd - 900) * 0.5f, top);
     if (!following) { following = true; want = target; want_vel = 0; }
     if (dt) want_vel += 0.1f * ((target - want) * 1000.0f / dt - want_vel);
     want = target;
@@ -44,6 +46,7 @@ struct Lift {
     if (moved > best + 2) { best = moved; t0 = now; }
     if (now - t0 > 500 || moved < -60) { fault = a >= 4; fault_cmd = cmd; driving = false; return STOP; }   // < 4 deg: near enough
     float u = KP * err + KF * want_vel - KD * vel + START * d * (a < 3 ? a / 3 : 1);   // follows the stick, brakes with the speed
+    if ((pos >= top && u > 0) || (pos <= low && u < 0)) return STOP;
     return STOP + (int)(u > MAX_OFF ? MAX_OFF : u < -MAX_OFF ? -MAX_OFF : u);
   }
 };
