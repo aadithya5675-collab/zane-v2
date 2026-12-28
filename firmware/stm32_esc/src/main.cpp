@@ -142,7 +142,7 @@ bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
 Lift lift_ctl;
-#define LIFT_ZERO_RAW 12                       // what the encoder reads at lift 0 = excavate (operator 2026-12-28, 20 mm pulley). Measure again
+#define LIFT_ZERO_RAW 3798                     // what the encoder reads at lift 0 = excavate (operator 2026-12-28, 20 mm pulley). Measure again
                                                // (bench/lift_pose.py) whenever the pulley or the magnet is changed
 static const float LIFT_ZERO = LIFT_ZERO_RAW * 360.0f / 4096;
 int lift_sig = 0;                              // pulse on PB5, 0 = none

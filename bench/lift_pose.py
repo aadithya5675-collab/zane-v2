@@ -1,5 +1,5 @@
 """Where the lift stands, before the transmitter goes on (Pi, zane-run stopped; it only listens, nothing moves): python3 bench/lift_pose.py [seconds]
-The travel fits into one turn (2026-12-28), so the STM32 count is right if the lift stood between -13 and 346 deg at power-on. A new pulley or magnet:
+The travel fits into one turn (2026-12-28), so the STM32 count is right if the lift stood between -48 and 312 deg at power-on. A new pulley or magnet:
 arms in the excavate position, cable just tight, transmitter OFF: the raw reading printed here is the new LIFT_ZERO_RAW in main.cpp."""
 import re
 import sys

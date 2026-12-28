@@ -28,7 +28,7 @@ A smaller way for tests 2, 4 and 5, here 6 m and 3 m:
        sudo systemctl stop zane-run
        python3 ~/zane-v2/bench/lift_pose.py
 
-   The travel fits into one turn. The count it prints must fit what you see: 0 excavate, 333 idle and dump (20 mm pulley). If it does not, leave the transmitter off: driving the lift would run it past its end.
+   The travel fits into one turn. The count it prints must fit what you see: 0 excavate, 264 idle and dump (20 mm pulley). If it does not, leave the transmitter off: driving the lift would run it past its end.
    **New pulley or magnet:** transmitter off, arms by hand in the excavate position, cable just tight. The "encoder raw" number it prints goes into `LIFT_ZERO_RAW` in `firmware/stm32_esc/src/main.cpp`, then build (`pio run`) and flash (`bench/stm_flash.py` on the Pi).
    With the old firmware (0 to 344) and the new pulley the lift would wind 60 mm of cable instead of 45: do not drive it before.
 3. **Lidar check in the sun** (one minute, motors off):
