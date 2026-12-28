@@ -2,7 +2,7 @@
     python3 bench/cam_summary.py [~/bags/run_X/camera]   (default: newest run)"""
 import glob, json, os, sys, collections, numpy as np
 d = sys.argv[1] if len(sys.argv) > 1 else sorted(glob.glob(os.path.expanduser('~/bags/run_*/camera')))[-1]
-R = [json.load(open(f)) for f in sorted(glob.glob(d + '/*.json'))]
+R = [r for r in (json.load(open(f)) for f in sorted(glob.glob(d + '/*.json'))) if isinstance(r, dict) and 't_cap' in r]
 print(d, len(R), 'frames')
 if R:
     t = np.array([r['t_cap'] for r in R]); a = np.array([r['age'] for r in R])
