@@ -1,14 +1,14 @@
 // Lift motor on one servo-type signal (1500 us = stop, above = angle up, recorded 2026-12-25), driven until the AS5600
 // shows the wanted angle (operator 2026-12-25). Command 900 us (CH5) = 0 deg = LIFT_ZERO, 2 us per deg up to LIFT_TOP; more stays there.
 // The travel fits into one turn (operator 2026-12-28), so a start needs no memory: the encoder angle is taken as the one within half a turn of
-// the middle of the travel (-51..309 deg). Outside that at power-on it is a turn off; while powered it counts on past the ends.
+// the middle of the travel (-3..356 deg). Outside that at power-on it is a turn off; while powered it counts on past the ends.
 #pragma once
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
 #ifndef LIFT_TOP
-#define LIFT_TOP 258   // deg from excavate up to idle / dump: the same 45 mm of cable on the 20 mm pulley of 2026-12-28 as 344 deg on the 15 mm one
+#define LIFT_TOP 353   // deg from excavate up to idle (operator 2026-12-28, 20 mm pulley, read with a weak magnet; 45 mm of cable would be 258)
 #endif
 
 struct Lift {

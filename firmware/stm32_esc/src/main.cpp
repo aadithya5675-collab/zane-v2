@@ -113,7 +113,7 @@ void finish_turn(const char *result);
 static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
 static const int B_IDLE_T = 1137, B_IDLE_L = 900 + 2 * LIFT_TOP;    // idle / carry pose, lift at the top (lift: operator 2026-12-28, tilt 2026-12-27)
 static const int B_DIG_T = 1110, B_DIG_L = 900;       // excavate entry pose, lift 0 deg
-static const int B_DUMP_T = 2100, B_DUMP_L = B_IDLE_L;    // dump pose, lift as in idle
+static const int B_DUMP_T = 2100, B_DUMP_L = 900 + 2 * 172;    // dump pose, lift 172 deg, below idle (operator 2026-12-28, 20 mm pulley)
 static const int B_DIG_END_T = B_DIG_T - (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (less us = curl, more = tip since 2026-12-26)
 static const int B_TILT_MIN = 902;             // lowest tilt the operator has driven; the shake stays above it
 static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
@@ -142,8 +142,8 @@ bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
 Lift lift_ctl;
-#define LIFT_ZERO_RAW 4059                     // what the encoder reads at lift 0 = excavate, cable just tight (operator 2026-12-28, 15 mm pulley).
-                                               // Measure again (bench/lift_pose.py) whenever the pulley or the magnet is changed: NOT YET DONE for the 20 mm one
+#define LIFT_ZERO_RAW 96                       // what the encoder reads at lift 0 = excavate (operator 2026-12-28, 20 mm pulley). Taken with a weak magnet that
+                                               // has moved since: measure dig, dump and idle again (bench/lift_pose.py)
 static const float LIFT_ZERO = LIFT_ZERO_RAW * 360.0f / 4096;
 int lift_sig = 0;                              // pulse on PB5, 0 = none
 extern int enc_raw, enc_status;
