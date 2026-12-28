@@ -17,7 +17,6 @@ colcon build --symlink-install --base-paths src packages --packages-skip multiro
 
 ## Locked settings
 
-- **Depth:** [`config/depth.yaml`](config/depth.yaml) is the best mode measured on the Pi 5.
-  It uses Depth Anything V2 Small int8 at 252 px on ONNX Runtime, 2 threads pinned to cores 2–3, with spinning off, and runs at about 2.3 FPS.
-  Reuse it as is; [PI_SETUP_LOG.md](PI_SETUP_LOG.md) has the measurements behind it.
+- **Depth:** Depth Anything 3 Small, fine-tuned on hollows and low rocks (`da3s_336x182_half_all12_mm.onnx`), 336x182, about 2.5 frames/s on the Pi 5.
+  See [docs/CAMERA_TUNING.md](docs/CAMERA_TUNING.md); the arena procedure is in [docs/ARENA_TESTS.md](docs/ARENA_TESTS.md).
 - **Pi:** stock 2.4 GHz (the overclock made depth slower), zram swap, unused services disabled.

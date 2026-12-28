@@ -132,10 +132,10 @@ def test_a_blocked_turn_is_not_just_asked_again(rover):
     over(-0.28, 1.0, 1.0)
     over(-0.02, 0.0, 1.0)                                             # called off early: the operator took over, nothing is in the way
     assert not n.esc.active and not n.wm.bumps
-    for after in (1.0, 2.6):                                          # taken over, or blocked
+    for after, state in ((1.0, 'failed'), (2.6, 'blocked')):          # taken over, or given up by the STM32
         n.bucket_state = 'turned'
         over(-0.02, 0.0, after)
-        assert n.bucket_state == 'failed' and not n.esc.active          # no digging the wrong way round
+        assert n.bucket_state == state and not n.esc.active
     n.bucket_state = None
     over(-0.02, 0.0, 2.6)                                             # the STM32's time was up: something beside the rover
     assert n.esc.active and n.wm.bumps
@@ -221,7 +221,7 @@ def test_a_waypoint_inside_a_heap_is_given_up_from_further_off(monkeypatch):
         monkeypatch.setattr(fa, 'plan_grid', lambda pts, pose, g, *a: (0.0, abs(g[0] - pose[0]) < 1.5, 0.0))
         while r.x < 1.1:
             r.step(v=0.4)
-        for later, given_up in ((0.0, False), (5.0, False), (4.0, True)):    # 1.4 m before it
+        for later, given_up in ((0.3, False), (5.0, False), (4.0, True)):    # 1.4 m before it; a plan is kept for 0.25 s
             r.t += later
             r.n._way()
             assert r.n.no_way == given_up
@@ -269,6 +269,23 @@ def test_a_turn_just_planned_is_planned_anew_when_something_comes_into_its_way(m
         r.close()
 
 
+def test_the_heading_it_has_is_favoured_only_right_after_a_turn(monkeypatch):
+    """"A bit further, then turn" won every time: 3 m the wrong way with the goal 60 deg to the side (run 175202, 2026-12-27)."""
+    import zane_drive.forward_avoid as fa
+    r = Rover("route:='5.0,0.0'", 'route_plan:=true')
+    try:
+        last = []
+        monkeypatch.setattr(fa, 'plan_grid', lambda pts, pose, g, cfg, before, *a: last.append(before) or (0.0, False, 0.0))
+        for _ in range(4):
+            r.step()
+        for driven, planned, favoured in ((0.5, 0.0, True), (1.2, 0.0, False), (1.2, 0.6, True)):      # 0.6: a turn it is about to make is kept
+            r.n.turned_at, r.n.way_seen = (r.x - driven, r.y), (r.t - 1.0, r.n.leg, planned, False)
+            r.n._way()
+            assert (last[-1] is not None) == favoured
+    finally:
+        r.close()
+
+
 def test_something_right_behind_the_waypoint_is_no_reason_to_go_round_it():
     r = Rover("route:='2.5,0.0;2.5,-3.0'", 'route_plan:=true')
     try:
@@ -293,6 +310,50 @@ def test_but_the_bucket_does_not_dig_in_front_of_it():
         r.close()
 
 
+def test_a_turning_place_with_a_rock_beside_it_moves():
+    """The turn before the bucket was blocked by it, and a blocked turn ends the route (3 of 28 simulated ones, 2026-12-28)."""
+    r = Rover("route:='2.5,0.0,E180;0.0,0.0'", 'route_plan:=true')
+    try:
+        for _ in range(60):
+            r.post = (2.5 - r.x, 0.4)
+            r.step(v=0.4 if r.x < 1.3 else 0.0)
+        x, y = r.n.route[0][:2]
+        assert r.n.leg == 0 and math.dist((x, y), (2.5, 0.0)) <= 0.61 and math.dist((x - 0.12, y), (2.5, 0.4)) > 0.53, (x, y, r.x)
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize('behind, straight', [(1.2, False), (1.9, True)])
+def test_it_turns_so_that_the_digging_has_room_behind(behind, straight):
+    """Digging backed up 1.35 m in run 173424 (2026-12-22); 0.9 m was all that was asked for."""
+    r = Rover("route:='1.0,0.0,E180;0.0,0.0'")
+    try:
+        asked = []
+        r.n.turn_pub = NS(publish=lambda m: asked.append(math.degrees(m.data)))
+        while r.n.bucket_state is None:
+            r.post = (1.0 + 0.55 + behind - r.x, 0.0)
+            r.step(v=0.4 if r.n.last_v > 0.0 else 0.0)
+            assert r.t < 112
+        assert asked and (abs(asked[-1]) > 179) == straight and abs(asked[-1]) >= 119, asked
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize('crater', [True, False], ids=['craters', 'low rocks'])
+def test_boxed_in_by_craters_it_gives_them_up_for_a_while(crater):
+    """A crossed crater costs 20 points, standing there the run (2026-12-28). Rocks stay what they are."""
+    r = Rover('use_camera:=true', "route:='4.0,0.0'", 'route_plan:=true')
+    try:
+        ring, r.post = [q for a in np.radians(np.arange(0, 360, 3)) for q in (0.85 * math.cos(a), 0.85 * math.sin(a))], (9.0, 9.0)
+        for k in range(int(8.0 / DT)):
+            r.n._on_craters(NS(data=ring if crater and k * DT > 0.6 else []))
+            r.n._on_cam_pts(NS(data=ring if k * DT > 0.6 else []))             # first it takes its place on the route
+            r.step(v=0.0)
+        assert (r.n.cross_t > r.t) == crater and (len(r.n.cam_pts) == 0) == crater, r.n.cross_t
+    finally:
+        r.close()
+
+
 def test_without_a_report_of_the_turn_there_is_no_digging():
     r = Rover("route:='1.0,0.0,E180'")
     try:
@@ -304,6 +365,27 @@ def test_without_a_report_of_the_turn_there_is_no_digging():
         for _ in range(int(14.0 / DT)):
             r.step(v=0.0)
         assert r.n.bucket_state == 'failed' and r.n.goal_done and not asked
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize('rock', [False, True], ids=['free behind', 'rock behind'])
+def test_a_blocked_turn_before_digging_does_not_end_the_route(rock):
+    r = Rover("route:='1.0,0.0,E180;0.0,0.0'")
+    try:
+        asked, r.post = [], (9.0, 9.0)
+        r.n.bucket_pub = NS(publish=lambda m: asked.append(m.data))
+        while r.n.bucket_state is None:
+            r.step(v=0.4 if r.n.last_v > 0.0 else 0.0)
+            assert r.t < 112
+        for _ in range(int(12.2 / DT)):
+            r.step()
+        r.post = (-1.0, 0.0) if rock else r.post
+        r.step()
+        r.n._on_turn_done(Float32MultiArray(data=[math.pi, 2.0, 0.0]))
+        for _ in range(int(2.0 / DT)):
+            r.step()
+        assert asked == ([] if rock else ['EXCAVATE']) and r.n.leg == rock and not r.n.goal_done
     finally:
         r.close()
 

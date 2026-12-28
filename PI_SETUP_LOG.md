@@ -1,5 +1,7 @@
 # Pi setup log
 
+Scripts and documents named here that no longer exist are in the git history before 2026-12-28.
+
 Pi 5 4 GB, hostname `Zane`, user `zane`. The IP is 192.168.137.15 (Windows hotspot), but it may change.
 
 ## 2026-12-15

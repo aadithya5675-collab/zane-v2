@@ -145,7 +145,7 @@ def runs():
 
 
 # ---------------------------------------------------------------- split, fixed 2026-12-22 before any training (whole runs, never frames)
-TEST = ['yard/103246', 'yard/103510', 'yard/120019',               # also held out by ft3 / ft4
+TEST = ['yard/103246', 'yard/103510', 'yard/120019',               # also held out by the earlier fine-tunes
         'web09/arena1', 'web09/arena_frames',                      # the other day; the same crater is also in 12-08 runs
         'web08/sun9', 'web08/sun10']
 DEV = ['yard/102935', 'web08/sun5', 'web08/run1208d']              # to choose between training variants

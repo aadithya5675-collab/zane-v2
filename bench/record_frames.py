@@ -1,4 +1,4 @@
-"""Record Pi Cam frames during a run for depth training (PLAN_2026-12-17 section D1). Runs no model: recording only.
+"""Record Pi Cam frames during a run for depth training. Runs no model: recording only.
 
   python3 record_frames.py SESSION         -> ~/depthdata/SESSION/<unix_time_ns>.jpg + camera.json
 Started by run.launch.py (frames:=true) with the same SESSION name as the bag, so frames match /scan_raw by time

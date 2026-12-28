@@ -1,5 +1,5 @@
-"""Low rocks and craters from one aligned depth frame (camera plan 2026-12-22; design from GPT-6.3 + agy,
-docs/research/*camera_hazards_2026-12-22*). Pure numpy + OpenCV, no ROS: tested on the laptop.
+"""Low rocks and craters from one aligned depth frame (camera plan 2026-12-22; design from GPT-6.3 + agy).
+Pure numpy + OpenCV, no ROS: tested on the laptop.
 
 Input: Z = optical-axis depth (m) from bench/ground_align.py ('affine' mode at the known pitch), the BGR frame resized to
 the same size. Output: rock points in base_link (x ahead, y left; m), plus a status dict.
@@ -32,7 +32,7 @@ CFG = {
     # craters
     'crater_h': 0.04,                                    # lower than this beside the rover = not plain near ground (frame check)
     # hollows as the fine-tuned network shows them: about a third of their true depth. Chosen on rendered drives (bench/cam_approach.py)
-    'map_x': (0.30, 1.6), 'pit_span': 0.70, 'pit_deep': 0.018, 'pit_rim': 0.4, 'pit_area': 0.010, 'pit_width': 0.10, 'pit_top': 0.03, 'pit_edge': 0.012,
+    'map_x': (0.30, 1.6), 'pit_span': 0.70, 'pit_deep': 0.025, 'pit_rim': 0.4, 'pit_area': 0.010, 'pit_width': 0.10, 'pit_top': 0.03, 'pit_edge': 0.012,
 }
 
 

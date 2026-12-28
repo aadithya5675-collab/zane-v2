@@ -1,18 +1,22 @@
 // Lift motor on one servo-type signal (1500 us = stop, above = angle up, recorded 2026-12-25), driven until the AS5600
-// shows the wanted angle (operator 2026-12-25). Command 900..1588 us (CH5) = 0..344 deg, 0 = LIFT_ZERO; more stays at 344.
-// The travel fits into one turn (operator 2026-12-28), so a start needs no memory: the encoder angle is taken as -8..352 deg.
-// Outside that at power-on it is a turn off; while powered it counts on past the ends.
+// shows the wanted angle (operator 2026-12-25). Command 900 us (CH5) = 0 deg = LIFT_ZERO, 2 us per deg up to LIFT_TOP; more stays there.
+// The travel fits into one turn (operator 2026-12-28), so a start needs no memory: the encoder angle is taken as the one within half a turn of
+// the middle of the travel (-51..309 deg). Outside that at power-on it is a turn off; while powered it counts on past the ends.
 #pragma once
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
+#ifndef LIFT_TOP
+#define LIFT_TOP 258   // deg from excavate up to idle / dump: the same 45 mm of cable on the 20 mm pulley of 2026-12-28 as 344 deg on the 15 mm one
+#endif
+
 struct Lift {
   static const int STOP = 1500, MAX_OFF = 500;   // us, full speed (operator 2026-12-25)
   static constexpr float KP = 5, KD = 0.6f, KF = 0.4f, START = 50;   // us per deg, us per deg/s of the lift, of the
                                                // stick, us to get it moving (fitted to three recordings: 30 ms dead time, no motion below ~45 us)
-  float top = 344, low = 0;                    // deg, never driven outside: idle / dump and excavate, set by the operator 2026-12-28
-  float mid = 172;                             // a start takes the turn nearest to this, the middle of the travel
+  float top = LIFT_TOP, low = 0;               // deg, never driven outside: idle / dump and excavate
+  float mid = LIFT_TOP / 2.0f;                             // a start takes the turn nearest to this, the middle of the travel
   bool seen = false, following = false;        // pos and prev are real; want is real
   bool driving = false, fault = false;         // fault: 0.5 s of signal without movement, or 60 deg the wrong way
   int dir = 0, fault_cmd = 0;                  // (motor wires swapped); cleared by moving the command

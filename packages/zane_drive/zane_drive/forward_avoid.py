@@ -4,7 +4,7 @@ decision per filtered scan (/scan, ~13 Hz), published as /cmd_vel for esc_driver
 Logic is in avoid.decide (unit-tested); this file only converts the scan to rover-frame points.
 variable_speed (operator 2026-12-17): forward speed from speed_plan.SpeedPlanner (ramp up when free from the last
 run's speed, slow near obstacles, push harder when the lidar says it is stuck). Off = the fixed forward_speed.
-TF/timing (2026-12-19, research docs/research/agy_tf_side_collisions_2026-12-19.md): the laser->base_link transform
+TF/timing (2026-12-19): the laser->base_link transform
 is looked up at the scan's own stamp; the scan is corrected for its age (rotation from the STM32 yaw rate, travel from
 the commanded speed x real_speed_scale); close points are remembered for memory_age_s (memory.ObstacleMemory) so
 obstacles that drop out or pass beside the body still count for the turn and curve checks.
@@ -36,8 +36,8 @@ from tf2_ros import Buffer, TransformListener
 
 from zane_drive.avoid import _strip, arc_hits, decide, find_gap, outline, turn_angle
 from zane_drive.escape import EscapeController, LocalGrid
-from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, corner_kind, from_odom,
-                             goal_distance, goal_step, heading_clear, leg_heading, plan_grid, simplify_path, to_odom, wrap)
+from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, bucket_turn, corner_kind, from_odom,
+                             goal_distance, goal_step, heading_clear, leg_heading, plan_grid, room_behind, simplify_path, to_odom, wrap)
 from zane_drive import snap
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
@@ -49,7 +49,7 @@ class ForwardAvoid(Node):
     def __init__(self):
         super().__init__('forward_avoid')
         defaults = {'forward_speed': 0.15, 'turn_rate': 0.6, 'half_width': 0.24, 'side_margin': 0.05,
-                    'front_x': 0.31, 'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60,
+                    'front_x': 0.32, 'stop_distance': 0.60, 'clear_margin': 0.15, 'steer_distance': 0.60,
                     'camera_grow_m': 0.0, 'steer_rate': 0.3, 'steer_speed_factor': 0.7, 'back_x': -0.55, 'body_margin': 0.03,
                     'step_deg': 5.0, 'max_turn_deg': 120.0, 'max_range': 3.0,
                     'variable_speed': False, 'speed_file': '~/.zane/last_speed.json', 'start_us': 178.0,
@@ -114,7 +114,7 @@ class ForwardAvoid(Node):
             self.create_subscription(CollisionMonitorState, 'collision_monitor_state', self._on_cm, 10)
         except ImportError:
             pass
-        # confined-space escape (plan docs/PLAN_confined_planner_2026-12-19.md): local grid in a frame that follows
+        # confined-space escape: local grid in a frame that follows
         # the STM32 yaw and the real pulses; only used in turn_mode angle
         self.esc = EscapeController() if self.cfg['escape'] else None
         if self.esc is not None:
@@ -145,6 +145,8 @@ class ForwardAvoid(Node):
         self.body = tuple(self.cfg[k] for k in ('back_x', 'front_x', 'half_width')) + (0.05,)        # for the world memory: nothing real in there
         self.crumbs = [] if self.route and self.route[-1] == ('back',) else None   # driven path for 'back'
         # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
+        self.turned_at = None         # where the last turn on the spot ended
+        self.asked_for = {}           # waypoints _make_room has moved: where they were
         self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
                               confirm_hits=self.cfg['wm_confirm_hits'], keep_s=self.cfg['wm_keep_s'],
                               see_through=self.cfg['wm_see_through'],
@@ -154,7 +156,9 @@ class ForwardAvoid(Node):
         # camera hazards (camera_hazards.py, plan 2026-12-22): low rocks / craters the lidar misses, odom-frame points
         self.cam_pts, self.cam_state, self.cam_since, self.cam_t = np.zeros((0, 2)), 'nodata', -1.0, 0.0
         self.odom_t, self.cam_block = 0.0, False
+        self.craters, self.dips, self.cross_t = np.zeros((0, 2)), False, 0.0      # its craters alone; are they among cam_pts; until when it drives across them
         if self.cfg['use_camera']:
+            self.create_subscription(Float32MultiArray, 'camera/craters', self._on_craters, 10)       # before the hazards: sent in this order
             self.create_subscription(Float32MultiArray, 'camera/hazards', self._on_cam_pts, 10)
             self.create_subscription(String, 'camera/status', self._on_cam_status, 10)
         self.track, self.gone = deque(), 0.0      # measured_pose: (t, m driven so far) of the last motion_window_s from gyro_odom
@@ -239,8 +243,15 @@ class ForwardAvoid(Node):
                 out.append((v[0], v[1], v[2] if len(v) == 3 else 0.0))
         return out, actions
 
+    def _on_craters(self, m):
+        self.craters = np.asarray(m.data, np.float64).reshape(-1, 2)
+
     def _on_cam_pts(self, m):
         self.cam_pts = np.asarray(m.data, np.float64).reshape(-1, 2)
+        dip = np.isin(self.cam_pts @ (1, 1j), self.craters @ (1, 1j))         # the same points, so exactly equal
+        self.dips = bool(dip.any())
+        if self._now() < self.cross_t:
+            self.cam_pts = self.cam_pts[~dip]
         self.cam_edge, grow = np.zeros((0, 2)), self.cfg['camera_grow_m']
         if grow > 0.0 and len(self.cam_pts):          # the map is 10-20 cm off by the time it turns beside a thing it saw 15 s ago
             self.cam_edge, self.cam_pts = outline(self.cam_pts, grow), outline(self.cam_pts)
@@ -341,8 +352,17 @@ class ForwardAvoid(Node):
                 return kept                                                    # something new in the turn does (-9: what lies ahead after it is not asked)
         known = np.vstack((self.wm.known(self.odom_pose, self.body), near, self.cam_seen))
         fresh = self.way_seen[1] == self.leg and now - self.way_seen[0] < 30.0
+        if fresh and self.turned_at is not None and self.way_seen[2] is not None and abs(wrap(self.way_seen[2] - th)) < math.radians(1.5 * self.cfg['step_deg']):
+            # the heading it has is favoured only for the first metre after a turn: "a bit further, then turn" won every time, 3 m the wrong way with
+            # the goal 60 deg to the side (175202, 2026-12-27; simulated: 2 of 36 drives 28 m long instead of 16)
+            fresh = math.dist(self.turned_at, self.odom_pose[:2]) < 1.0
         t0 = time.perf_counter()
         way, stay, self.back_out = plan_grid(known, self._rpose(), self._leg()[1], self.cfg, self.way_seen[2] if fresh else None, back, self.cam_ring)
+        if back and self.dips and now > self.cross_t and (way is None or stay and self.leg in self.actions):
+            # blocked, and backing out does not help: a crater crossed costs 20 points, standing here the run. False ones up to 1 m wide boxed it in
+            # (43 marks in the runs of 2026-12-27; simulated on 9 x 5 m: 17 of 28 runs finished)
+            self.cross_t = now + 12.0
+            self.get_logger().info('route: the craters leave no way, driving across for 12 s')
         self.stay_since = (self.stay_since or now) if stay and goal_distance(self._rpose(), self._leg()[1]) <= self.cfg['goal_give_m'] else None
         stay = stay and self.cfg['goal_give_m'] > 0.0
         if stay and self.stay_first[0] != self.leg:
@@ -353,6 +373,25 @@ class ForwardAvoid(Node):
         if time.perf_counter() - t0 > 0.12:                      # 0.02 on the laptop; not measured on the Pi yet
             self.get_logger().warn(f'route planner took {(time.perf_counter() - t0) * 1000:.0f} ms', throttle_duration_sec=5.0)
         return way
+
+    def _make_room(self, rp):
+        """A waypoint where it turns before the bucket works moves to the nearest place it can turn in, up to 60 cm off: a rock beside it blocked
+        that turn, and a blocked turn ends the route (3 of 28 simulated ones)."""
+        c, b = self.cfg, self._leg()[1]
+        if self.wm is None or self.bucket_state is not None or not self.actions.get(self.leg, (None, 0.0))[1] or goal_distance(rp, b) > 1.5:
+            return
+        need = math.hypot(max(c['front_x'] - c['pivot_x'], c['pivot_x'] - c['back_x']), c['half_width']) + c['body_margin']
+        turn = np.array([[math.cos(rp[2]), math.sin(rp[2])], [-math.sin(rp[2]), math.cos(rp[2])]])
+        pts = (np.vstack((self.wm.known(self.odom_pose, self.body), self.bare_pts)) - (c['pivot_x'], 0.0)) @ turn + rp[:2]      # it turns round pivot_x, not round base_link
+        room = lambda q: np.hypot(*(pts - q).T).min(initial=9.0)
+        if room(b) >= need - 0.05:
+            return
+        first = self.asked_for.setdefault(self.leg, b)
+        spots = [(first[0] + r * math.cos(a), first[1] + r * math.sin(a)) for r in (0.0, 0.15, 0.3, 0.45, 0.6) for a in np.radians(np.arange(0, 360, 30))]
+        best = min(spots, key=lambda q: math.dist(q, first) + 5.0 * max(need - room(q), 0.0))
+        if math.dist(best, b) > 0.1:
+            self.route[self.leg] = (*from_odom(self.goal_start, best), self.route[self.leg][2])
+            self.get_logger().info(f'route: no room to turn at waypoint {self.leg + 1}, {math.dist(best, first):.2f} m beside it instead')
 
     def _blend_cmd(self, sign):
         cmd = Twist()
@@ -440,14 +479,15 @@ class ForwardAvoid(Node):
         now, asked = self._now(), self.turn_pending_since
         self.avoid_turn_pending = False
         self.turn_pending_since = None
+        self.turned_at = None if self.odom_pose is None else tuple(self.odom_pose[:2])
         self._reset_stuck()
-        if self.bucket_state == 'turned' and self.cfg['bump_keep_s'] > 0.0 and len(m.data) == 3 and not m.data[2]:
-            self.bucket_state = 'failed'                     # the turn before EXCAVATE / DUMP, blocked or taken over: never do that facing the wrong way
-            return
         # the STM32 gives a turn up after 1.5 s + 1 s per 17 deg; one that ends earlier was called off (the operator took over)
-        if len(m.data) == 3 and not m.data[2] and asked is not None and now - asked > 1.4 + abs(m.data[0]) / 0.3 \
-                and abs(m.data[0]) - m.data[1] * math.copysign(1.0, m.data[0]) > math.radians(5) \
-                and self.stm_mode == 'A' and self.cfg['bump_keep_s'] > 0.0 and self.esc is not None and self.yaw:
+        given_up = len(m.data) == 3 and not m.data[2] and asked is not None and now - asked > 1.4 + abs(m.data[0]) / 0.3 and self.stm_mode == 'A'
+        if self.bucket_state == 'turned' and self.cfg['bump_keep_s'] > 0.0 and len(m.data) == 3 and not m.data[2]:
+            self.bucket_state = 'blocked' if given_up else 'failed'      # the turn before EXCAVATE / DUMP. A blocked one ended the route: 4 of 28 simulated
+            return
+        if given_up and abs(m.data[0]) - m.data[1] * math.copysign(1.0, m.data[0]) > math.radians(5) \
+                and self.cfg['bump_keep_s'] > 0.0 and self.esc is not None and self.yaw:
             # asked for again and again otherwise, up to the end of the run in bench/arena_sim.py
             self.get_logger().info('turn blocked: trying another way')
             yaw = self.yaw[-1][1]
@@ -656,7 +696,9 @@ class ForwardAvoid(Node):
         if rp is not None and self.no_way and not self.arrived and self.leg not in self.actions:     # something stands on it (a mound: 2 min in front of it)
             self.get_logger().info(f'route: no way to waypoint {self.leg + 1}: {goal_distance(rp, self._leg()[1]):.1f} m from it is near enough')
             self.arrived = True
-        if rp is not None and (self.arrived or at_goal(rp, *self._leg(), c)):
+        if rp is not None and not self.arrived:
+            self._make_room(rp)
+        if rp is not None and (self.arrived or at_goal(rp, *self._leg(), dict(c, goal_pass_m=0.2) if self.leg in self.asked_for else c)):     # moved for its room: really go there
             # arrival first, before avoidance and escape (zane_drive/goal.py, run 01:56); latched until the next leg
             # (run 03:18). Then: corners up to corner_pass_deg are passed without stopping; else stop fully, hold if
             # asked, turn to face the next leg (the last: the start heading) if the pivot touches nothing, go on.
@@ -699,11 +741,23 @@ class ForwardAvoid(Node):
                 if self.bucket_state is None and turn_deg:
                     if self.stm_mode != 'A' or not self._still(now):
                         return                           # stop fully before turning (research item 1)
-                    self.bucket_state = 'done' if act == 'TURN' else 'turned'         # shortcut: no clearance check, it came from there
-                    self.turn_pub.publish(Float32(data=math.radians(turn_deg)))
+                    self.bucket_state = 'done' if act == 'TURN' else 'turned'
+                    known = self.bare_pts if self.wm is None else np.vstack((self.wm.known(self.odom_pose, self.body), self.bare_pts))
+                    # digging backs up 0.85 and 1.35 m (173237, 173424, 2026-12-22): 1.6 m free behind it if there is a turn for that, else 0.9
+                    ang = next((a for back in ((1.6, 0.9) if act == 'EXCAVATE' else (0.0,)) for margin in (c['body_margin'], 0.03)
+                                if (a := bucket_turn(known, dict(c, body_margin=margin), math.radians(turn_deg), back, 0.4 * (act == 'DUMP'))) is not None), None)
+                    if ang is None:
+                        self.get_logger().warn(f'route: no free turn for {act} at waypoint {self.leg + 1}, turning all the same')
+                        ang = math.radians(turn_deg)
+                    turn_deg = math.degrees(ang)
+                    self.turn_pub.publish(Float32(data=ang))
                     self.turn_pending_since = now
                     self.get_logger().info(f'route: at waypoint {self.leg + 1}, turning {turn_deg:+g} deg' + ('' if act == 'TURN' else f' before {act}'))
                     return
+                if self.bucket_state == 'blocked':       # it works the way it faces now, where there is room behind it; else on without it
+                    fits = act == 'DUMP' or room_behind(self.bare_pts, c, 0.9)
+                    self.bucket_state = 'turned' if fits else 'done'
+                    self.get_logger().warn(f'route: turn blocked at waypoint {self.leg + 1}, {act} ' + ('the way it stands' if fits else 'left out'))
                 if self.bucket_state in (None, 'turned'):
                     if self.stm_mode != 'A' or not self._still(now):
                         return                           # stand still first: the routine drives on its own
@@ -869,6 +923,8 @@ class ForwardAvoid(Node):
             plan_cfg = dict(c, reverse_enabled=False)    # just reversed: turn into the new room first
         v, w, new_turn = decide(all_pts, plan_cfg, self.turning)
         planned, seen = None, all_pts
+        if v > 0.0 and w != 0.0 and self._way() is not None:
+            w = 0.0                                      # goal_step below steers by the plan: "away from it" bent off the middle of a gap 1 m before it
         if c['route_plan'] and v == 0.0 and self.turn_pending_since is None and self.stm_mode == 'A':
             # blocked for the usual clearance: what does the way to the waypoint do here? Backing out first is escape mode's job
             backs = (0.2, 0.35, 0.5) if self.esc is not None and yaw is not None else ()
@@ -887,8 +943,11 @@ class ForwardAvoid(Node):
                 self._escape(now, yaw)
                 return
             else:
-                if abs(planned) <= math.radians(c['step_deg']) * 1.01 and go[0] > 0.0:
+                if abs(planned) <= math.radians(c['goal_turn_deg']) and go[0] > 0.0:
                     v, w, new_turn = 0.5 * go[0], 0.0, 0                               # half of any speed it has is below min_us: at min_us
+                    if abs(planned) > math.radians(c['goal_corr_on_deg']) and not arc_hits(self.bare_pts, dict(c, body_margin=narrow), v * c['real_speed_scale'],
+                                                                                           math.copysign(c['goal_corr_w'], planned), c['arc_horizon_s'], c['arc_dt']):
+                        w = math.copysign(c['goal_corr_w'], planned)                   # to the middle of the gap by a curve: turns on the spot swing its corners
                     # what is beside it there is not 'close ahead': that kept the check for standing still off (65 s in a soft patch)
                     seen = self.bare_pts[np.abs(self.bare_pts[:, 1]) < c['half_width'] + narrow]
                 elif planned:

@@ -44,6 +44,8 @@
 //   #L,<ms>,<raw>,<status>,<agc>,<enc_errors>,<mpu_errors>,<lift_pulse>,<lift_stuck>,<lift_deg>*XX   10 Hz: lift encoder AS5600: raw angle 0..4095 (-1 = no
 //                                           answer), status 32 magnet seen | 16 too weak | 8 too strong, agc gain, failed
 //                                           reads of the encoder and of the MPU since start (same I2C bus)
+//   #G,<ms>,<nose_up_mrad>,<left_up_mrad>*XX   20 Hz: how the rover stands (operator 2026-12-28), from the Madgwick filter: angle of the board's
+//                                           x axis and of its y axis above the horizontal
 //   #E,<ms>,<mode>*XX                       on every mode change, sent 3 times (O off, M manual, A auto: Pi takes over)
 //        mode O/M/A, rx 1 = receiver frames ok, fs 1 = Pi link failsafe, flags: 1 gyro calibrated, 2 I2C error,
 //        4 steering saturated, 8 the last reset was the watchdog, 16 MPU configuration was found wrong and re-applied
@@ -109,9 +111,9 @@ void finish_turn(const char *result);
 // bucket routines (operator 2026-12-22): the v1 EXCAVATE / DUMP sequence (zane_v1 rover-core bucket_routines.py, tuned
 // on sand 2026-12-09) with the v2 poses the operator set by transmitter 2026-12-22. Pulses in us; drive offsets + forward.
 static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
-static const int B_IDLE_T = 1137, B_IDLE_L = 1588;    // idle / carry pose, lift 344 deg (lift: operator 2026-12-28, tilt 2026-12-27)
+static const int B_IDLE_T = 1137, B_IDLE_L = 900 + 2 * LIFT_TOP;    // idle / carry pose, lift at the top (lift: operator 2026-12-28, tilt 2026-12-27)
 static const int B_DIG_T = 1110, B_DIG_L = 900;       // excavate entry pose, lift 0 deg
-static const int B_DUMP_T = 2100, B_DUMP_L = 1588;    // dump pose, lift 344 deg as in idle
+static const int B_DUMP_T = 2100, B_DUMP_L = B_IDLE_L;    // dump pose, lift as in idle
 static const int B_DIG_END_T = B_DIG_T - (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (less us = curl, more = tip since 2026-12-26)
 static const int B_TILT_MIN = 902;             // lowest tilt the operator has driven; the shake stays above it
 static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
@@ -140,7 +142,9 @@ bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
 Lift lift_ctl;
-static const float LIFT_ZERO = 4059 * 360.0f / 4096;   // encoder angle that is lift 0 = excavate (operator 2026-12-28); measure again if the magnet moves
+#define LIFT_ZERO_RAW 4059                     // what the encoder reads at lift 0 = excavate, cable just tight (operator 2026-12-28, 15 mm pulley).
+                                               // Measure again (bench/lift_pose.py) whenever the pulley or the magnet is changed: NOT YET DONE for the 20 mm one
+static const float LIFT_ZERO = LIFT_ZERO_RAW * 360.0f / 4096;
 int lift_sig = 0;                              // pulse on PB5, 0 = none
 extern int enc_raw, enc_status;
 int out_right = NEUTRAL, out_left = NEUTRAL, out_tilt = 0, out_lift = 0;
@@ -210,7 +214,7 @@ bool mpu_init() {
 }
 // MPU6050 burst read: gyro rad/s and accel in g, body frame x forward, y left, z up (board flat, z up: verified
 // on the Pi 2026-12-17, left turn = +z). If the board is ever mounted upside down set MOUNT_FLIP: it negates y and z
-// together on both sensors (negating only z would make a left-handed frame; research: agy_madgwick).
+// together on both sensors (negating only z would make a left-handed frame).
 static const bool MOUNT_FLIP = false;
 bool imu_read(float g[3], float a[3]) {
   Wire.beginTransmission(MPU_ADDR); Wire.write(0x3B);
@@ -278,6 +282,9 @@ float quat_yaw() { return atan2f(2 * (q0 * q3 + q1 * q2), 1 - 2 * (q2 * q2 + q3 
 float earth_yaw_rate(float gx, float gy, float gz_) {
   return 2 * (q1 * q3 - q0 * q2) * gx + 2 * (q2 * q3 + q0 * q1) * gy + (1 - 2 * (q1 * q1 + q2 * q2)) * gz_;
 }
+
+float nose_up() { return asinf(constrain(2 * (q1 * q3 - q0 * q2), -1.0f, 1.0f)); }   // rad: earth z of the body x axis, of the body y axis
+float left_up() { return asinf(constrain(2 * (q2 * q3 + q0 * q1), -1.0f, 1.0f)); }
 
 float bias[3] = {0, 0, 0};
 // 3 s still at power-up (the ESC arms at neutral meanwhile): gyro bias on all axes, filter started level from the
@@ -746,6 +753,13 @@ void loop() {
   else if (mode == M_AUTO) run_auto(dt, now);
   else { holding = false; i_term = 0.0f; all_safe(); }
 
+  static uint32_t last_tilt = 0;
+  if (now - last_tilt >= 50) {
+    last_tilt = now;
+    char b[48];
+    snprintf(b, sizeof b, "G,%lu,%ld,%ld", (unsigned long)now, lroundf(nose_up() * 1000), lroundf(left_up() * 1000));
+    send(b);
+  }
   if (now - last_status >= 100) {
     last_status_now(now);
     char b[80];

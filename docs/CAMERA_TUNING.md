@@ -1,6 +1,6 @@
 # Camera hazards: tuning on sand, run by run (2026-12-22)
 
-One change per run. Plan from Fable 5.2 (advisor), numbers from GPT-6.3 / agy (docs/research/*camera_hazards*).
+One change per run. Plan from Fable 5.2 (advisor), numbers from GPT-6.3 / agy.
 
 **Network since 2026-12-23: Depth Anything 3 Small, fine-tuned on hollows and low rocks** (`train/ft_craters.py`), 336x182, 2.5 frames/s, its answer
 0.6 s old. Craters and low rocks come from its depth picture alone: `hazard_map.py` reads them off the heights, lays them on the ground and votes over the
@@ -47,7 +47,7 @@ the exported network gives the same numbers). Share of them on the map at the mo
 - **Speed counts more than tilt**: `camera_max_speed` 0.355 in the arena file is 0.28 m/s in sand. Tilting the camera down does not help at the same number
   of stops for nothing: leave it nearly level (0-5 deg down) as it was in the arena, but fixed so that it cannot move, without roll.
   Nearly level it reads its own tilt within 1 deg (arena, against the lidar line); at the 22.9 deg of the room runs 5-6 deg too flat, so a thing at 57 cm would be put at 76.
-- Real photos never trained on (`train/crater_ring_test.py`, AUC: 1 = perfect, 0.5 = guessing). Craters: 0.92 on the set used to choose the network (untuned 0.78), but
+- Real photos never trained on (AUC: 1 = perfect, 0.5 = guessing). Craters: 0.92 on the set used to choose the network (untuned 0.78), but
   0.51 and 0.67 on two others (sandbox seen from above, faint Moon craters). The set kept locked to the end turned out to hold rocks only: 0.986, untuned 0.992;
   with 1 false alarm in 100 it finds 76 % of them, untuned 98 %. For big rocks the tuning made it worse; those the lidar sees.
 - Hand-labelled own pictures, locked to the end and never trained on (`train/crater_eval.py --parts test`): craters 8 of 11 (untuned 2), obstacles 49 of 52 (51),
@@ -58,9 +58,9 @@ the exported network gives the same numbers). Share of them on the map at the mo
 (names: `CFG` in `cam_detect.py`; a typo stops the camera node, so the rover stands still). Driving in `~/.zane/run_args`:
 `camera:=true`, `camera_speed:=0.25`, `min_us:=145` (x0.7 in the steer zone must stay above the ~93 us stall), `escape:=false`. Both are read at the next run start.
 
-**New on 24 December** (parameters of `camera_hazards`; research note `docs/research/arena_round2_2026-12-23.md`):
+**New on 24 December** (parameters of `camera_hazards`):
 - `pit_span`, `pit_deep`, `pit_rim`, `pit_area`: a crater is closed all round. On every line through it there is higher ground on both sides within `pit_span` (0.70 m; the rulebook's
-  are 50 cm at most), so a slope, the ground behind a crest, a valley between heaps and a wide dip are none. `pit_deep` (0.018 m) is its depth below the lowest of these rims in the
+  are 50 cm at most), so a slope, the ground behind a crest, a valley between heaps and a wide dip are none. `pit_deep` (0.025 m since 28 December, 0.018 before) is its depth below the lowest of these rims in the
   network's answer, which shows about 40 % of the true depth at 0.4-0.7 m and 20 % at 1 m. Not lower: from 0.015 on the flat sand beside a heap becomes a crater. Until 24 December everything
   below the ground plane was one: on the 352 arena pictures 4.7 % of the ground was blocked for nothing, now 1.1 %, and stops for nothing on empty sand fell from 15 to 8 in 93 m.
 - `bare_votes`, `bare_side`, `pit_sure`: how much a picture with bare ground at a place takes off the map there. Little from far away (nothing at 1.4 m, where craters are seldom
@@ -70,7 +70,7 @@ the exported network gives the same numbers). Share of them on the map at the mo
 - For dusk, not tried on the rover yet: `meter_ground:=true` (exposure measured on the ground, not on the whole picture), `shutter_ms:=40.0` (twice the light, more blur).
 
 **Tilt (untuned networks only; the fine-tuned one reads it off every picture): on 2026-12-22 the camera was really 22.9 deg down while the setting said 14**, so things were seen late and placed too far out and too far to the
-side (`docs/ANALYSIS_runs_2026-12-22_camera.md`). The mount moves: check the tilt against the lidar after every knock, never with a depth model alone. Quick check,
+side. The mount moves: check the tilt against the lidar after every knock, never with a depth model alone. Quick check,
 standing on a level floor: `fit.seen` in the frame's .json must read about -(tilt + 5); more than 2.5 deg off = the mount has moved. 2 deg of error is
 tolerable, 4 deg is not.
 

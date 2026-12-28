@@ -1,5 +1,5 @@
 # Sand arena (2026-12-23): on top of forward_avoid.yaml with run.launch.py arena:=true. Indoors nothing changes without it.
-# Measured in 15 arena bags of 2026-12-22, chosen in bench/arena_sim.py (docs/ANALYSIS_arena_2026-12-22.md).
+# Measured in 15 arena bags of 2026-12-22, chosen in bench/arena_sim.py.
 forward_avoid:
   ros__parameters:
     min_us: 180.0             # sand, share of the time it stood under power: 62 % at 80-130 us, 8 % at 130-180, 1 % from 212 (then see below)
@@ -18,7 +18,7 @@ forward_avoid:
                               # move along with the rover (recordings: false points per plan 15 -> 5, true ones 57 -> 40)
     snap: false               # its start scan contains the arena walls: not allowed
     # clearance: rocks are wider on the ground than where the scan plane cuts them, and the turning centre wanders by 4 cm from turn to turn
-    side_margin: 0.15
+    side_margin: 0.12
     body_margin: 0.09         # curves, turning on the spot, and tried first by the escape moves
     pivot_x: -0.12            # it turns round a point 12 cm behind base_link (82 turns in the room, 17 in the arena)
     open_ground: true          # a tight spot is where it cannot swing round, not where a small turn is enough; the route waits after an escape turn too
@@ -36,7 +36,7 @@ forward_avoid:
     motion_window_s: 0.5      # gyro_odom shows it quickly: really driving (190 us and more) it went over 3 cm in 0.5 s in 99.4 % of the scans
     stuck_travel_m: 0.03
     stuck_window_s: 0.3
-    stuck_steps: 2
+    stuck_steps: 3            # +60, +110 and once more: every real start from sand needed the push, half of them the big one (2026-12-27)
     stuck_step_us: 60.0
     bump_keep_s: 60.0         # and where even that failed is an obstacle for a minute: a boulder lower than the scan plane, or a soft hole.
                               # The same for a turn the STM32 gives up (it was asked for again and again)
@@ -45,6 +45,6 @@ forward_avoid:
     # floor figure = 180 us, 0.28 m/s in sand, the slowest that moves reliably. A crater is on the map 20 cm before the bumper in 75-85 % of rendered
     # drives, at 0.42 m/s in 62 % (bench/cam_approach.py). The 0.25 of the floor is 127 us and stands still here
     camera_max_speed: 0.355
-    camera_grow_m: 0.08       # kept this much further (10 cm on the 5 cm grid) from what the camera has mapped: the position wanders until it turns
+    camera_grow_m: 0.05       # kept this much further (5 cm on the 5 cm grid; 8 closed gaps of 70 cm) from what the camera has mapped: the position wanders until it turns
                               # beside it. 0.15 boxed the rover in: 74 of 95 simulated routes arrived instead of 90 of 96
     camera_stale_s: 2.0       # no good picture for so long: stand still. In the camera runs of 2026-12-22 the last one was never more than 1.7 s old

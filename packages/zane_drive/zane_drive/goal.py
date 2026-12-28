@@ -55,6 +55,24 @@ def heading_clear(pts, cfg, ang, length):
     return not _body_hit(rp, cfg) and not _strip(rp, cfg, cfg['front_x'] + length).any()
 
 
+def room_behind(pts, cfg, back):
+    """Are `back` m behind the bucket free? pts: rover frame."""
+    x, y = np.asarray(pts, float).reshape(-1, 2).T
+    return not ((x < cfg['back_x'] + 0.02) & (x > cfg['back_x'] - back) & (np.abs(y) < cfg['half_width'] + cfg['body_margin'])).any()
+
+
+def bucket_turn(pts, cfg, ang, back, ahead):
+    """The turn on the spot nearest to ang (rad, + left), either way round and up to 60 deg off, that touches nothing and leaves `back` m free behind
+    the bucket and `ahead` m before the bumper: the bucket routine drives there without looking. None: there is no such turn."""
+    pts, step = np.asarray(pts, float).reshape(-1, 2), math.radians(cfg['step_deg'])
+    for k in range(int(60.0 / cfg['step_deg']) + 1):
+        for off in ((0.0,) if k == 0 else (k * step, -k * step)):
+            for a in (ang + off, ang + off - math.copysign(2 * math.pi, ang)):
+                if abs(a) < math.pi + 1e-6 and heading_clear(pts, cfg, a, ahead) and room_behind(_rotate(pts, a, cfg.get('pivot_x', 0.0)), cfg, back):
+                    return a
+    return None
+
+
 def clear_with_margin(pts, cfg, ang, look):
     """heading_clear, and also clear goal_margin_deg further in the turn's direction (2026-12-22 ping-pong fix F2: the
     STM32 overshoots turns by +3.4 +- 3.1 deg, which swung an obstacle at the strip edge back into the stop zone)."""
@@ -101,8 +119,10 @@ def plan_grid(pts, pose, g, cfg, last=None, back=(), ring=None, cell=0.1, reach=
 
     fits = room(p)
     wide = room(np.vstack((p, ring))) if ring is not None and len(ring) else fits
-    # metres of driving a cell costs: twice as much close to something, five times where it only just fits through
-    step = np.where(wide >= hard + cell / 4, 1.0 + np.clip((hard + 0.2 - wide) / 0.2, 0.0, 1.0), np.where(fits >= tight, 5.0, np.inf)).astype(np.float32) * cell
+    # metres of driving a cell costs: twice as much close to something, up to five times where it only just fits through. Five times for every gap under
+    # 83 cm sent it round two things it had 12 cm of room between on each side (operator 2026-12-28)
+    close = np.where(wide >= hard + cell / 4, np.clip((hard + 0.2 - wide) / 0.2, 0.0, 1.0), 1.0 + 3.0 * np.clip((hard - wide) / max(hard - tight, 1e-6), 0.0, 1.0))
+    step = np.where(fits >= tight, 1.0 + close, np.inf).astype(np.float32) * cell
     off = np.hypot((np.arange(n[0]) + lo[0] + 0.5)[:, None] * cell - g[0], (np.arange(n[1]) + lo[1] + 0.5) * cell - g[1])
     big = np.full(n + 2, 1e6, np.float32)
     v = big[1:-1, 1:-1]

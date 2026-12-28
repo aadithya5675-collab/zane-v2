@@ -28,7 +28,7 @@ import floor_align
 DATA = os.path.join(HERE, '..', 'data', 'depth')
 OUT = os.path.join(HERE, 'out')
 H, W, FULL_H, FULL_W = 252, 448, 864, 1536
-FX, CX, CY, DH = 982.0, 768.0, 452.0, 0.048           # bench/collect.py CALIB
+FX, CX, CY, DH = 982.0, 768.0, 452.0, 0.048           # camera calibration (CALIB)
 MEAN, STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
 OUTDOOR = 'depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf'
 INDOOR = 'depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf'
@@ -39,7 +39,7 @@ DEV = 'cuda' if torch.cuda.is_available() else 'cpu'   # cpu: scoring only (the 
 
 # ---------------------------------------------------------------- data
 def load_img(path):
-    """Same preprocessing as the Pi (bench/depth_vs_lidar.py): RGB 0..1, cv2 bilinear resize. Not yet normalised."""
+    """Same preprocessing as the Pi: RGB 0..1, cv2 bilinear resize. Not yet normalised."""
     return cv2.resize(cv2.imread(path)[:, :, ::-1].astype(np.float32) / 255, (W, H))
 
 

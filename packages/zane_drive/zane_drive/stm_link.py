@@ -4,6 +4,8 @@ ASCII lines: '$' Pi -> STM32, '#' STM32 -> Pi, comma fields, '*', two hex digits
 char and '*'. The receiver's CH6 sets the mode on the STM32 (~1000 O off, ~1500 M manual, ~2000 A auto); Pi commands only act in A.
 """
 
+import math
+
 # Forward pulse offset per m/s. shortcut: nominal, 178 us = 0.15 m/s (the cruise the operator set); the real speed at
 # 178 us is not measured yet. It only converts units between nodes: the effort sent is what the planner chose in us.
 US_PER_MPS = 178.0 / 0.15
@@ -57,7 +59,8 @@ def parse(line):
     '#R,ms,ch1..ch6*XX' -> ('R', {'ms', 'ch': [6 x us], 0 = receiver lost}) ;
     '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ;
     '#D,id,result,turned_mrad*XX' -> ('D', {'id', 'result' OK|TIMEOUT|ABORT, 'turned' rad}) ;
-    '#X,id,result,tilt_us,lift_us*XX' -> ('X', {'id', 'result' OK|ABORT, 'tilt_us', 'lift_us'}) ; else None."""
+    '#X,id,result,tilt_us,lift_us*XX' -> ('X', {'id', 'result' OK|ABORT, 'tilt_us', 'lift_us'}) ;
+    '#G,ms,nose_up_mrad,left_up_mrad*XX' -> ('G', {'ms', 'tilt': (rad, rad)}) ; else None."""
     if isinstance(line, bytes):
         line = line.decode('ascii', 'replace')
     line = line.strip()
@@ -76,6 +79,8 @@ def parse(line):
             return 'X', {'id': int(f[1]), 'result': f[2], 'tilt_us': int(f[3]), 'lift_us': int(f[4])}
         if f[0] == 'E' and len(f) == 3 and f[2] in ('O', 'M', 'A'):
             return 'E', {'ms': int(f[1]), 'mode': f[2]}
+        if f[0] == 'G' and len(f) == 4:
+            return 'G', {'ms': int(f[1]), 'tilt': (int(f[2]) / 1000.0, int(f[3]) / 1000.0)}
         if f[0] == 'R' and len(f) == 8:
             return 'R', {'ms': int(f[1]), 'ch': [int(x) for x in f[2:]]}
         if f[0] == 'M' and len(f) == 11:
@@ -92,6 +97,14 @@ def parse(line):
     except ValueError:
         return None
     return None
+
+
+def rover_tilt(board, zero_deg, x_axis_deg):
+    """(nose up, left side up) of the rover, rad, from the same of the MPU board: zero_deg = what the board says on a level floor, x_axis_deg = where
+    its x axis points, + left of straight ahead (bench/tilt_check.py measures both)."""
+    a, b = (v - math.radians(z) for v, z in zip(board, zero_deg))
+    c, s = math.cos(math.radians(x_axis_deg)), math.sin(math.radians(x_axis_deg))
+    return c * a - s * b, s * a + c * b
 
 
 def twist_to_cmd(v, w, pivot_us, max_drive_us, min_drive_us, pivot_min_w=1e-3, allow_reverse=False):

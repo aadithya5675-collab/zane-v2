@@ -11,7 +11,7 @@ after 10 s 8.8/52 -> 5.4/16 cm (the check itself is good to about 3/9 cm); simul
 Something that walks past with few rocks in view takes the position along, with or without landmarks: nobody in the arena while it drives by itself.
 19 bags of 2026-12-22 (bench/gyro_odom_replay.py): room 2 cm off yalio after 5 s, 4 cm after 10 s; arena, how well a scan
 lands on those of 2-8 s before: 5 cm, yalio 13 cm. Tried and rejected: kinematic-icp, Cartographer, csm, yalio at 8 m, and
-matching point to point (docs/ANALYSIS_arena_2026-12-22.md).
+matching point to point.
 
 With fusion (arena test 4, 2026-12-24) the camera measures the way too (cam_odom.py, /camera/motion): the own track is bent to it, and where the lidar sees too
 little it alone says how far the rover went.

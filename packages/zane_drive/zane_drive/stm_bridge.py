@@ -13,7 +13,7 @@ sends an event at once; on AUTO the Pi takes over. This node only matters in AUT
      /servo_cmd wait; afterwards the servos are held where the routine left them (until the next /servo_cmd).
   Outside AUTO, or before the STM32 has armed, it sends stop frames.
 From the STM32: acks (each command executed or refused: OK / NOTAUTO / FAILSAFE / BAD) and a 10 Hz status ->
-  /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /esc/pulse_us (Int32MultiArray [right, left]),
+  /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /stm/tilt (Float32MultiArray [nose up, left side up] rad, 20 Hz, for level_scan), /esc/pulse_us (Int32MultiArray [right, left]),
   /stm/channels (Int32MultiArray, receiver CH1-6 in us, 0 = lost), logs.
 enabled=false (motors:=false): only stop frames, so nothing moves whatever the switch says.
 """
@@ -34,7 +34,7 @@ class StmBridge(Node):
         super().__init__('stm_bridge')
         p = {'enabled': False, 'port': '/dev/ttyAMA0', 'baud': 115200, 'send_hz': 20.0, 'cmd_timeout_s': 0.5,
              'pivot_us': 236, 'max_drive_us': 300, 'min_drive_us': 60, 'pivot_min_w': 0.3, 'allow_reverse': False,
-             'require_gyro_cal': True,
+             'require_gyro_cal': True, 'tilt_zero_deg': [0.0, 0.0], 'tilt_x_axis_deg': 0.0,
              'kp_head': 2.0, 'kff_rate': 75.0, 'kp_rate': 45.0, 'ki_rate': 25.0, 'i_max': 120.0, 'w_max': 1.2}
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -55,6 +55,7 @@ class StmBridge(Node):
         self.last_event = None
         self.mode_pub = self.create_publisher(String, 'stm/mode', 10)
         self.yaw_pub = self.create_publisher(Float32, 'stm/yaw', 10)
+        self.tilt_pub = self.create_publisher(Float32MultiArray, 'stm/tilt', 10)
         self.pulse_pub = self.create_publisher(Int32MultiArray, 'esc/pulse_us', 10)
         self.ch_pub = self.create_publisher(Int32MultiArray, 'stm/channels', 10)
         self.create_subscription(Twist, 'cmd_vel', self._on_cmd, 10)
@@ -220,6 +221,9 @@ class StmBridge(Node):
                     self.get_logger().warn(f'STM32 switched to {name}')
                     self.last_event = d['mode']
                 self.mode_pub.publish(String(data=d['mode']))
+                continue
+            if kind == 'G':
+                self.tilt_pub.publish(Float32MultiArray(data=stm_link.rover_tilt(d['tilt'], self.cfg['tilt_zero_deg'], self.cfg['tilt_x_axis_deg'])))
                 continue
             if kind == 'R':
                 self.ch_pub.publish(Int32MultiArray(data=d['ch']))

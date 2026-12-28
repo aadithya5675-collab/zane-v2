@@ -23,7 +23,7 @@ explore_lite ──goal (nearest frontier on /map)──► Nav2: Smac Hybrid-A*
         → /cmd_vel_nav → velocity_smoother → collision_monitor → /cmd_vel → zane_drive esc_driver → GPIO
 ```
 
-- **Distance travelled:** yalio (PL-ICP scan matching, chosen 2026-12-20 in bench/lidar_odom) measures how the obstacles in the scan shift between frames (vx, vy).
+- **Distance travelled:** yalio (PL-ICP scan matching, chosen 2026-12-20) measures how the obstacles in the scan shift between frames (vx, vy).
   The IMU gives yaw rate. The EKF combines them. slam_toolbox then corrects drift by matching against its map.
 - **No name clashes:** every node has its own name and config file, and topics are remapped explicitly
   (`scan` → `scan_raw`, `scan_filtered` → `scan`, `imu/data_raw` → `imu/mpu6050`).

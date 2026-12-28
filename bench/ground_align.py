@@ -28,7 +28,7 @@ CAM = {'h': 0.24, 'fx': 982.0, 'fy': 982.0, 'cx': 768.0, 'cy': 452.0, 'full_w': 
        'min_ground': 0.12,      # with a prior: ground share of the lower picture needed to trust the fit
        'max_tilt': 12.0,        # deg, roll (and pitch in 'scale' mode)
        'z_max': 20.0}
-# Median (s, t) over the 2026-12-17 outdoor runs (917 frames, train/out/ft3/calib.json): start value before the first good
+# Median (s, t) over the 2026-12-17 outdoor runs (917 frames): start value before the first good
 # fit. s of Metric-Outdoor-Small stays within about +-12 % from frame to frame; the relative model's does not (x2).
 START = {'dav2_metric_outdoor_small': (15.1, -0.35), 'dav2_small_relative': (0.31, 0.0)}
 _grid = {}

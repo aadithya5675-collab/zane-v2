@@ -1,5 +1,5 @@
 # yalio (PL-ICP lidar odometry, Myzhar/yalio-ros2): rover motion from scan matching. Chosen 2026-12-20 after the
-# bench comparison (bench/lidar_odom): 2 m forward + 2 m back returned within ~3 cm; least CPU with the scan matcher.
+# bench comparison: 2 m forward + 2 m back returned within ~3 cm; least CPU with the scan matcher.
 # The EKF owns odom->base_link, so yalio must not publish TF; the EKF fuses only its velocity (in base_link).
 yalio:
   ros__parameters:

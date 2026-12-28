@@ -9,7 +9,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(here, '..', 'src', 'main.cpp'), encoding='utf-8').read()
 consts = src[src.index('static const float B_US_PER_DEG'):src.index('void start_bucket(long id, char routine);')]
 funcs = src[src.index('void bseg_move('):src.index('void run_auto(float dt')]
-harness = r'''
+harness = f'#include "{os.path.join(here, "..", "src", "lift.h")}"\n' + r'''
 #include <cstdio>
 #include <cstdint>
 #include <cmath>
@@ -23,9 +23,8 @@ int out_tilt = 0, out_lift = 0, pi_tilt = 0, pi_lift = 0; char pi_drive = 'S'; b
 float last_r = 0; char sent[64] = "";
 void write_esc(float r, float) { last_r = r; }
 float steer_pid(float, bool, float, float) { return 0.0f; }
-int lift_now_us() { return 1588; }
 void send(const char *b) { snprintf(sent, sizeof sent, "%s", b); }
-''' + consts + funcs + r'''
+''' + consts + 'int lift_now_us() { return B_IDLE_L; }\n' + funcs + r'''
 int main() {
   int bad = 0;
   for (char r : {'E', 'D'}) {

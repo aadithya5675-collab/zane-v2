@@ -38,12 +38,13 @@ DT, LZ, LY = 0.077, float(os.environ.get('LZ', 0.27)), 0.0            # LZ: heig
 MOUNT = math.radians(float(os.environ.get('MOUNT', 0)))              # deg the lidar is mounted nose down
 ROCK = [float(v) for v in os.environ.get('ROCK', '0.1,0.2,0.30,0.45').split(',')]        # rocks: radius from, to, height from, to (rulebook: 0.15,0.2 and 'random heights')
 SAND_K, SAND_DEAD = [float(v) for v in os.environ.get('LAW', '0.0037,104').split(',')]        # m/s = K * (us - DEAD) once it moves; hard floor: 0.0034,63
-X0, X1, HW = -0.55, 0.31, 0.24                      # rover outline
+X0, X1, HW = [float(v) for v in os.environ.get('BODY', '-0.448,0.317,0.227').split(',')]          # rover outline: the design of 2026-12-28 (before: -0.55,0.31,0.24)
 WHEELS = -0.32                                      # end of the rear tyres; behind them the bucket, above the ground
 W, H = [float(v) for v in os.environ.get('SIZE', '10,7').split(',')]        # arena
 MANY = [int(v) for v in os.environ.get('MANY', '5,2').split(',')]           # rocks, mounds
 COLUMN, ANYWHERE = int(os.environ.get('COLUMN', 0)), int(os.environ.get('ANYWHERE', 0))        # column in the middle; start anywhere, facing anywhere
-# the rulebook's emptiest arena: SIZE=9,5 MANY=3,0 POSTS=0 COLUMN=1 ANYWHERE=1 ROCK=0.15,0.2,0.15,0.40
+START = [float(v) for v in os.environ.get('START', f'1.2,{H / 2}').split(',')]           # where it starts, facing +x
+# the rulebook's arena: SIZE=9,5 START=1.1,1.1 MANY=3,0 POSTS=0 COLUMN=1 ROCK=0.15,0.2,0.15,0.40
 BEAMS = np.radians(np.arange(0, 360, 0.5))
 FAR = np.arange(0.35, 8.0, 0.05)
 WAVES = [float(v) for v in os.environ.get('WAVES', '0,0.5').split(',')]      # the sand is not flat: SD of its height, size of the waves, m; SD of the small relief (a third)
@@ -61,7 +62,7 @@ def arena(rng):
         r, h = (rng.uniform(*ROCK[:2]), rng.uniform(*ROCK[2:])) if r is None else (r, h)
         for _ in range(200):
             x, y = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6)
-            if math.hypot(x - 1.2, y - H / 2) > 1.3 + r and all(math.hypot(x - a, y - b) > r + c + GAP for a, b, c, _ in obs):
+            if math.hypot(x - START[0], y - START[1]) > 1.3 + r and all(math.hypot(x - a, y - b) > r + c + GAP for a, b, c, _ in obs):
                 obs.append((x, y, r, h))
                 if r > 0.5:
                     soft.append((x, y, r + 0.25, rng.uniform(160, 260)))
@@ -71,7 +72,7 @@ def arena(rng):
     for k in range(LOW):                              # by turns (LOW_KIND): r a block or rock under the scan plane, c a crater
         for _ in range(200):
             x, y = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6)
-            if math.hypot(x - 1.2, y - H / 2) > 1.4 and all(math.hypot(x - a, y - b) > c + 1.0 for a, b, c, _ in obs):
+            if math.hypot(x - START[0], y - START[1]) > 1.4 and all(math.hypot(x - a, y - b) > c + GAP + 0.1 for a, b, c, _ in obs):
                 obs.append((x, y, rng.uniform(0.06, 0.15), rng.uniform(0.08, 0.18)) if LOW_KIND[k % len(LOW_KIND)] == 'r' else (x, y, rng.uniform(0.15, 0.25), -0.1))
                 break
     # power to break loose, a smooth map with 0.5 m cells
@@ -235,7 +236,7 @@ class Camera:
         self.rng, self.next, self.wait, self.luck, self.met = rng, 100.0, [], np.exp(CAM_LUCK * rng.normal(size=200)), {}
         self.reads = rng.normal(size=200)                         # how deep each hollow reads
         self.part = np.random.default_rng(7).uniform(*CAM_PART, 200)                      # how much of each crater's width it ever finds
-        self.ghosts = [(*rng.uniform((0, 0), (W, H)), rng.uniform(0.08, 0.15), -0.05) for _ in range(rng.poisson(GHOSTS * W * H))]
+        self.ghosts = [(*rng.uniform((0, 0), (W, H)), np.interp(rng.random(), np.linspace(0, 1, len(GHOST_R)), GHOST_R), -0.05) for _ in range(rng.poisson(GHOSTS * W * H))]
         for a, b, r, h in obs:                                    # and some beside a stone
             if h > 0 and rng.random() < BESIDE:
                 e = rng.uniform(0, 2 * math.pi)
@@ -264,10 +265,11 @@ class Camera:
                     deep = -0.043 - 0.010 * self.reads[k] - 0.008 * self.rng.normal() if k < len(obs) else -0.031 - 0.004 * self.reads[k] - 0.004 * self.rng.normal()
                     found.append((self.H.CRATER, p, deep) if h < 0 else (self.H.ROCK, p if ROCK_FULL else p[p[:, 0] < p[:, 0].min() + 0.06], h))
                     bare &= ~on
-            self.wait.append((t, odo, [(kind, p + (0.18, 0.0), h) for kind, p, h in found], self.view[bare] + (0.18, 0.0)))          # the node's cam_x
+            self.wait.append((t, odo, [(kind, p + (CAM_LENS, 0.0), h) for kind, p, h in found], self.view[bare] + (CAM_LENS, 0.0)))
         while self.wait and t - self.wait[0][0] > CAM_LATE:
             self.map.add(*self.wait.pop(0))
-        return np.vstack((self.map.points(self.H.CRATER, t, CAM_KEEP, odo), self.map.points(self.H.ROCK, t, ROCK_KEEP, odo))).ravel().tolist()
+        self.craters = self.map.points(self.H.CRATER, t, CAM_KEEP, odo)
+        return np.vstack((self.craters, self.map.points(self.H.ROCK, t, ROCK_KEEP, odo))).ravel().tolist()
 
     def check(self, obs, x0, y0):
         """The finished map against the arena: craters met (3 frames nearer than 1.1 m), found, cm off, width error, craters that are none."""
@@ -297,6 +299,7 @@ def run(args):
     from zane_drive import forward_avoid as fa
     from zane_drive.forward_avoid import US_PER_MPS, ForwardAvoid
     from zane_drive.gyro_odom import GyroOdom
+    from zane_drive.level_scan import is_sand
     fa.save_speed = lambda *_: None                               # runs must not share a last speed
     os.environ['ROS_LOG_DIR'] = tempfile.gettempdir()
     params = dict(params, **({'route': "'" + route + "'"} if route else {}))
@@ -310,7 +313,7 @@ def run(args):
         odo, scale, drift = GyroOdom(walls=ODO_WALLS, **ODO), rng.normal(1, 0.005), rng.normal(0, 0.0005)      # gyro: 0.5 % scale, 0.03 deg/s drift
         cam, mouse = Camera(np.random.default_rng(seed + 10 ** 6), obs), Mouse(np.random.default_rng(seed + 4 * 10 ** 6)) if FUSE else None
         sun['at'] = np.random.default_rng(seed + 5 * 10 ** 6).uniform(-math.pi, math.pi)
-        x, y, th, t = 1.2, H / 2, 0.0 if route else rng.uniform(-0.6, 0.6), 100.0
+        x, y, th, t = *START, 0.0 if route else rng.uniform(-0.6, 0.6), 100.0
         while ANYWHERE:
             x, y, th = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6), rng.uniform(-math.pi, math.pi)
             gap, wall = room(obs, x, y, th)
@@ -319,6 +322,8 @@ def run(args):
         x0, y0, th0, moving = x, y, th, False
         wob, tilt, drop = 0.0, 0.0, rng.uniform(*DROP)
         srng = np.random.default_rng(seed + 3 * 10 ** 6)
+        trng = np.random.default_rng(seed + 6 * 10 ** 6)
+        askew, leant = trng.normal(0, math.radians(LEVEL), 2), np.zeros(2)
         lean, sand = 0.0, dunes(srng) if WAVES[0] or os.environ.get('EYES') else None
         if os.environ.get('EYES'):                                # pictures instead of a model of the camera
             if os.environ['EYES'] == 'shape':                     # or the true shape of the sand
@@ -362,6 +367,9 @@ def run(args):
                 lean += -lean * DT / 0.5 + math.radians(PITCH_SD) * math.sqrt(2 * DT / 0.5) * srng.normal() if WAVES[0] else 0.0             # and to the side
             lying = np.add(stand(sand, x, y, th)[1:] if sand is not None else (tilt, 0.0), (wob, lean))         # uneven sand itself makes the slow part
             r = bad.echoes(clock.t, scan(obs, x, y, th + math.radians(bad.on('laser', clock.t)), *lying, rng, drop, sand))
+            if LEVEL:                                             # level_scan.py, by the tilt of the scan before this one, 0.5 deg of noise, up to about 1 deg wrong all the time
+                r = np.where(np.isfinite(r) & is_sand(np.where(np.isfinite(r), r, 0.0), BEAMS, *(leant + trng.normal(0, math.radians(0.5), 2) + askew), LZ), np.inf, r)
+                leant = np.array(lying)
             c, s = math.cos(th), math.sin(th)
             bx, by = c * (obs[:, 0] - x) + s * (obs[:, 1] - y), -s * (obs[:, 0] - x) + c * (obs[:, 1] - y)
             rf = np.where(np.isfinite(r), r, 99.0)
@@ -398,7 +406,9 @@ def run(args):
             else:
                 S['silent'] += DT
             if n.cfg['use_camera']:
-                n._on_cam_pts(NS(data=cam.step(clock.t, obs, x, y, th, (ox, oy, oh + math.radians(bad.on('lens', clock.t))), lying)))
+                seen = cam.step(clock.t, obs, x, y, th, (ox, oy, oh + math.radians(bad.on('lens', clock.t))), lying)
+                n._on_craters(NS(data=cam.craters))
+                n._on_cam_pts(NS(data=seen))
                 n._on_cam_status(NS(data=getattr(cam, 'status', f'ok {CAM_LATE:.2f} ')))
             gx, gy = math.cos(th0) * (x - x0) + math.sin(th0) * (y - y0), -math.sin(th0) * (x - x0) + math.cos(th0) * (y - y0)
             S['odo'] = max(S['odo'], math.hypot(gx - (math.cos(th0) * ox + math.sin(th0) * oy), gy - (-math.sin(th0) * ox + math.cos(th0) * oy)))
@@ -507,6 +517,7 @@ SUN, SUN_REACH, sun = int(os.environ.get('SUN', 0)), [float(v) for v in os.envir
 #   come back, walls from twice as far (yard, 17 December 2026: a trunk and a board at 1 m hardly, white shaded walls up to 7.5 m; per scan 25-150 echoes of 1080, none at all in 0-5 %)
 FUSE, MOUSE, MOUSE_LATE = int(os.environ.get('FUSE', 0)), [float(v) for v in os.environ.get('MOUSE', '0.03,0.06,0.01,0.2').split(',')], float(os.environ.get('MOUSE_LATE', 0.25))
 PITCH_SD = float(os.environ.get('PITCH_SD', 2.4))                 # deg, each of the fast and the slow part
+LEVEL = float(os.environ.get('LEVEL', 0.7))                       # echoes of the sand taken out by the STM32's tilt: deg its zero is off (SD); 0 = without that filter
 TRACE = bool(os.environ.get('TRACE'))
 POSTS, LOW, LOW_KIND = int(os.environ.get('POSTS', 4)), int(os.environ.get('LOW', 0)), os.environ.get('LOW_KIND', 'rc')
 DROP = [float(v) for v in os.environ.get('DROP', '0.2,0.5').split(',')]                    # share of beams that give nothing, on top of open ground
@@ -527,7 +538,9 @@ CAM_PART = [float(v) for v in os.environ.get('CAM_PART', '1,1').split(',')]     
 CAM_SURE = float(os.environ.get('CAM_SURE', 0.035))                  # camera_hazards pit_sure
 TURN_ERR = tuple(map(float, os.environ.get('TURN_ERR', '0,0').split(',')))         # deg a turn ends beyond what was asked, and spread: 3.4,3.1 on a floor; the two in the arena's sand -0.3
 CAM_LUCK = float(os.environ.get('CAM_LUCK', 0.7))                  # how unlike the things are: a share p becomes p ** exp(CAM_LUCK * N(0, 1)); 0.7 fits the rendered drives
-CAM_LENS, CAM_NEAR = 0.219, float(os.environ.get('CAM_NEAR', 0.55))        # m ahead of base_link; the nearest ground in the picture (24 cm up, level), from there
+CAM_LENS, CAM_NEAR = 0.2225, float(os.environ.get('CAM_NEAR', 0.35))        # m ahead of base_link; the nearest ground in the picture (22.5 cm up, 10 deg down), from there
+# the runs of 2026-12-27 evening: GHOSTS=0.2 GHOST_R=0.05,0.07,0.10,0.13,0.15,0.20,0.23,0.26,0.36,0.44,0.86
+GHOST_R = [float(v) for v in os.environ.get('GHOST_R', '0.08,0.15').split(',')]          # their radii, m: smallest, ..., largest, equally likely between
 GHOSTS = float(os.environ.get('GHOSTS', 0.015))                    # natural hollows per m2 taken for craters: what the arena pictures show (rendered sand: 0.1)
 BESIDE = float(os.environ.get('BESIDE', 0.25))                    # share of the stones with one beside them
 CAM_DT, CAM_LATE = float(os.environ.get('CAM_DT', 0.42)), float(os.environ.get('CAM_LATE', 0.6))      # s from picture to picture, and until its answer is there

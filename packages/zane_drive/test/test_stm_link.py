@@ -1,4 +1,6 @@
-from zane_drive.stm_link import US_PER_MPS, bucket, checksum, cmd, gains, parse, servos, turn, twist_to_cmd
+import math
+
+from zane_drive.stm_link import US_PER_MPS, bucket, checksum, cmd, gains, parse, rover_tilt, servos, turn, twist_to_cmd
 
 
 def _line(body):
@@ -68,3 +70,14 @@ def test_bucket_frame_and_done_report():
     assert bucket(8, 13, 'D').startswith(b'$X,8,13,D*')
     assert parse(_line('X,12,OK,2100,2100')) == ('X', {'id': 12, 'result': 'OK', 'tilt_us': 2100, 'lift_us': 2100})
     assert parse(_line('X,13,ABORT,1931,1756'))[1]['result'] == 'ABORT'
+
+
+def test_tilt():
+    assert parse(_line('G,90,-52,17')) == ('G', {'ms': 90, 'tilt': (-0.052, 0.017)})
+    near = lambda a, b: all(abs(p - q) < 1e-6 for p, q in zip(a, b))
+    up = math.radians(5)
+    assert near(rover_tilt((up, 0.0), (0.0, 0.0), 0.0), (up, 0.0))
+    assert near(rover_tilt((up, math.radians(2)), (5.0, 2.0), 0.0), (0.0, 0.0))        # that is how the board sits on a level floor
+    assert near(rover_tilt((-up, 0.0), (0.0, 0.0), 180.0), (up, 0.0))                  # its x axis points back: nose up reads as x down
+    assert near(rover_tilt((0.0, -up), (0.0, 0.0), 90.0), (up, 0.0))                   # x to the left, so y points back
+    assert near(rover_tilt((up, 0.0), (0.0, 0.0), 90.0), (0.0, up))

@@ -1,4 +1,4 @@
-"""Confined-space escape (plan docs/PLAN_confined_planner_2026-12-19.md, research agy_confined_planner_2026-12-19.md).
+"""Confined-space escape.
 Pure numpy, no ROS; used by forward_avoid only when the rover is trapped (open-space driving is unchanged).
 
 LocalGrid: a 4 x 4 m occupancy grid (5 cm) in a local 'escape' frame. Scans are placed with the rover's local pose
@@ -17,7 +17,7 @@ import math
 import numpy as np
 
 # rover outline in base_link (m): bucket at the back
-BACK_X, FRONT_X, HALF_W = -0.55, 0.31, 0.24     # measured outline (4-face wall test 2026-12-26)
+BACK_X, FRONT_X, HALF_W = -0.55, 0.32, 0.24     # 4-face wall test 2026-12-26, front: the bigger wheels of 2026-12-28 (design: -0.448, 0.317, 0.227)
 
 
 def wrap(a):

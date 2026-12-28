@@ -10,6 +10,8 @@ stm_bridge:
     pivot_min_w: 0.3          # pivot commands scaled below this (collision monitor braking) = stop (planner sends 0.6)
     allow_reverse: true       # planner may back off straight when wedged (operator 2026-12-19); otherwise never backward
     max_drive_us: 300         # forward offset limit (planner stuck push max 290)
+    tilt_zero_deg: [0.0, 0.0] # what the MPU board says (nose up, left side up) on a level floor: bench/tilt_check.py. NOT MEASURED YET
+    tilt_x_axis_deg: 0.0      # where the board's x axis points, + left of straight ahead. NOT MEASURED YET (only its yaw is checked)
     require_gyro_cal: true    # never drive in AUTO while the STM32 reports its gyro uncalibrated (run 2026-12-22 01:04)
     min_drive_us: 60          # smallest forward offset sent while moving
     # PID gains sent to the STM32 at start (research table; tune wheels-up first, then on the floor)

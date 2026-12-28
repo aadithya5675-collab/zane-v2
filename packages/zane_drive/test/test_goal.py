@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from zane_drive.goal import at_goal, goal_distance, goal_step, heading_clear, leg_heading, plan_grid, to_odom
+from zane_drive.goal import at_goal, bucket_turn, goal_distance, goal_step, heading_clear, leg_heading, plan_grid, to_odom
 
 CFG = {'half_width': 0.24, 'side_margin': 0.0, 'front_x': 0.31, 'back_x': -0.54, 'body_margin': 0.0,
        'pivot_margin': 0.03, 'stop_distance': 0.60, 'steer_distance': 0.60, 'step_deg': 5.0,
@@ -212,6 +212,16 @@ def test_the_way_starts_with_a_turn_it_can_make():
     assert way is None or out or heading_clear(beside, dict(SAND, body_margin=0.0, side_margin=0.0), way, 0.0)
 
 
+def test_the_turn_before_the_bucket_leaves_room_to_dig():
+    """All 8 contacts of 28 simulated routes: backing up to dig into a rock 1.1 m ahead before the turn, or the corner swinging into one beside it."""
+    half = math.pi
+    assert bucket_turn(NONE, SAND, half, 0.9, 0.0) == half
+    ahead = bucket_turn(rock(1.1, 0.1), SAND, half, 0.9, 0.0)         # behind it after the turn: another heading
+    assert math.radians(15) < abs(abs(ahead) - half) < math.radians(60)
+    assert bucket_turn(rock(1.1, 0.1), SAND, half, 0.0, 0.4) == half  # dumping does not back up
+    assert bucket_turn(rock(0.3, 0.62, 0.15), SAND, half, 0.0, 0.0) is None       # beside it: every turn that far swings a corner into it
+
+
 def follow(things, g, pose=(0.0, 0.0, 0.0)):
     """Drive as plan_grid says, 10 cm at a time, and touch nothing. -> (the pose where it is near enough, the turns it took in degrees)"""
     last, turns = None, []
@@ -246,6 +256,12 @@ def test_the_grid_leads_round_through_and_out():
     assert goal_distance(end, g) < 1.0 and len(turns) <= 1
     end, turns = follow(np.vstack((rock(0.65, 0.0), rock(0.2, 0.55, 0.15), rock(0.2, -0.55, 0.15))), g)                # a pocket: it has to back out
     assert goal_distance(end, g) < 0.3
+
+
+def test_it_goes_between_two_things_with_room_on_both_sides():
+    """Every gap under 83 cm cost five times the way, so it went round two stones it had 12 cm of room between (operator 2026-12-28)."""
+    end, turns = follow(np.vstack((rock(2.5, 0.58), rock(2.5, -0.58))), (5.0, 0.0))                                    # 76 cm free
+    assert goal_distance(end, (5.0, 0.0)) < 0.3 and turns == []
 
 
 def test_goal_step_follows_the_way():

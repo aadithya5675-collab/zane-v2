@@ -1,4 +1,4 @@
-"""Snap to the start scan (operator 2026-12-20, research item 4; docs/research/agy_route_accuracy_2026-12-20.md).
+"""Snap to the start scan (operator 2026-12-20, research item 4).
 Pure numpy, unit-tested. The lidar points seen at the start (odometry frame) are stored; when the rover is back near the
 start, the live points (odometry frame, by the drifted pose) are aligned to them with a small 2D point-to-point ICP.
 The result T maps drifted odometry coordinates to start-anchored ones; it is used only if enough points match closely.

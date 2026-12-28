@@ -2,7 +2,7 @@
 # laser_filters/examples (shadow, speckle, range) unless noted. Order as commonly recommended:
 # range -> self box -> shadows (edge/mixed pixels) -> speckle (isolated points).
 # The 3-scan temporal median was removed 2026-12-19: pivots reach 80-90 deg/s, so it smeared ~10 deg and could
-# erase thin obstacles beside the rover (docs/PLAN_avoid_enhance_2026-12-19.md, item C); also 75 ms less delay.
+# erase thin obstacles beside the rover; also 75 ms less delay.
 # Measured on the Pi 2026-12-15 before filtering: 121 of 1080 beams flicker (seen in 5-50 % of scans),
 # ~2 isolated points per scan, stable-beam jitter 3 mm.
 scan_to_scan_filter_chain:
@@ -25,7 +25,7 @@ scan_to_scan_filter_chain:
       params:
         box_frame: base_link
         min_x: -0.555
-        max_x: 0.325
+        max_x: 0.335
         min_y: -0.245
         max_y: 0.245
         min_z: -1.0

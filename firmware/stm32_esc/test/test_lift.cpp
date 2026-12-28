@@ -1,4 +1,4 @@
-// g++ -o /tmp/tl firmware/stm32_esc/test/test_lift.cpp && /tmp/tl
+// g++ -o /tmp/tl firmware/stm32_esc/test/test_lift.cpp && /tmp/tl      and again with -DLIFT_TOP=344 (the pulley before 2026-12-28)
 #undef NDEBUG
 #include <assert.h>
 #include <initializer_list>
@@ -43,15 +43,18 @@ int main() {
     if (hi - lo > 0.5 || s.err(1000) > 5 || s.l.fault) { printf("shakes: dead %d full %.0f swing %.1f err %.1f\n", dead, full, hi - lo, s.err(1000)); return 1; } }
   for (double at : {-2., 2., 275., 434.}) {                                                        // switched on in a pose: right turn, no move
     Sim s(at, 1, 750); s.lag = 70; s.run(0, 0.5); s.run(900 + (int)(fmax(at, 0) * 2), 2); assert(fabs(s.deg - at) < 5); }
-  for (double at = -7; at <= 351; at += 1) {                                                       // started anywhere in the travel: the right turn
+  for (double at = LIFT_TOP / 2 - 179; at <= LIFT_TOP / 2 + 179; at += 1) {                                                       // started anywhere in the travel: the right turn
     Sim s(at, 1, 750); s.l = Lift(); s.run(0, 0.1); assert(fabs(s.l.pos - at) < 0.6); }
-  for (double at : {344., 344.7, 347., 0., -0.7, -3., 172.}) for (double full : {200., 750., 900.}) {       // never driven past an end
+  const double T = LIFT_TOP; const int C = 900 + 2 * LIFT_TOP;
+  for (double at : {T, T + 0.7, T + 3, 0., -0.7, -3., T / 2}) for (double full : {200., 750., 900.}) {       // never driven past an end
     Sim s(at, 1, full); s.l = Lift(); s.lag = 70; double hi = -1e9, lo = 1e9;
-    for (int cmd : {1800, 1588, 900, 2000, 1400, 900, 1800, 901, 1588}) for (int i = 0; i < 600; i++) { s.run(cmd, 0.005); hi = fmax(hi, s.deg); lo = fmin(lo, s.deg); }
+    for (int cmd : {1800, C, 900, 2000, 1400, 900, 1800, 901, C}) for (int i = 0; i < 600; i++) { s.run(cmd, 0.005); hi = fmax(hi, s.deg); lo = fmin(lo, s.deg); }
     printf("start %.1f full %.0f: %.1f to %.1f, ends %.1f\n", at, full, lo, hi, s.deg);
-    assert(hi < fmax(at, 344) + 6 && lo > fmin(at, 0) - 6 && fabs(s.deg - 344) < 6);
+    assert(hi < fmax(at, T) + 6 && lo > fmin(at, 0) - 6 && fabs(s.deg - T) < 6);
     s.run(900, 4); assert(fabs(s.deg) < 6); }
+#if LIFT_TOP == 344
   { Lift l; l.step(0, 4059 * 360.0f / 4096 - 141 * 360.0f / 4096, true, 5); assert(fabsf(l.pos - 344.4f) < 0.5f);    // recorded 2026-12-28: raw 141 = idle
     int down = l.step(900, 4059 * 360.0f / 4096 - 141 * 360.0f / 4096, true, 10); assert(down < 1500); }             // to excavate: down
+#endif
   puts("lift ok");
 }

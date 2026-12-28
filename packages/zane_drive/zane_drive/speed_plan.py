@@ -6,7 +6,7 @@ Rules (operator):
   obstacle    -> slow down linearly between slow_distance and stop_distance (avoid.decide still stops/turns);
   stuck       -> commanded forward but the lidar shows no motion for stuck_window_s -> push harder in steps;
                  give up after stuck_steps steps without moving: stop for give_up_s, then start again.
-Guards (research: docs/research/agy_stm32_pid_protocol_speed_2026-12-17.md):
+Guards:
   no ramp-up and no stuck push while the lidar is sun-blind (forward valid-beam share < min_valid_ratio),
   no push with an obstacle inside push_lockout (never shove into something), boosts are never saved as the
   'last speed'.

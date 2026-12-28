@@ -7,7 +7,7 @@ forward_avoid:
     turn_rate: 0.6          # sign only: esc_driver turns on the spot at pivot_offset_us
     half_width: 0.24        # rover half width (4-face wall test 2026-12-19: 0.234; was 0.23 from the STL)
     side_margin: 0.0        # 0 (operator 2026-12-19): the 5 cm band each side made a wall 5 cm off the side 'block ahead' (run 00:16)
-    front_x: 0.31           # front bumper ahead of base_link (wall test 2026-12-19: 0.303)
+    front_x: 0.32           # front tyres ahead of base_link (design of 2026-12-28: 0.317; the rebuilt rover is not measured yet)
     stop_distance: 0.60     # stop zone past the bumper -> turn on the spot (was 0.45; faster now)
     clear_margin: 0.15      # a turn ends only when the strip is clear this much further out
     steer_distance: 0.60    # steer zone beyond the stop zone -> curve away while driving
@@ -39,7 +39,7 @@ forward_avoid:
     sector_deg: 45.0          # forward sector for the valid-share and motion checks
     motion_window_s: 1.0      # compare the scan with the one ~1 s ago
     scan_change_m: 0.02       # median range change above this = moved
-    # 2026-12-19 enhancements (docs/PLAN_avoid_enhance_2026-12-19.md, research docs/research/agy_*_2026-12-19.md)
+    # 2026-12-19 enhancements
     real_speed_scale: 2.33    # real m/s per planner m/s: bag run 23:05 drove 0.35 m/s at 178 us (nominal 0.15)
     arc_check: false          # NOT READ by the node (found 2026-12-23): the check of the curve has been on in every run since
     arc_horizon_s: 1.5        # steer-zone curve simulated this far ahead with the real outline (item E)
@@ -67,7 +67,7 @@ forward_avoid:
     reverse_s: 0.4
     reverse_turn_rate: 0.5    # rad/s for the curved reverse candidates (left / right); straight is also tried
     reverse_block_s: 1.5      # after a reverse, turn first: no second reverse for this long (run 00:14 backed off 13x)
-    # confined-space escape (operator 2026-12-19, plan docs/PLAN_confined_planner_2026-12-19.md): a turn without a
+    # confined-space escape (operator 2026-12-19): a turn without a
     # gap, a turn against the committed direction, a swing window < 70 deg, > 1 flip in 8 s or > 150 deg turned with
     # < 0.3 m progress -> escape mode: multi-step search (pivot / forward / reverse arcs) on a 4 x 4 m local grid that
     # follows the STM32 yaw and real pulses; one move at a time, re-planned after each; back to normal once 0.95 m is
@@ -93,7 +93,7 @@ forward_avoid:
     goal_corr_on_deg: 4.0
     goal_corr_off_deg: 1.0
     # detours (run 03:44: a line of obstacles across the leg, it drove off away from the goal)
-    # ping-pong fix (2026-12-22, docs/ANALYSIS_pingpong_2026-12-22.md; agy + GPT-6.3, chosen in bench/route_pingpong_sim.py)
+    # ping-pong fix (2026-12-22; agy + GPT-6.3, chosen in a simulation)
     goal_commit_m: 0.3        # after an avoid turn: no goal steering / turns / wrong-way guard until driven this far
     goal_margin_deg: 5.0      # a goal-turn heading must also be clear this much further (turn overshoot +3.4 +- 3.1 deg)
     goal_comp_deg: 0.0        # goal turns over 8 deg ask this much less; 0 for sand (operator 2026-12-22; floor overshoot was +3.4)

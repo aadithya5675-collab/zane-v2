@@ -86,7 +86,8 @@ class CameraHazards(Node):
     def __init__(self):
         super().__init__('camera_hazards')
         p = {'model': os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx'), 'width': 448, 'height': 252,
-             'threads': 2, 'pitch_deg': 13.0, 'cam_h': 0.24, 'cam_x': 0.18, 'latency_s': 0.08,
+             'threads': 2, 'pitch_deg': 10.0, 'cam_h': 0.225, 'cam_x': 0.2225,        # the mount of 2026-12-28 (cad/cam_mount.py); measure the tilt after every rebuild
+              'latency_s': 0.08,
              'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'), 'meter_ground': False, 'shutter_ms': 20.0,       # others: not tried on the Pi yet
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),

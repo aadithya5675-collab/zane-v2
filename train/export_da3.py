@@ -22,7 +22,7 @@ import finetune as ft  # noqa: E402  (HF cache)
 import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 
-FX, FY, FULL_W, FULL_H = 982.0, 982.0, 1536, 864           # bench/collect.py CALIB
+FX, FY, FULL_W, FULL_H = 982.0, 982.0, 1536, 864           # camera calibration (CALIB)
 # What a network gets, by the number of its patches (so a checkpoint tells): width and height of the whole picture, its first row (whole patches)
 SIZES = {312: (336, 182, 0), 288: (504, 280, 168)}         # 168: from 4 deg under the horizon down, 1.5 times as fine
 HINT = 7                   # channels of parallax.View.hint

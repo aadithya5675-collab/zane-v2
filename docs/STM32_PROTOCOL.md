@@ -1,8 +1,7 @@
 # STM32 controller: modes, protocol and bring-up (2026-12-17)
 
 Firmware: `firmware/stm32_esc/src/main.cpp` (based on the operator's race-bot code: receiver → ESC with gyro yaw
-correction). Pi side: `packages/zane_drive/zane_drive/stm_bridge.py` + `stm_link.py`. Research:
-`docs/research/agy_stm32_receiver_modes_2026-12-17.md`, `docs/research/agy_stm32_pid_protocol_speed_2026-12-17.md`.
+correction). Pi side: `packages/zane_drive/zane_drive/stm_bridge.py` + `stm_link.py`.
 
 ## Who commands what
 The **transmitter is the commander**: CH6 (3-position switch) on the FlySky receiver picks the mode on the STM32.
@@ -20,9 +19,9 @@ Pi silent for 300 ms in AUTO → drive neutral (servos held, so a lifted load do
 channels when the transmitter is lost, so only the failsafe makes a lost link read as OFF.
 Channel numbers are constants at the top of the firmware (`CH_*`); change them there if the transmitter differs.
 
-## Pins (operator's wiring 2026-12-17)
+## Pins (operator's wiring, state of 2026-12-28)
 i-BUS → PA3 (USART2 RX). Pi GPIO14 TX → PA10, GPIO15 RX ← PA9 (USART1, 115200). MPU6050 SCL PB6 / SDA PB7, AD0 GND (0x68).
-Right ESC PB0, left ESC PB1, lift servo PB4, tilt servo PB5 (re-soldered 2026-12-22) (all TIM3, 50 Hz). STM32 5 V from the buck; common ground.
+ESC signals PB1 and PB9 (PB0 died 2026-12-25; which side each drives: `write_esc`), tilt servo PB4, lift signal PB5 (50 Hz). Lift encoder AS5600 on the MPU's I2C wires (0x36). STM32 5 V from the buck; common ground.
 
 ## Frames (ASCII, `*XX` = XOR of the characters between the start char and `*`)
 Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
@@ -35,7 +34,7 @@ Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
 | `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release |
 | `$K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX` | yaw PID gains (sent by the bridge at start) |
 | `$T,<seq>,<id>,<effort_us>,<angle_mrad>*XX` | turn on the spot by angle (+ left) at effort_us; the STM32 measures it with its gyro, stops a little early for the coast, reports `#D`. Repeat the same id as keep-alive; a repeat after it finished re-sends the report; any `$C` cancels it |
-| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32 (2026-12-22): E excavate (tilt 1110 → lift 900 → back 95 µs 3 s → back 150 µs 9 s, tilt 1110→962 shaking ±222 µs at 2.5 Hz, never below 902 → tilt and lift together to idle 1137/1588; lift poses of 2026-12-28: 900 µs = 0° excavate, 2 µs per degree, 1588 µs = 344° idle and dump, never driven outside; at power-on the lift must stand between −8° and 352°), D dump (idle → lift 1588 → tilt 2100, hold 1 s, forward 95 µs 4 s → idle). Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
+| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32 (2026-12-22): E excavate (tilt 1110 → lift 900 → back 95 µs 3 s → back 150 µs 9 s, tilt 1110→962 shaking ±222 µs at 2.5 Hz, never below 902 → tilt and lift together to idle; lift: 900 µs = 0° excavate, 2 µs per degree up to `LIFT_TOP` in `lift.h` = idle and dump, never driven outside: 258° = 1416 µs with the 20 mm pulley, 344° = 1588 µs with the old one; at power-on the lift must stand within half a turn of the middle of that), D dump (idle → tilt 2100, hold 1 s, forward 95 µs 4 s → idle). Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
 
 STM32 → Pi:
 
@@ -47,9 +46,11 @@ STM32 → Pi:
 | `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
 
 `#R,<ms>,<ch1..ch6>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.
-No IMU stream to the Pi (operator 2026-12-17). Corrupt frames are ignored without an ack.
+`#G,<ms>,<nose_up_mrad>,<left_up_mrad>*XX` 20 Hz (2026-12-28): how far the board's x and y axis point above the horizontal, from the Madgwick filter. The bridge turns it
+into the rover's tilt (`tilt_zero_deg`, `tilt_x_axis_deg` in `stm.yaml`, measured with `bench/tilt_check.py`) on `/stm/tilt`; `level_scan` takes the lidar's echoes
+of the sand out with it (`level:=true`). `#L` 10 Hz: lift encoder, see the head of `main.cpp`. Corrupt frames are ignored without an ack.
 
-## Heading: Madgwick filter (operator 2026-12-17; research `docs/research/agy_madgwick_2026-12-17.md`)
+## Heading: Madgwick filter (operator 2026-12-17)
 Madgwick 6-axis IMU update in the firmware, β = 0.033, real measured dt, started level from the accelerometer, gyro
 bias removed on all axes (3 s at power-up, then tracked while parked, when the filter is fed zero rotation so the
 heading holds). The heading hold uses the filter's yaw (unwrapped); the rate loop uses the yaw rate about the vertical,
@@ -84,4 +85,4 @@ The Pi asks for an angle, the STM32 turns it with its gyro, stops by itself and 
 Pi: `forward_avoid` (`turn_mode: angle`) asks for the gap angle + 5° in the stop zone (`/turn_cmd`), waits for
 `/turn_done`, then plans again; `stm_bridge` sends the `$T` frame at 20 Hz (keep-alive) and ignores `/cmd_vel`
 meanwhile. Firmware: stop when the remaining angle ≤ turn rate × 0.06 s (`TURN_LEAD_S`), settle 0.3 s, report;
-timeout if slower than 0.3 rad/s. Needs the gyro scale right (MPU check, PI_SETUP_LOG 36). No IMU stream to the Pi.
+timeout if slower than 0.3 rad/s. Needs the gyro scale right (MPU check, PI_SETUP_LOG 36).
