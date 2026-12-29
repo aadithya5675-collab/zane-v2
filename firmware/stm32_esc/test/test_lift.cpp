@@ -1,5 +1,6 @@
 // g++ -o /tmp/tl firmware/stm32_esc/test/test_lift.cpp && /tmp/tl      and again with -DLIFT_TOP=344 (the pulley before 2026-12-28)
 #undef NDEBUG
+#include <utility>
 #include <assert.h>
 #include <initializer_list>
 #include <stdio.h>
@@ -56,5 +57,14 @@ int main() {
   { Lift l; l.step(0, 4059 * 360.0f / 4096 - 141 * 360.0f / 4096, true, 5); assert(fabsf(l.pos - 344.4f) < 0.5f);    // recorded 2026-12-28: raw 141 = idle
     int down = l.step(900, 4059 * 360.0f / 4096 - 141 * 360.0f / 4096, true, 10); assert(down < 1500); }             // to excavate: down
 #endif
+#if LIFT_TOP == 318
+  for (auto [raw, deg] : {std::pair<int, float>{3083, 0}, {2605, 318}, {1420, 213.8f}}) {          // recorded 2026-12-28 22:17-22:22: dig start, idle, dump end
+    Lift l; float a = fmodf(raw * (360.0f / 4096) + 360.0f - 3083 * 360.0f / 4096, 360.0f);
+    l.step(0, a, true, 5); assert(fabsf(l.pos - deg) < 0.5f);
+    if (deg > 0) assert(l.step(900, a, true, 10) < 1500); else assert(l.step(900 + 2 * 318, a, true, 10) > 1500); }   // down: below 1500, up: above
+#endif
+  { bool free = false;                                                                             // MANUAL: the stick starts at the bottom, nothing moves
+    assert(lift_by_stick(-500, free) == 0 && lift_by_stick(500, free) == 0 && !free);              // before it has been in the middle
+    assert(lift_by_stick(60, free) == 0 && free && lift_by_stick(500, free) == 250 && lift_by_stick(-500, free) == -250 && lift_by_stick(-99, free) == 0); }
   puts("lift ok");
 }

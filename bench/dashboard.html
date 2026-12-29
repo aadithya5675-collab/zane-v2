@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zane: run settings</title>
+<!-- served by bench/dashboard.py on the laptop; every check is made there, this page only shows and edits.
+     Ideas from PathPlanner (drag the points on the map), Bottango (one lane per motor), QGroundControl (what differs from the tested value), Mission Planner (marked until sent) -->
+<style>
+:root { color-scheme: light; --bg: #f2f2ef; --card: #fff; --ink: #171714; --soft: #5b5a53; --line: #e5e4de; --edge: #c3c1b6; --field: #fafaf8; --cat: #ffcd11; --blue: #1d68c9; --tilt: #1d68c9; --lift: #0b7d5c; --drive: #b25a00;
+  --bad: #b3261e; --odd: #855400; --ok: #1a7438; --mark: #fff4c8; --sand: #fbf7ea; --zone: #f1e9d2; --up: 0 1px 2px #17171414, 0 8px 28px #1717140d }
+:root.dark { color-scheme: dark; --bg: #111214; --card: #1b1c1f; --ink: #f4f3ee; --soft: #b2b0a5; --line: #303236; --edge: #54565b; --field: #222427; --blue: #6aa5f5; --tilt: #6aa5f5; --lift: #4fc79d; --drive: #f0a35a;
+  --bad: #ff9a92; --odd: #ffc970; --ok: #7ddb9b; --mark: #423a12; --sand: #232119; --zone: #353022; --up: 0 0 0 1px #ffffff0d }
+* { box-sizing: border-box } [hidden] { display: none !important }
+body { margin: 0; padding-bottom: 96px; background: var(--bg); color: var(--ink); font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif }
+h2 { font-size: 16px; margin: 0 0 2px } p { margin: 0 } .soft { color: var(--soft); font-size: 13.5px }
+.bar { display: flex; align-items: center; gap: 18px; max-width: 1500px; margin: auto; padding: 10px 24px }
+header { position: sticky; top: 0; z-index: 3; background: var(--bg) }
+#logo { font-size: 19px; font-weight: 700; letter-spacing: -.01em; border-left: 6px solid var(--cat); padding-left: 10px; line-height: 1.1 }
+#pi { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--soft) } #pi input { width: 150px }
+#ask { background: var(--cat); color: #171714; font-size: 28px; font-weight: 700; text-align: center; padding: 18px } #ask:empty { display: none }
+.page { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 20px; max-width: 1500px; margin: auto; padding: 6px 24px; align-items: start }
+section { background: var(--card); border-radius: 16px; padding: 18px 20px; box-shadow: var(--up) } section + section { margin-top: 16px }
+
+input, select, button { font: inherit; color: inherit }
+input[type=number], input[type=text], input[type=search], select { height: 38px; width: 100%; min-width: 0; padding: 0 10px; background: var(--field); border: 1px solid var(--edge); border-radius: 9px; font-variant-numeric: tabular-nums }
+input:hover, select:hover { border-color: var(--soft) } [aria-invalid=true] { border-color: var(--bad) !important; box-shadow: 0 0 0 1px var(--bad) } input:disabled { opacity: .55 }
+input[type=number] { appearance: textfield } input::-webkit-inner-spin-button { display: none }
+input[type=radio], input[type=checkbox] { accent-color: var(--ink); width: 18px; height: 18px; margin: 0 }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 1px }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 14px; background: var(--card); border: 1px solid var(--edge); border-radius: 9px; font-weight: 600; cursor: pointer; white-space: nowrap }
+button:hover { border-color: var(--soft) } button:active { transform: scale(.98) } button:disabled { opacity: .4; cursor: default; transform: none }
+.ico { display: inline-flex } .ico svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.quiet { border-color: transparent; background: none; padding: 0 7px; height: 34px; color: var(--soft) } .quiet:hover { background: var(--line); border-color: transparent; color: var(--ink) }
+.seg { display: inline-flex; gap: 3px; padding: 4px; background: var(--line); border-radius: 13px }
+.seg button { height: 36px; padding: 0 18px; border: 0; background: none; color: var(--soft) } .seg button:hover { color: var(--ink) }
+.seg [aria-current=page], .seg [aria-pressed=true] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px #0003 }
+.chip { height: 32px; border-radius: 16px; font-weight: 400 } .chip[aria-pressed=true] { background: var(--mark); border-color: var(--cat); font-weight: 600 }
+.head { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 14px } .head > label { display: flex; align-items: center; gap: 10px; white-space: nowrap } .head input[type=number] { width: 72px }
+.grow { flex: 1 } .title { font-size: 17px; font-weight: 600; width: 230px !important }
+.f { display: block; font-size: 13px; color: var(--soft) } .f span { display: block; position: relative; margin-top: 2px } .f i { position: absolute; right: 10px; top: 9px; font-style: normal; pointer-events: none } .f input { padding-right: 30px; color: var(--ink); font-size: 15px }
+
+.pick label { display: grid; grid-template-columns: 18px 1fr; gap: 0 12px; align-items: center; padding: 9px 12px; margin: 0 -12px; border-radius: 11px; cursor: pointer }
+.pick label:hover { background: var(--field) } .pick label:has(:checked) { background: var(--mark) } .pick b { font-weight: 600 } .pick .soft { grid-column: 2 }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); gap: 10px; margin: 10px -8px 0 } .card { padding: 12px; border: 1px solid var(--line); border-radius: 12px } .card.on { border-color: var(--cat); background: var(--mark) }
+.card .top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px } .card .top b { flex: 1 } .card .top b::first-letter { text-transform: uppercase }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px }
+.no { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--blue); color: var(--card); font-size: 14px; font-weight: 700; display: grid; place-items: center }
+.tools { display: inline-flex; opacity: .35 } .tools .quiet { padding: 0 5px } [data-i]:hover .tools, [data-i]:focus-within .tools, .on .tools { opacity: 1 }
+
+table { border-collapse: collapse; width: 100%; table-layout: fixed } th { text-align: left; font-size: 13px; font-weight: 600; color: var(--soft); padding: 6px 4px; vertical-align: bottom }
+td { padding: 4px; border-top: 1px solid var(--line) } tr.on td { background: var(--mark) } td:first-child { text-align: center; font-weight: 700; color: var(--soft); border-radius: 9px 0 0 9px } td:last-child { border-radius: 0 9px 9px 0 }
+td input, td select { padding: 0 8px !important } td .own { display: grid; grid-template-columns: 1fr 62px; gap: 4px }
+th i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px }
+
+.wide { overflow-x: auto } .wide table { min-width: 800px }
+svg { display: block; width: 100%; height: auto } svg text { fill: var(--soft); font-size: 13px } svg .n { fill: var(--ink); font-weight: 600 }
+#map, #chart { touch-action: none; user-select: none } #map svg { width: min(100%, max(520px, (100vh - 270px) * 1.79)); margin: auto } #map .n { paint-order: stroke; stroke: var(--sand); stroke-width: 6px; stroke-linejoin: round } #chart { min-height: 210px }
+.pin { cursor: grab } .pin circle { fill: var(--blue); stroke: var(--card); stroke-width: 3 } .pin.on circle { stroke: var(--cat); stroke-width: 6 } .pin text { fill: var(--card); font-weight: 700; font-size: 15px } .pin .n { fill: var(--ink); font-size: 14px }
+.rover rect { fill: var(--ink) } .rover .p { fill: var(--cat) } .rover path { fill: #171714 }
+.band { fill: transparent; cursor: pointer } .band.on { fill: var(--mark) }
+.read { display: flex; align-items: center; gap: 6px 22px; flex-wrap: wrap; min-height: 40px; margin: 6px 0 14px; font-variant-numeric: tabular-nums } .read #at { display: contents }
+
+.list button { width: 100%; justify-content: flex-start; border: 0; background: none; font-weight: 400; padding: 0 12px; margin: 1px 0 } .list button:hover { background: var(--field) }
+.list [aria-pressed=true] { background: var(--mark) !important; font-weight: 600 } .list .count { margin-left: auto; color: var(--soft); font-weight: 400; font-size: 13px }
+.value { display: grid; grid-template-columns: minmax(0, 1fr) 190px 104px 74px 104px; gap: 2px 14px; padding: 12px; margin: 0 -12px; border-top: 1px solid var(--line); align-items: center } .value:first-of-type { border-top: 0 }
+.value.new { background: var(--mark); border-radius: 11px } .value b { font-weight: 600 } .value details { font-size: 13px; color: var(--soft) } .value summary { cursor: pointer; list-style: none; font-size: 15px; color: var(--ink) } .value summary i { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 7px; border: 1px solid var(--edge); border-radius: 50%; font: 600 11px/1 Georgia, serif; color: var(--soft) }
+.slide { position: relative } .slide::before { content: ''; position: absolute; left: calc(9px + var(--t) * (100% - 18px) - 1px); top: 7px; width: 2px; height: 16px; background: var(--soft) }
+input[type=range] { position: relative; appearance: none; width: 100%; height: 30px; margin: 0; background: none; display: block }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--edge) }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--ink); border: 3px solid var(--card); box-shadow: 0 0 0 1px var(--soft) }
+
+#fetch { width: 100%; height: 50px; margin: 12px 0 8px; font-size: 17px; background: var(--cat); border-color: var(--cat); color: #171714 }
+.steps { list-style: none; padding: 0; margin: 10px 0 0 } .steps li { margin: 4px 0; overflow-wrap: anywhere } .steps .soft::before { content: '' }
+.brief { margin: 8px 0 0; padding-left: 20px; font-size: 16px } .brief li { margin: 4px 0 } .fault { margin: 10px 0 0; padding: 10px 14px; border-left: 5px solid var(--c); background: var(--field); border-radius: 0 9px 9px 0; color: var(--ink) }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; margin: 14px 0 4px } .facts b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums } .facts span { color: var(--soft); font-size: 13px }
+.key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px } .key svg { display: inline-block; width: 18px; height: 14px; vertical-align: -2px; margin-right: 6px } #way svg { max-height: calc(100vh - 230px) } #way .n { paint-order: stroke; stroke: var(--sand); stroke-width: 5px }
+.what { max-height: 420px; overflow: auto } .what td:first-child { width: 70px; font-variant-numeric: tabular-nums } .what tr:hover td { background: var(--mark) }
+
+footer { position: fixed; inset: auto 0 0; z-index: 3; background: var(--card); box-shadow: 0 -1px 0 var(--line), 0 -8px 28px #17171412 }
+#state { height: auto; min-height: 52px; max-width: 900px; white-space: normal; text-align: left; border-color: transparent; background: none; padding: 4px 12px; margin-left: -12px; font-weight: 400; gap: 12px } #state:hover { background: var(--field) }
+#state b { display: block; font-weight: 600 } #state::before { content: ''; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--c, var(--edge)) }
+#state.work::before { animation: beat 1s infinite alternate } @keyframes beat { to { opacity: .2 } }
+#set { height: 50px; padding: 0 28px; font-size: 18px; font-weight: 700; background: var(--cat); border-color: var(--cat); color: #171714; border-radius: 13px } #set:hover { filter: brightness(.96) }
+#sheet { position: fixed; z-index: 3; left: max(24px, calc(50vw - 726px)); bottom: 84px; width: 480px; max-width: calc(100vw - 48px); max-height: 60vh; overflow: auto; border: 1px solid var(--line); box-shadow: 0 10px 50px #0004 }
+#sheet h2 { margin-top: 14px } #sheet h2:first-child { margin-top: 0 } #sheet ul { margin: 4px 0; padding-left: 20px } #sheet li { margin: 3px 0; overflow-wrap: anywhere } #sheet .steps { list-style: none; padding: 0 }
+.bad { color: var(--bad); --c: var(--bad) } .odd { color: var(--odd); --c: var(--odd) } .ok { color: var(--ok); --c: var(--ok) } .new { --c: var(--cat) } .work { --c: var(--blue) }
+@media (max-width: 1080px) { .page { grid-template-columns: minmax(0, 1fr); gap: 16px } .pick, .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)) } .pick label { margin: 0; align-content: start } .value { grid-template-columns: minmax(0, 1fr) 104px 60px 104px } .slide { display: none } .bar { flex-wrap: wrap } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar"><b id="logo">Zane</b>
+    <nav class="seg" aria-label="Pages"><button type="button" id="t-run">Run</button><button type="button" id="t-bucket">Dig and dump</button><button type="button" id="t-values">All values</button><button type="button" id="t-runs">Runs</button></nav>
+    <label id="pi">Address of the rover <input type="text" id="ip" spellcheck="false"></label>
+    <button type="button" class="quiet" id="sun" title="Light or dark" aria-label="Light or dark"></button></div>
+  <div id="ask" role="alert"></div>
+</header>
+<div class="page"><div id="left"></div><main id="main"></main></div>
+<section id="sheet" aria-label="Changes and progress" hidden></section>
+<footer><div class="bar"><button type="button" id="state" aria-controls="sheet" aria-live="polite"></button><span class="grow"></span><button type="button" id="undo">Undo all</button><button type="button" id="set">Set values</button></div></footer>
+<script>
+'use strict'
+const $ = s => document.querySelector(s), all = s => document.querySelectorAll(s)
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat(9).filter(k => k || k === 0)); return e }
+const post = async (path, body) => (await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
+const word = v => typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v)
+const nice = t => t.replace(/\bus\b/g, 'µs').replace('m/s2', 'm/s²').replace('m2', 'm²').replace(/^deg$/, '°')
+const safe = t => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt()};`)
+const drawn = { up: 'M12 19V6m-5 5 5-5 5 5', down: 'M12 5v13m-5-5 5 5 5-5', copy: 'M9 9h10v10H9zM5 15V5h10', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', plus: 'M12 5v14M5 12h14', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z',
+  back: 'M5 5v5h5M5.5 10A7.5 7.5 0 1 1 5 15', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19' }
+const icon = n => { const s = el('span', { className: 'ico', ariaHidden: 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24"><path d="${drawn[n]}"/></svg>`; return s }
+let data, values, changed = {}, tab = location.hash.slice(1), seq = '', at = -1, group = 'Speed', search = '', note = '', stopped = false, busy = false, open = false
+let info = { bad: [], odd: [], words: [], times: {} }, job = { steps: [], ask: '', what: '', run: '' }
+
+// ---------- editing
+let timer, last = 0
+function edited() {                                       // the server says what is wrong, what changed and how long the steps take
+  clearTimeout(timer); note = ''
+  timer = setTimeout(async () => {
+    const n = ++last, r = await post('/api/check', { data, changed }).catch(gone)
+    if (r && n === last) { info = { bad: r.error ? [r.error] : [], odd: [], words: [], times: {}, ...r }; side(); drawings(); marks() }
+  }, 200)
+}
+const marks = () => { for (const i of all('.page input')) i.ariaInvalid = info.bad.some(t => t.startsWith(i.ariaLabel + ': ')) }        // a label is what the server calls the field
+const again = () => { draw(); edited() }                      // after adding, moving or deleting
+const gone = () => { $('#ask').textContent = 'The dashboard program is not running. Start it again and reload this page.' }
+function num(o, k, label, { none = null, ...more } = {}) {    // none: what an empty field means
+  const i = el('input', { type: 'number', step: 'any', value: none === 0 && !o[k] ? '' : o[k] ?? '', placeholder: none === 0 ? '–' : '', ariaLabel: label, ...more })
+  i.oninput = () => { o[k] = i.value === '' ? none : +i.value; edited() }
+  i.dataset.k = k
+  return i
+}
+function text(o, k, label, done, more) {
+  const i = el('input', { type: 'text', value: o[k], ariaLabel: label, ...more })
+  i.onchange = () => { const old = o[k]; o[k] = i.value.trim(); done?.(old, o[k]); edited(); if (done) setTimeout(draw, 250) }      // later: a click that ends the typing must still find its button
+  return i
+}
+function choose(value, options, label, done) {
+  const s = el('select', { ariaLabel: label }, options.map(([v, t]) => el('option', { value: v, textContent: t })))
+  s.value = value
+  s.onchange = () => { done(s.value); again() }
+  return s
+}
+const button = (inside, label, onclick, more) => el('button', { type: 'button', title: label, ariaLabel: label, onclick, ...more }, inside)
+const quiet = (name, label, onclick, disabled = false) => button(icon(name), label, onclick, { className: 'quiet', disabled })
+function tools(list, i, what) {                           // move, copy, delete one row
+  const go = (j, f) => () => { f(); at = j; again() }, swap = j => go(j, () => { [list[i], list[j]] = [list[j], list[i]] })
+  return el('span', { className: 'tools' }, quiet('up', `Move ${what} ${i + 1} up`, swap(i - 1), !i), quiet('down', `Move ${what} ${i + 1} down`, swap(i + 1), i === list.length - 1),
+    quiet('copy', `Copy ${what} ${i + 1}`, go(i + 1, () => list.splice(i + 1, 0, structuredClone(list[i])))), quiet('bin', `Delete ${what} ${i + 1}`, go(-1, () => list.splice(i, 1))))
+}
+const row = (e, i) => { e.dataset.i = i; e.classList.toggle('on', i === at); e.onpointerdown = e.onfocusin = () => select(i); return e }
+function select(i) { at = i; for (const e of all('[data-i]')) e.classList.toggle('on', +e.dataset.i === i) }       // the row and its place on the map or the chart
+
+// ---------- the run
+function runTab() {
+  const r = data.run, route = r.mode === 'route', here = r.mode === 'spot' || r.mode === 'once'
+  const field = (p, i, k, name, unit, step) => el('label', { className: 'f' }, name, el('span', {}, num(p, k, `Point ${i + 1}, ${{ x: 'ahead', y: 'left', turn: 'turn' }[k]}`, { step }), el('i', { textContent: unit })))
+  return [[
+    el('section', {}, el('h2', { textContent: 'When you switch to AUTO' }), el('div', { className: 'pick' }, [['route', 'The whole run', 'Drives the points, digs, dumps, comes back. Again and again, until AUTO is off'], ['spot', 'Dig and dump here', 'Again and again, until AUTO is off'],
+      ['once', 'Dig and dump here, once', 'Then it stands still'], ['free', 'Only drive forward', 'No goal, goes round obstacles']].map(([v, t, more]) => el('label', {},
+      el('input', { type: 'radio', name: 'mode', checked: r.mode === v, onchange: () => { r.mode = v; again() } }), el('b', { textContent: t }), el('span', { className: 'soft', textContent: more }))))),
+    route && el('section', {}, el('h2', { textContent: 'Points' }), el('p', { className: 'soft', textContent: 'Measured from the start. To the right is minus.' }),
+      el('div', { className: 'cards' }, r.points.map((p, i) => row(el('div', { className: 'card' }, el('div', { className: 'top' }, el('span', { className: 'no', textContent: i + 1 }),
+        choose(p.do, [['', 'drives on'], ['turn', 'turns'], ['dig', 'digs'], ['dump', 'dumps']], `What it does at point ${i + 1}`, v => { p.do = v }), tools(r.points, i, 'point')),
+        el('div', { className: 'two' }, field(p, i, 'x', 'Ahead', 'm', .05), field(p, i, 'y', 'Left', 'm', .05), p.do && field(p, i, 'turn', 'Turns left', '°', 5))), i))),
+      button([icon('plus'), 'Point'], 'Add a point', () => { r.points.push({ x: 1, y: 0, do: '', turn: 0 }); at = r.points.length - 1; again() }, { style: 'margin-top:12px' })),
+  ], el('section', {}, !here && el('div', { className: 'head' }, el('label', {}, 'Sees with', choose(r.see, [['all', 'lidar and camera'], ['low', 'lidar and camera, craters only recorded'], ['lidar', 'lidar only: tall things'], ['camera', 'camera only']], 'Sees with', v => { r.see = v })),
+      el('span', { className: 'grow' }), route && el('span', { className: 'soft', textContent: 'No time limit: it starts a new round until you switch AUTO off' })),
+    el('div', { id: 'map' }))]
+}
+const rover = (x, y, k) => `<g class="rover" transform="translate(${x} ${y}) scale(${k})"><rect x="-.45" y="-.11" width=".25" height=".22" rx=".02"/>${[[-.317, -.227], [.052, -.227], [-.317, .12], [.052, .12]].map(([a, b]) =>
+  `<rect x="${a}" y="${b}" width=".265" height=".107" rx=".03"/>`).join('')}<rect class="p" x="-.205" y="-.12" width=".41" height=".24" rx=".03"/><path d="M.15 0L.05 -.07V.07Z"/></g>`
+const long = name => info.times[name].at(-1).slice(0, 2).reduce((a, b) => a + b).toFixed(1)
+function map() {
+  const box = $('#map'), P = data.run.points, X = x => 100 + 100 * x, Y = y => 100 - 100 * y           // from the start, which is 1 m from two walls
+  if (!box) return
+  if (data.run.mode !== 'route') {
+    const free = data.run.mode === 'free', k = 150, x = free ? 180 : 610, dim = (a, b, t) => `<path d="M${a} 250H${b}M${a} 240v20M${b} 240v20" stroke="var(--soft)" stroke-width="2"/><text class="n" x="${(a + b) / 2}" y="280" text-anchor="middle">${t}</text>`
+    box.innerHTML = `<svg viewBox="0 0 900 300" role="img" aria-label="The rover seen from above"><rect width="900" height="300" rx="14" fill="var(--sand)"/>${free ? `<path d="M270 130H700m-18 -14 18 14 -18 14" fill="none" stroke="var(--blue)" stroke-width="4" stroke-linecap="round"/><text class="n" x="485" y="110" text-anchor="middle">drives until you switch AUTO off</text>`
+      : `<path d="M${x - .55 * k} 130H${x - 2.1 * k}" stroke="var(--drive)" stroke-width="34" opacity=".25"/><text class="n" x="${x - 1.33 * k}" y="100" text-anchor="middle">digs backward, about 2 m</text>` + dim(x - .55 * k - 2.5 * k, x - .55 * k, '2.5 m free behind') + dim(x + .32 * k, x + 1.32 * k, '1 m free ahead')}${rover(x, 130, k)}</svg>` + (!free && info.times[data.dig] ? `<p class="soft" style="margin-top:10px">Digging takes ${long(data.dig)} s, dumping ${long(data.dump)} s.</p>` : '')
+    return
+  }
+  if (P.some(p => p.x === null || p.y === null)) return
+  let from = [0, 0], way = '', marks = ''
+  P.forEach((p, i) => {
+    const drive = Math.atan2(p.y - from[1], p.x - from[0]), face = drive + (p.do ? p.turn || 0 : 0) * Math.PI / 180, back = d => [X(p.x - d * Math.cos(face)), Y(p.y - d * Math.sin(face))]
+    way += `<path d="M${X(from[0])} ${Y(from[1])}L${X(p.x)} ${Y(p.y)}" stroke="var(--blue)" stroke-width="3" opacity=".75"/><path d="M-7 -7L7 0L-7 7Z" fill="var(--blue)" transform="translate(${(X(from[0]) + X(p.x)) / 2} ${(Y(from[1]) + Y(p.y)) / 2}) rotate(${-drive * 180 / Math.PI})"/>`
+    from = [p.x, p.y]
+    if (p.do === 'dig') { const [x, y] = back(2.1), [u, v] = back(.55); way += `<path d="M${u} ${v}L${x} ${y}" stroke="var(--drive)" stroke-width="22" opacity=".3"/>` }
+    if (p.do === 'dump') { const [x, y] = back(.55); way += `<circle cx="${x}" cy="${y}" r="20" fill="var(--drive)" opacity=".3"/>` }
+    const low = p.y > .5
+    marks += `<g class="pin${i === at ? ' on' : ''}" data-i="${i}"><circle cx="${X(p.x)}" cy="${Y(p.y)}" r="16"/><text x="${X(p.x)}" y="${Y(p.y) + 5}" text-anchor="middle">${i + 1}</text><text class="n" x="${X(p.x)}" y="${Y(p.y) + (low ? 36 : -25)}" text-anchor="middle">${{ dig: 'digs', dump: 'dumps', turn: 'turns' }[p.do] || ''}</text></g>`
+  })
+  const lines = [...Array.from({ length: 8 }, (_, i) => `M${100 * (i + 1)} 0V500`), ...Array.from({ length: 4 }, (_, i) => `M0 ${100 * (i + 1)}H900`)].join('')
+  box.innerHTML = `<svg viewBox="-2 -2 904 504" role="img" aria-label="Map of the run seen from above">
+    <rect width="900" height="500" rx="10" fill="var(--sand)"/><path d="M0 200H200V0H10Q0 0 0 10ZM0 350H200V500H10Q0 500 0 490ZM750 0V500H890Q900 500 900 490V10Q900 0 890 0Z" fill="var(--zone)"/><path d="${lines}" stroke="var(--ink)" opacity=".07"/>
+    <rect x="37" y="380" width="125" height="90" fill="none" stroke="var(--soft)" stroke-dasharray="6 5" stroke-width="2"/><rect width="900" height="500" rx="10" fill="none" stroke="var(--edge)" stroke-width="2"/>
+    <text x="12" y="22">Start</text><text x="12" y="372">Target</text><text x="762" y="22">Digging zone</text><text x="475" y="22" text-anchor="middle">Obstacles</text>${rover(100, 100, 100)}${way}${marks}</svg>
+    <p class="soft" style="margin-top:10px">Drag the points with the mouse. One square is 1 m; 9 × 5 m as in the rulebook, start 1 m from both walls. It goes round obstacles by itself, so the real path is longer.</p>`
+}
+function drag() {
+  const box = $('#map'); if (!box) return
+  const spot = e => { const w = box.querySelector('svg').getBoundingClientRect(), k = 904 / w.width; return [((e.clientX - w.left) * k - 102) / 100, (102 - (e.clientY - w.top) * k) / 100] }
+  let i = -1, off
+  box.onpointerdown = e => {
+    const pin = e.target.closest('.pin'); if (!pin) return
+    i = +pin.dataset.i; select(i); box.setPointerCapture(e.pointerId); e.preventDefault()
+    const p = data.run.points[i], [x, y] = spot(e); off = [p.x - x, p.y - y]
+  }
+  box.onpointermove = e => {
+    if (i < 0) return
+    const p = data.run.points[i], [x, y] = spot(e), to = (v, lo, hi) => Math.round(Math.min(hi, Math.max(lo, v)) * 20) / 20
+    p.x = to(x + off[0], -.7, 7.7); p.y = to(y + off[1], -3.7, .7)
+    for (const k of ['x', 'y']) $(`.card[data-i="${i}"] [data-k=${k}]`).value = p[k]
+    map(); edited()
+  }
+  box.onpointerup = box.onpointercancel = () => { i = -1 }
+}
+
+// ---------- dig and dump
+const steps = () => data.sequences.flatMap(q => q.steps)
+const poseNote = {}
+async function read(p, b) {
+  b.disabled = true; b.textContent = 'Reading…'
+  const r = await post('/api/read', { data }).catch(gone)
+  if (!r) return
+  stopped = true
+  poseNote[p.name] = r.error || `Read: tilt ${r.tilt}, lift ${r.lift}°, magnet ${r.gain} (40 to 90 is good)`
+  if (!r.error) {
+    p.tilt = r.tilt
+    if (p.name === 'dig start') {                           // lift 0 is always the dig start: the others move along
+      for (const o of [...data.poses.filter(o => o !== p), ...steps()]) if (typeof o.lift === 'number') o.lift -= r.lift
+      data.zero_raw = r.raw; p.lift = 0
+      if (r.lift) poseNote[p.name] += `. The zero moved by ${r.lift}°, so the other lifts were changed to stay where they are`
+    } else p.lift = r.lift
+  }
+  again()
+}
+function place(s, k, i) {
+  const own = typeof s[k] === 'number' || s[k] === null, d = data.poses[0][k]
+  return el('td', {}, el('div', { className: own ? 'own' : '' }, choose(own ? '#' : s[k] === '' ? '' : '=' + s[k], [['', 'stays'], ...data.poses.map(p => ['=' + p.name, `${p.name}  ${p[k]}`]), ['#', 'own']], `Step ${i + 1} ${k}`,
+    v => { s[k] = v === '#' ? data.poses.find(p => p.name === s[k])?.[k] ?? d : v.slice(1) }), own && num(s, k, `${seq}, step ${i + 1}, ${k}`, { step: k === 'tilt' ? 5 : 1 })))
+}
+function bucketTab() {
+  const free = base => { let i = 2, n = base; while (data.sequences.some(q => q.name === n) || data.poses.some(p => p.name === n)) n = `${base} ${i++}`; return n }
+  if (!data.sequences.some(q => q.name === seq)) seq = data.dig
+  const n = data.sequences.findIndex(q => q.name === seq), q = data.sequences[n], used = ['dig', 'dump'].some(k => data[k] === seq), show = name => { seq = name; at = -1 }
+  const chip = (k, t) => button(data[k] === seq ? `Used for ${t}` : `Use for ${t}`, `This sequence runs when the rover ${k}s`, () => { data[k] = seq; again() }, { className: 'chip', ariaPressed: data[k] === seq })
+  const head = (t, w, color, tip) => el('th', { style: w && `width:${w}px`, title: tip || '' }, color && el('i', { style: `background:var(--${color})` }), t)
+  return [el('section', {}, el('h2', { textContent: 'Poses' }), el('p', { className: 'soft', textContent: 'Bring the bucket there by hand (transmitter in MANUAL), hold it still, press Read. Nothing moves while it reads.' }),
+    el('div', { className: 'cards' }, data.poses.map((p, i) => el('div', { className: 'card' }, el('div', { className: 'top' }, i < 2 ? el('b', { textContent: p.name }) : text(p, 'name', 'Name of the pose', (a, b) => steps().forEach(s => { for (const k of ['tilt', 'lift']) if (s[k] === a) s[k] = b })),
+      button('Read', `Read "${p.name}" from the rover`, e => read(p, e.currentTarget)), i > 1 && quiet('bin', 'Delete ' + p.name, () => { steps().forEach(s => { for (const k of ['tilt', 'lift']) if (s[k] === p.name) s[k] = p[k] }); data.poses.splice(i, 1); again() })),
+      el('div', { className: 'two' }, el('label', { className: 'f', title: '7.4 µs of the servo are 1°' }, 'Tilt', el('span', {}, num(p, 'tilt', `Pose ${p.name}, tilt`, { step: 5 }), el('i', { textContent: 'µs' }))),
+        el('label', { className: 'f', title: i === 1 ? 'Lift 0 is always the dig start' : 'Above the dig start' }, 'Lift', el('span', {}, num(p, 'lift', `Pose ${p.name}, lift`, { step: 1, disabled: i === 1 }), el('i', { textContent: '°' })))),
+      poseNote[p.name] && el('p', { className: 'soft', style: 'margin-top:8px', textContent: poseNote[p.name] })))),
+    button([icon('plus'), 'Pose'], 'Add a pose', () => { data.poses.push({ ...data.poses[0], name: free('new pose') }); again() }, { style: 'margin-top:12px' })),
+  el('section', {}, el('div', { className: 'head' }, el('div', { className: 'seg' }, data.sequences.map(s => button(s.name, 'Show ' + s.name, () => { show(s.name); draw() }, { ariaPressed: s.name === seq }))),
+      button([icon('plus'), 'Sequence'], 'Add a sequence', () => { const name = free('New sequence'); data.sequences.push({ name, steps: [{ what: 'Back to idle', tilt: 'idle', lift: 'idle', drive: 0, s: null, shake: 0, hz: 0 }] }); show(name); again() })),
+    el('div', { className: 'head' }, text(q, 'name', 'Name of the sequence', (a, b) => { for (const k of ['dig', 'dump']) if (data[k] === a) data[k] = b; seq = b }, { className: 'title' }), chip('dig', 'digging'), chip('dump', 'dumping'), el('span', { className: 'grow' }),
+      quiet('copy', 'Copy this sequence', () => { const name = free(q.name + ' copy'); data.sequences.splice(n + 1, 0, { ...structuredClone(q), name }); show(name); again() }),
+      quiet('bin', used ? 'In use: use another one for this first' : 'Delete this sequence', () => { data.sequences.splice(n, 1); again() }, used)),
+    el('div', { id: 'chart' }), el('div', { className: 'read' }, button([icon('play'), 'Play'], 'Play the sequence on the chart', play, { id: 'play' }), el('span', { id: 'at' })),
+    el('div', { className: 'wide' }, el('table', {}, el('thead', {}, el('tr', {}, head('', 30), head('Step'), head('Tilt, µs', 142, 'tilt', '7.4 µs are 1°'), head('Lift, °', 142, 'lift', 'Degrees of the lift above the dig start'), head('Drive, µs', 80, 'drive', 'Minus is backward. 95 just moves it, 150 digs'),
+      head('Time, s', 78, '', 'Empty: as long as the move needs'), head('Shake, °', 66, '', 'To both sides'), head('per s', 54), head('', 118))),
+      el('tbody', {}, q.steps.map((s, i) => { const at = `${seq}, step ${i + 1}, `, t = num(s, 's', at + 'time', { step: .5 }); t.dataset.auto = i
+        return row(el('tr', {}, el('td', { textContent: i + 1 }), el('td', {}, text(s, 'what', `Step ${i + 1} name`)), place(s, 'tilt', i), place(s, 'lift', i), el('td', {}, num(s, 'drive', at + 'drive', { none: 0, step: 5 })), el('td', {}, t),
+          el('td', {}, num(s, 'shake', at + 'shake', { none: 0, step: 1 })), el('td', {}, num(s, 'hz', at + 'shakes per second', { none: 0, step: .5 })), el('td', {}, tools(q.steps, i, 'step'))), i) })))),
+    el('div', { className: 'head', style: 'margin:12px 0 0' }, button([icon('plus'), 'Step'], 'Add a step', () => { q.steps.push({ what: 'New step', tilt: '', lift: '', drive: 0, s: 1, shake: 0, hz: 0 }); at = q.steps.length - 1; again() }), el('span', { className: 'grow' }),
+      el('label', { className: 'soft' }, 'Steps without a time move at', num(data, 'move_deg_s', 'Move speed', { step: 5 }), '°/s')))]
+}
+function chart(box, seg, names) {                             // what tilt, lift and drive do over the time: three lanes, one time axis
+  const W = 1000, L = 62, R = 4, H = 46, top = 32, gap = 14, T = seg.at(-1)[0] + seg.at(-1)[1], x = t => L + (W - L - R) * t / T, bottom = top + 3 * (H + gap) - 4, tick = [1, 2, 5, 10].find(d => T / d <= 14) || 10
+  const lanes = [['Tilt', 2, 3], ['Lift', 4, 5], ['Drive', 6, 6]].map(([name, a, b], r) => {
+    const wide = s => r ? 0 : s[7] * 2000 / 270, every = seg.flatMap(s => [s[a] - wide(s), s[b] - wide(s), s[a] + wide(s), s[b] + wide(s)]).concat(r === 2 ? [0] : []), lo = Math.min(...every), hi = Math.max(...every)
+    const y0 = top + r * (H + gap), y = v => hi === lo ? y0 + H / 2 : y0 + H - H * (v - lo) / (hi - lo), c = `var(--${name.toLowerCase()})`, base = r === 2 ? y(0) : y0 + H, line = seg.map(s => `${x(s[0])} ${y(s[a])}L${x(s[0] + s[1])} ${y(s[b])}`).join('L')
+    const shakes = seg.filter(s => !r && s[7]).map(s => `<path d="M${x(s[0])} ${y(s[a] + wide(s))}L${x(s[0] + s[1])} ${y(s[b] + wide(s))}V${y(s[b] - wide(s))}L${x(s[0])} ${y(s[a] - wide(s))}Z" fill="${c}" opacity=".22"/>`).join('')
+    return `<text class="n" y="${y0 + H / 2 + 5}">${name}</text>${hi === lo ? '' : `<text x="${L - 8}" y="${y0 + 9}" text-anchor="end" style="font-size:11px">${Math.round(hi)}</text><text x="${L - 8}" y="${y0 + H}" text-anchor="end" style="font-size:11px">${Math.round(lo)}</text>`}
+      <path d="M${L} ${base}H${W - R}" stroke="var(--edge)"/><path d="M${L} ${base}L${line}L${W - R} ${base}Z" fill="${c}" opacity=".1"/>${shakes}<path d="M${line}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/>`
+  }).join('')
+  const bands = seg.map((s, i) => `<rect class="band${i === at ? ' on' : ''}" data-i="${i}" x="${x(s[0])}" y="4" width="${x(s[0] + s[1]) - x(s[0])}" height="${bottom - 4}" rx="6"/>`).join('')
+  const labels = seg.map((s, i) => { const w = x(s[0] + s[1]) - x(s[0]), room = Math.floor((w - 26) / 6.6), name = names[i].length > room ? names[i].slice(0, room - 1).trim() + '…' : names[i]
+    return (i ? `<path d="M${x(s[0])} 6V${bottom}" stroke="var(--line)"/>` : '') + (w > 14 ? `<text x="${x(s[0]) + 6}" y="21"><tspan class="n">${i + 1}</tspan>${room > 4 ? '  ' + safe(name) : ''}</text>` : '') }).join('')
+  const times = Array.from({ length: Math.floor(T / tick + .01) + 1 }, (_, i) => `<text x="${x(i * tick)}" y="${bottom + 16}" text-anchor="${i ? 'middle' : 'start'}" style="font-size:12px">${i * tick}${i ? '' : ' s'}</text>`).join('')
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${bottom + 20}" role="img" aria-label="Tilt, lift and drive over ${T.toFixed(1)} seconds">${bands}<g pointer-events="none">${lanes}${labels}${times}<path id="now" stroke="var(--ink)" stroke-width="2" d=""/></g></svg>`
+  const out = $('#at'), rest = () => { $('#now')?.setAttribute('d', ''); out.replaceChildren(el('b', { textContent: `${T.toFixed(1)} s` }), el('span', { className: 'soft', textContent: 'Move the mouse over the chart to read it, click a step to find it below.' })) }
+  box.show = t => {
+    const i = Math.max(0, seg.findLastIndex(s => t >= s[0])), s = seg[i], f = Math.min(1, (t - s[0]) / s[1]), v = (a, b) => Math.round(s[a] + (s[b] - s[a]) * f)
+    $('#now').setAttribute('d', `M${x(t)} 6V${bottom}`)
+    out.replaceChildren(...[[`${t.toFixed(1)} s`, 46], [`${i + 1}  ${names[i]}`, 190], [`Tilt ${v(2, 3)}${s[7] ? ` ± ${Math.round(s[7] * 2000 / 270)}` : ''} µs`, 128], [`Lift ${v(4, 5)}°`, 66], [s[6] ? `Drives ${s[6] < 0 ? 'backward' : 'forward'}, ${Math.abs(s[6])} µs` : 'Stands', 60]].map(([t, w], k) => el(k ? 'span' : 'b', { textContent: t, style: `min-width:${w}px` })))
+    return i
+  }
+  box.T = T; box.rest = rest; rest()
+  const when = e => { const w = box.querySelector('svg').getBoundingClientRect(); return Math.min(T, Math.max(0, ((e.clientX - w.left) / w.width * W - L) / (W - L - R) * T)) }
+  box.onpointermove = e => { if (!playing) box.show(when(e)) }
+  box.onpointerleave = () => { if (!playing) rest() }
+  box.onclick = e => select(box.show(when(e)))
+}
+let playing = 0
+function play() {
+  const box = $('#chart'), b = $('#play'), start = performance.now()
+  if (playing || !box.show) return halt()
+  b.replaceChildren(icon('stop'), 'Stop')
+  const tick = now => { const t = (now - start) / 1000; if (t > box.T) return halt(); const i = box.show(Math.max(0, t)); if (i !== at) select(i); playing = requestAnimationFrame(tick) }
+  playing = requestAnimationFrame(tick)
+}
+function halt() {
+  cancelAnimationFrame(playing)
+  if (playing) { playing = 0; $('#play')?.replaceChildren(icon('play'), 'Play'); $('#chart')?.rest?.() }
+}
+function drawings() {
+  halt(); map()
+  const box = $('#chart'), t = info.times[seq], q = data.sequences.find(q => q.name === seq)
+  if (!box) return
+  if (t?.length && t.length === q.steps.length) chart(box, t, q.steps.map(s => s.what))
+  else if (info.bad.length) { box.show = null; box.replaceChildren(el('p', { className: 'soft', textContent: 'The chart comes back when the mistake below is fixed.' })); $('#at').textContent = '' }
+  for (const i of all('[data-auto]')) i.placeholder = t?.[i.dataset.auto] ? `auto ${t[i.dataset.auto][1].toFixed(1)}` : 'auto'
+}
+
+// ---------- every value
+const now = v => v.id in changed ? changed[v.id] : v.value, OTHER = 'Different from tested'
+function valueRow(v) {
+  const e = el('div', { className: 'value' }), back = button([icon('back'), word(v.tested)], `${v.name}: back to the tested value ${word(v.tested)}`, () => put(v.tested), { className: 'quiet' }), yes = typeof v.value === 'boolean'
+  const grid = (v.hi - v.lo) / 100, unit = 10 ** Math.floor(Math.log10(grid)), step = v.whole ? 1 : +([1, 2, 5, 10].find(m => m * unit > grid * .999) * unit).toPrecision(1)
+  const field = yes ? el('input', { type: 'checkbox', checked: now(v), ariaLabel: v.name }) : el('input', { type: 'number', step: v.lo === null ? 'any' : step, value: now(v) ?? '', ariaLabel: v.name })
+  const slider = v.lo !== null && !yes && el('input', { type: 'range', min: v.lo, max: v.hi, step, value: now(v), ariaLabel: `${v.name}, slider`, title: `${v.lo} to ${v.hi}. The line marks the tested value ${v.tested}` })
+  function put(x, from) {
+    if (x === v.value) delete changed[v.id]; else changed[v.id] = x
+    if (yes) field.checked = x; else if (from !== field) field.value = x
+    if (slider && from !== slider && x !== null) slider.value = x
+    mark(); groups(); edited()
+  }
+  function mark() { e.classList.toggle('new', v.id in changed); back.style.visibility = now(v) === v.tested ? 'hidden' : '' }
+  field.oninput = () => put(yes ? field.checked : field.value === '' ? null : +field.value, field)
+  if (slider) slider.oninput = () => put(+slider.value, slider)
+  const slide = el('div', { className: slider ? 'slide' : '' }, slider)
+  if (slider) slide.style.setProperty('--t', (v.tested - v.lo) / (v.hi - v.lo))
+  e.append(el('div', {}, v.more ? el('details', {}, el('summary', { title: 'Note from the file' }, el('b', { textContent: v.name }), el('i', { textContent: 'i' })), v.more) : el('b', { textContent: v.name }), v.note && el('p', { className: 'soft', textContent: nice(v.note) })), slide, field, el('span', { className: 'soft', textContent: nice(v.unit) }), back)
+  mark()
+  return e
+}
+function groups() {
+  const names = [...new Set(values.map(v => v.group))], other = values.filter(v => now(v) !== v.tested).length
+  $('#groups')?.replaceChildren(...[...names, OTHER].map(g => { const n = g === OTHER ? other : values.filter(v => v.group === g && v.id in changed).length
+    return button([g, n > 0 && el('span', { className: 'count', textContent: g === OTHER ? n : n + ' changed' })], g, () => { group = g; search = $('#find').value = ''; groups(); rows() }, { ariaPressed: !search && g === group }) }))
+}
+let levelNote = ''
+function levelRow() {                                      // the rover's own level: read once on a flat floor, wheels standing still
+  const b = button('Read the level', 'Read the level', async () => {
+    b.disabled = true; b.textContent = 'Reading…'
+    const r = await post('/api/level', { data }).catch(gone)
+    if (!r) return
+    stopped = true; levelNote = r.error || `Read: nose ${r.nose}°, left side ${r.left}°. Now switch the filter on and press Set values.`
+    if (!r.error) for (const k of ['nose', 'left']) { const v = values.find(v => v.id === 'tilt.' + k); if (r[k] === v.value) delete changed[v.id]; else changed[v.id] = r[k] }
+    groups(); rows(); edited(); side()
+  })
+  return el('div', { className: 'read' }, b, el('span', { className: 'soft', textContent: levelNote || 'Put the rover on a level floor, AUTO off, and do not touch it for 5 seconds. Nothing moves.' }))
+}
+function rows() {
+  const hit = search ? values.filter(v => (v.name + v.id + v.note + v.more + v.group).toLowerCase().includes(search.toLowerCase())) : values.filter(v => group === OTHER ? now(v) !== v.tested : v.group === group)
+  $('#rows').replaceChildren(...[...new Set(hit.map(v => v.group))].map(g => el('section', {}, el('h2', { textContent: g }), g === 'Roll filter' && levelRow(), hit.filter(v => v.group === g).map(valueRow))),
+    ...(hit.length ? [] : [el('section', {}, el('p', { className: 'soft', textContent: search ? 'Nothing found.' : 'Every value is the tested one.' }))]))
+}
+function valuesTab() {
+  const find = el('input', { type: 'search', id: 'find', placeholder: 'Find: speed, crater, turn …', value: search, ariaLabel: 'Find a value', oninput: () => { search = find.value.trim(); groups(); rows() } })
+  return [el('section', {}, find, el('div', { id: 'groups', className: 'list', style: 'margin:10px -8px 0' }), el('p', { className: 'soft', style: 'margin-top:12px', textContent: 'Tested value: the one in the last commit, which has been driven.' })), el('div', { id: 'rows' })]
+}
+
+// ---------- the recorded runs
+let runs = null, run = null, lap = -1
+async function loadRuns(name) {                           // name: the one to show, else the newest
+  runs = await fetch('/api/runs').then(r => r.json()).catch(gone) ?? []
+  name ??= runs[0]?.run
+  run = name ? await fetch('/api/run/' + name).then(r => r.json()).catch(gone) : null
+  lap = -1
+  if (tab === 'runs') draw()
+}
+const min = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+async function fetchBag() {
+  const r = await post('/api/fetch', { data }).catch(gone)
+  note = r?.error || ''; side(); poll()
+}
+const doing = () => el('ul', { className: 'steps' }, job.what === 'Fetch bag' && job.steps.map(s => el('li', { className: s.ok === null ? '' : s.ok ? 'ok' : 'bad', textContent: `${s.ok === null ? '…' : s.ok ? '✓' : '✕'}  ${s.t}` })))
+function runsTab() {
+  if (!runs) loadRuns()
+  const list = el('section', {}, el('h2', { textContent: 'After a run' }), el('p', { className: 'soft', textContent: 'Switch AUTO off, wait 5 s, then press this. It copies the new recordings to the laptop and reads them here. Nothing on the rover is deleted.' }),
+    el('button', { type: 'button', id: 'fetch', textContent: job.running ? 'Working…' : 'Fetch bag', disabled: job.running, onclick: fetchBag }), el('div', { id: 'doing' }, doing()))
+  const old = runs?.length && el('section', {}, el('h2', { textContent: 'Runs' }), el('div', { className: 'list', style: 'margin:8px -8px 0' }, runs.map(r => button([r.started.slice(5), el('span', { className: 'count', textContent: r.broken ? 'not readable' : `${min(r.secs)} · ${r.metres} m${r.bad ? ' · fault' : ''}` })], `Run of ${r.started}`, () => loadRuns(r.run), { ariaPressed: r.run === run?.run }))))
+  if (!run) return [[list], el('section', {}, el('p', { className: 'soft', textContent: runs ? 'No run has been read yet. Press Fetch bag after a run.' : 'Loading…' }))]
+  if (run.broken) return [[list, old], el('section', {}, el('h2', { textContent: run.started }), el('p', { className: 'fault bad', textContent: run.broken }))]
+  const fact = (v, t) => el('div', {}, el('b', { textContent: v }), el('span', { textContent: t }))
+  const key = (svg, t) => { const s = el('span', { className: 'soft' }); s.innerHTML = `<svg viewBox="0 0 18 14">${svg}</svg>`; s.append(t); return s }
+  return [[list, old], el('div', {}, el('section', {}, el('h2', { textContent: `Run of ${run.started}` }), run.bad.map(t => el('p', { className: 'fault bad', textContent: t })), run.odd.map(t => el('p', { className: 'fault odd', textContent: t })),
+      el('div', { className: 'facts' }, fact(min(run.secs), 'minutes'), fact(run.metres + ' m', 'driven'), run.rounds !== null && fact(run.rounds, 'full rounds'), fact(run.digs, 'digs'), fact(run.dumps, 'dumps')), el('ul', { className: 'brief' }, run.brief.map(t => el('li', { textContent: t })))),
+    el('section', {}, el('div', { className: 'head' }, el('h2', { textContent: 'Map of the run' }), el('span', { className: 'grow' }), run.path.length > 1 && [['All rounds', -1], ...run.path.map((_, i) => [String(i + 1), i])].map(([t, i]) => button(t, i < 0 ? t : `Round ${t}`, () => { lap = i; draw() }, { className: 'chip', ariaPressed: lap === i }))),
+      el('div', { id: 'way' }), el('div', { className: 'key' }, key('<path d="M0 7H18" stroke="var(--blue)" stroke-width="3"/>', 'driven'), key('<circle cx="9" cy="7" r="6" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="3 2"/>', 'planned point'), key('<rect x="4" y="2" width="10" height="10" fill="var(--ink)" opacity=".35"/>', 'seen by the lidar'),
+        key('<rect x="3" y="1" width="12" height="12" fill="var(--odd)"/>', 'low obstacle, camera'), key('<circle cx="9" cy="7" r="5.5" fill="none" stroke="var(--bad)" stroke-width="3"/>', 'crater, camera'), key('<circle cx="9" cy="7" r="6" fill="var(--drive)"/>', 'dug, dumped')),
+      el('p', { className: 'soft', style: 'margin-top:8px', textContent: 'By the rover\'s own count of its way, so places drift with time. One square is 1 m; the dashed frame is the 9 × 5 m arena of the rulebook, wherever you really drove.' })),
+    el('section', {}, el('h2', { textContent: 'What it did' }), el('div', { className: 'what' }, el('table', {}, el('tbody', {}, run.events.map(e => el('tr', { onpointerenter: () => spot(e.at), onpointerleave: () => spot() }, el('td', { textContent: min(Math.max(0, e.t)) }), el('td', { textContent: e.text }), el('td', { className: 'soft', textContent: `${e.at[0].toFixed(1)} m ahead, ${Math.abs(e.at[1]).toFixed(1)} m ${e.at[1] < 0 ? 'right' : 'left'}` }))))))))]
+}
+const spot = p => $('#spot')?.setAttribute('transform', p ? `translate(${100 * p[0]} ${-100 * p[1]})` : 'translate(-9999 0)')
+function wayMap() {
+  const box = $('#way'); if (!box || !run?.path) return
+  const every = [...run.path.flat(), ...run.plan.map(p => [p.x, p.y]), ...run.things.map(t => t.at), [-1, 1], [8, -4]], side = k => [Math.min(...every.map(p => p[k])) - .4, Math.max(...every.map(p => p[k])) + .4]
+  const [x0, x1] = side(0), [y0, y1] = side(1), X = x => +(100 * x).toFixed(1), Y = y => +(-100 * y).toFixed(1), c = 100 * run.cell, inside = (x, y) => x > x0 && x < x1 && y > y0 && y < y1
+  const lines = [...Array(Math.floor(x1) - Math.ceil(x0) + 1).keys()].map(i => `M${100 * (Math.ceil(x0) + i)} ${Y(y1)}V${Y(y0)}`).join('') + [...Array(Math.floor(y1) - Math.ceil(y0) + 1).keys()].map(i => `M${X(x0)} ${-100 * (Math.ceil(y0) + i)}H${X(x1)}`).join('')
+  const cells = run.cells.filter(([a, b]) => inside(a * run.cell, b * run.cell)).map(([a, b]) => `M${a * c - c / 2} ${-b * c - c / 2}h${c}v${c}h${-c}z`).join('')
+  const things = run.things.map(t => { const r = Math.max(8, 50 * t.width), x = X(t.at[0]), y = Y(t.at[1]); return t.kind === 'crater' ? `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="var(--bad)" stroke-width="5"/>` : `<rect x="${x - r}" y="${y - r}" width="${2 * r}" height="${2 * r}" rx="3" fill="var(--odd)" opacity=".85"/>` }).join('')
+  const ways = run.path.map((p, i) => { if (lap >= 0 && i !== lap || p.length < 2) return ''
+    let far = 0, heads = ''
+    for (let k = 1; k < p.length; k++) { far += Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]); if (far > 1.5) { far = 0; heads += `<path d="M-8 -8L9 0L-8 8Z" fill="var(--blue)" transform="translate(${X(p[k][0])} ${Y(p[k][1])}) rotate(${Math.atan2(p[k - 1][1] - p[k][1], p[k][0] - p[k - 1][0]) * 180 / Math.PI})"/>` } }
+    return `<path d="M${p.map(q => X(q[0]) + ' ' + Y(q[1])).join('L')}" fill="none" stroke="var(--blue)" stroke-width="4" stroke-linejoin="round" opacity=".8"/>${heads}` }).join('')
+  const turns = run.events.filter(e => e.kind === 'round').map(e => e.t), shown = e => lap < 0 || turns.filter(t => t <= e.t).length === lap
+  const marks = run.events.filter(e => ['dig', 'dump'].includes(e.kind) && shown(e)).map(e => `<circle cx="${X(e.at[0])}" cy="${Y(e.at[1])}" r="13" fill="var(--drive)"/><text class="n" x="${X(e.at[0])}" y="${Y(e.at[1]) - 20}" text-anchor="middle">${e.kind === 'dig' ? 'dug' : 'dumped'}</text>`).join('')
+  const plan = run.plan.map((p, i) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="24" fill="none" stroke="var(--soft)" stroke-width="3" stroke-dasharray="8 6"/><text class="n" x="${X(p.x) + 30}" y="${Y(p.y) + 26}">${i + 1}</text>`).join('')
+  const end = run.events.findLast(e => e.kind === 'end')
+  box.innerHTML = `<svg viewBox="${X(x0)} ${Y(y1)} ${X(x1 - x0)} ${100 * (y1 - y0)}" role="img" aria-label="Map of the run seen from above"><rect x="${X(x0)}" y="${Y(y1)}" width="100%" height="100%" rx="10" fill="var(--sand)"/><path d="${lines}" stroke="var(--ink)" opacity=".07"/>
+    <rect x="-100" y="-100" width="900" height="500" fill="none" stroke="var(--edge)" stroke-width="3" stroke-dasharray="14 10"/><path d="${cells}" fill="var(--ink)" opacity=".35"/>${things}${plan}${ways}${marks}
+    <circle r="9" fill="var(--ok)"/><text class="n" x="-14" y="-18" text-anchor="end">start</text>${end ? `<path d="M-10 -10L10 10M10 -10L-10 10" stroke="var(--ink)" stroke-width="5" transform="translate(${X(end.at[0])} ${Y(end.at[1])})"/><text class="n" x="${X(end.at[0]) - 14}" y="${Y(end.at[1]) + 32}" text-anchor="end">end</text>` : ''}<circle id="spot" r="30" fill="none" stroke="var(--cat)" stroke-width="9" transform="translate(-9999 0)"/></svg>`
+}
+
+// ---------- the bar at the bottom
+function side() {
+  const { bad, odd, words, flash } = info, n = words.length, work = job.running && !job.waiting, failed = job.steps.find(s => s.ok === false), last = job.steps.at(-1), hints = odd.length ? `${odd.length} hint${odd.length > 1 ? 's' : ''}` : ''
+  const [kind, line, more] = job.running ? ['work', last?.t ?? 'Working', job.waiting ? 'You can still change values and press Set values again' : ''] : note ? ['bad', note, ''] : bad.length ? ['bad', nice(bad[0]), bad.length > 1 ? `and ${bad.length - 1} more` : ''] :
+    n ? ['new', `${n} change${n > 1 ? 's' : ''} not set yet`, flash ? 'Needs flashing: you will be asked for BOOT0 and reset' : 'No flashing needed'] : failed ? ['bad', failed.t.split(' | ').at(-1), ''] : stopped ? ['odd', 'The rover program is stopped', 'Reading a pose does that. Set values starts it again'] :
+    last ? ['ok', last.t, ''] : ['', 'No changes', 'Set values sends everything to the rover again']
+  const state = $('#state'), small = [more, !job.running && hints].filter(Boolean).join(' · ')
+  state.className = kind; state.ariaExpanded = open
+  state.replaceChildren(el('span', {}, el('b', { textContent: line }), small && el('span', { className: 'soft', textContent: small })))
+  $('#undo').hidden = !n; $('#set').disabled = bad.length > 0 || busy || work; $('#set').textContent = work ? 'Working…' : 'Set values'
+  const list = (title, items, cls) => items.length ? [el('h2', { textContent: title, className: cls }), el('ul', {}, items.map(t => el('li', { textContent: nice(t) })))] : []
+  const inside = [...list('Fix this first', bad, 'bad'), ...list('Look at this', odd, 'odd'), ...list('Not set yet', words, ''),
+    ...(job.steps.length ? [el('h2', { textContent: job.what || 'Last Set values' }), el('ul', { className: 'steps' }, job.steps.map(s => el('li', { className: s.ok === null ? '' : s.ok ? 'ok' : 'bad', textContent: `${s.ok === null ? '…' : s.ok ? '✓' : '✕'}  ${s.t}` })))] : [])]
+  $('#sheet').replaceChildren(...inside.length ? inside : [el('p', { className: 'soft', textContent: 'Nothing changed, nothing to look at.' })]); $('#sheet').hidden = !open
+}
+$('#state').onclick = () => { open = !open; side() }
+$('#undo').onclick = () => load()
+$('#set').onclick = async () => {
+  busy = true; side()
+  const r = await post('/api/set', { data, changed }).catch(gone)
+  busy = false
+  if (r?.error) note = r.error
+  if (r?.ok) { stopped = false; open = true; await load() }
+  side(); poll()
+}
+let polling
+async function poll() {
+  clearTimeout(polling)
+  const r = await fetch('/api/job').then(r => r.json()).catch(gone)
+  if (r && JSON.stringify(r) !== JSON.stringify(job)) { if (job.running && !r.running && r.steps.every(s => s.ok)) open = false; const fresh = r.run && r.run !== job.run, turned = r.running !== job.running; job = r; $('#ask').textContent = r.ask; side(); if (fresh) loadRuns(r.run); else if (turned && tab === 'runs') draw(); $('#doing')?.replaceChildren(doing()) }
+  polling = setTimeout(poll, r?.running ? 600 : 3000)
+}
+
+// ---------- start
+function draw() {
+  const had = document.activeElement?.ariaLabel, [left, main] = { bucket: bucketTab, values: valuesTab, runs: runsTab }[tab]?.() ?? runTab()
+  for (const b of all('nav button')) b.ariaCurrent = b.id === 't-' + (['bucket', 'values', 'runs'].includes(tab) ? tab : 'run') ? 'page' : null
+  $('#left').replaceChildren(...[left].flat().filter(Boolean)); $('#main').replaceChildren(main)
+  if (tab === 'values') { groups(); rows() }
+  drag(); drawings(); wayMap()
+  if (had) $(`[aria-label="${CSS.escape(had)}"]`)?.focus({ preventScroll: true })
+}
+async function load() {
+  const r = await fetch('/api/state').then(r => r.json()).catch(gone)
+  if (!r) return
+  data = r.data; values = r.values; changed = {}; $('#ip').value = data.pi
+  again()
+}
+for (const b of all('nav button')) b.onclick = () => { tab = b.id.slice(2); history.replaceState(null, '', '#' + tab); at = -1; draw(); scrollTo(0, 0) }
+$('#ip').oninput = () => { data.pi = $('#ip').value.trim() }
+const paint = dark => { document.documentElement.classList.toggle('dark', dark); localStorage.dark = dark ? 1 : '' }          // light first: it is read in the sun
+$('#sun').append(icon('sun')); $('#sun').onclick = () => paint(!localStorage.dark); paint(!!localStorage.dark)
+addEventListener('keydown', e => { if (e.key === 'Escape' && open) { open = false; side() } })
+addEventListener('wheel', () => { if (document.activeElement?.type === 'number') document.activeElement.blur() }, { passive: true })      // else scrolling changes the number the mouse is on
+window.onbeforeunload = () => info.words.length ? 'Changes are not set yet' : undefined
+load().then(() => { side(); poll() })
+</script>
+</body>
+</html>

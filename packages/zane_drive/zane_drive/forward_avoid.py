@@ -14,10 +14,15 @@ frame of where AUTO started (x ahead, y left; route 'x,y[,hold_s];...', goal_m X
 A last step 'back' retraces the path it actually drove (breadcrumbs, loops cut, simplified to corners) to the start.
 A waypoint 'x,y,E' / 'x,y,D' (operator 2026-12-22) stops there and runs the bucket's EXCAVATE / DUMP routine on the
 STM32 (/bucket_cmd -> /bucket_done) instead of a hold, then turns on; a failed routine ends the route. 'E180' / 'D180':
-first turn that many degrees on the spot (+ left; the bucket is at the back), then the routine. 'T180': only the turn.
+first turn on the spot until it faces that many degrees (+ left; the bucket is at the back) from the direction of its leg, then the routine
+(2026-12-28: it was from the way it came in, up to 60 deg off after a rock: digging left the 1.5 m of the excavation zone). 'T180': only the turn.
+loop (operator 2026-12-28; no time limit since 2026-12-29): from the last waypoint it begins the route again, until the operator switches AUTO off.
+fence, board_fix, dig_pick (operator 2026-12-29, all off; arena.py): keep fence_m inside the walls the lidar does not see, by the arena's known size; correct where
+the start is by four flat white boards in the start zone; dig where there is room in the excavation zone when the given place has none.
 zane_drive.goal steers only while decide() says the way ahead is clear.
 seq_m (operator 2026-12-22, arena: yalio got lost with few lidar returns and the route turned the wrong way): plain
-forward + avoid, no position and no goal turns; after seq_m driven metres (from the pulses) stop, EXCAVATE, DUMP, stay."""
+forward + avoid, no position and no goal turns; after seq_m driven metres (from the pulses) stop, EXCAVATE, DUMP, stay. With loop
+EXCAVATE and DUMP follow each other until AUTO is switched off."""
 import math
 import time
 from collections import deque
@@ -38,7 +43,7 @@ from zane_drive.avoid import _strip, arc_hits, decide, find_gap, outline, turn_a
 from zane_drive.escape import EscapeController, LocalGrid
 from zane_drive.goal import (add_crumb, at_goal, best_heading, blend_start, brake_speed, bucket_turn, corner_kind, from_odom,
                              goal_distance, goal_step, heading_clear, leg_heading, plan_grid, room_behind, simplify_path, to_odom, wrap)
-from zane_drive import snap
+from zane_drive import arena, snap
 from zane_drive.memory import ObstacleMemory, age_correct
 from zane_drive.speed_plan import SpeedPlanner, load_speed, moved_by_scan, save_speed
 from zane_drive.stm_link import US_PER_MPS
@@ -66,7 +71,7 @@ class ForwardAvoid(Node):
                     'escape': False, 'escape_speed': 0.12, 'escape_retry': False, 'escape_tight_deg': 70.0, 'route_narrow_m': 0.0, 'move_min_us': 80.0,
                     'measured_pose': False, 'push_first': False, 'odom_stale_s': 1.0, 'stuck_travel_m': 0.06, 'push_keep_m': 0.0,
                     'pivot_x': 0.0,
-                    'seq_m': 0.0, 'goal_m': 0.0, 'route': '', 'back_tol': 0.10, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
+                    'seq_m': 0.0, 'goal_m': 0.0, 'route': '', 'loop': False, 'back_tol': 0.10, 'goal_tol': 0.05, 'goal_turn_deg': 15.0, 'goal_align_deg': 5.0,
                     'goal_corr_w': 0.35, 'goal_corr_on_deg': 4.0, 'goal_corr_off_deg': 1.0, 'goal_near_m': 1.0,
                     'turn_still_s': 0.3, 'corner_pass_deg': 20.0, 'corner_blend_deg': 75.0, 'blend_v': 0.28,
                     'blend_w': 0.45, 'blend_done_deg': 8.0, 'brake_decel': 0.45, 'brake_latency': 0.12,
@@ -76,6 +81,9 @@ class ForwardAvoid(Node):
                     'goal_comp_deg': 0.0,
                     'world_memory': False, 'wm_range': 2.5, 'wm_keep_s': 10.0, 'wm_confirm_s': 0.5,
                     'wm_confirm_hits': 6, 'wm_see_through': 0.3, 'wm_warmup_s': 1.0, 'wm_close_m': 0.15, 'wm_moved_m': 0.0, 'bump_keep_s': 0.0, 'open_ground': False, 'goal_pass_m': 0.0, 'route_plan': False, 'goal_give_m': 0.0,
+                    'fence': False, 'fence_m': 0.3, 'board_fix': False, 'dig_pick': False,
+                    'arena_back': 1.0, 'arena_left': 1.0, 'arena_long': 9.0, 'arena_wide': 5.0,
+                    'board_back_1': 0.7, 'board_back_2': 1.7, 'board_left_1': 0.8, 'board_left_2': 1.8,
                     'use_camera': False, 'camera_max_speed': 0.25, 'camera_stale_s': 3.0}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
@@ -129,7 +137,11 @@ class ForwardAvoid(Node):
         self.odom_pose, self.goal_start, self.goal_done, self.goal_aligned = None, None, False, False
         self.route, self.actions = self._parse_route(self.cfg['route'])
         self.route = self.route or ([(self.cfg['goal_m'], 0.0, 0.0)] if self.cfg['goal_m'] > 0 else [])
+        self.plan, self.start_t, self.lap = list(self.route), 0.0, 1       # loop: the route as given, when AUTO started, which round this is
+        self.within = self._reachable(self.plan)       # the same, with the fence on: moved inside it as far as needed
+        self.route = list(self.within)
         self.bucket_state, self.bucket_t = None, 0.0   # None | 'running' | 'done' for the current waypoint's action
+        self.worked = []              # where its bucket was while it dug and dumped (odometry frame), every 0.3 m
         self.bucket_pub = self.create_publisher(String, 'bucket_cmd', 10)
         self.create_subscription(String, 'bucket_done', self._on_bucket_done, 10)
         self.seq_d, self.seq_t, self.seq_i = 0.0, None, None   # seq_m: metres driven, last time, bucket step (None = driving)
@@ -146,7 +158,9 @@ class ForwardAvoid(Node):
         self.crumbs = [] if self.route and self.route[-1] == ('back',) else None   # driven path for 'back'
         # remembered obstacles (zane_drive/world_memory.py): static things kept in place by yalio's pose
         self.turned_at = None         # where the last turn on the spot ended
-        self.asked_for = {}           # waypoints _make_room has moved: where they were
+        self.asked_for = set()        # legs whose waypoint _make_room has moved
+        self.other_way = set()        # dig_pick: legs whose digging faces the other way than given
+        self.boards = arena.Boards(self.cfg) if self.cfg['board_fix'] else None
         self.wm = WorldMemory(max_range=self.cfg['wm_range'], confirm_s=self.cfg['wm_confirm_s'],
                               confirm_hits=self.cfg['wm_confirm_hits'], keep_s=self.cfg['wm_keep_s'],
                               see_through=self.cfg['wm_see_through'],
@@ -262,7 +276,7 @@ class ForwardAvoid(Node):
 
     def _camera_points(self, now):
         """Camera hazards in base_link now, and cam_block = no forward driving (camera not ok). Points under the rover's
-        own outline are dropped (pose error beside a hazard; they would read as 'wedged'). cam_seen: without the ring of camera_grow_m,
+        own outline are dropped (pose error beside a hazard; they would read as 'wedged'), and what its own bucket left. cam_seen: without the ring of camera_grow_m,
         cam_ring: the ring alone."""
         self.cam_seen = self.cam_ring = np.zeros((0, 2))
         self.cam_block = not self._camera_ok(now)
@@ -280,6 +294,8 @@ class ForwardAvoid(Node):
         # first seen close, it has slid 'under' the bumper by the time the frame is ready (0.6 s): it is still in front of it
         p[wide & seen & (p[:, 0] > c['front_x'] - 0.2) & (p[:, 0] < c['front_x'] + 0.02), 0] = c['front_x'] + 0.02
         body = (p[:, 0] > c['back_x']) & (p[:, 0] < c['front_x']) & wide
+        for x, y in self.worked:                                 # its own pits and heaps: in the next round (loop) it kept away from its own berm
+            body |= np.hypot(dx + ox - x, dy + oy - y) < 0.6
         self.cam_seen, self.cam_ring = p[~body & seen], p[~body & ~seen]
         return p[~body]
 
@@ -374,24 +390,79 @@ class ForwardAvoid(Node):
             self.get_logger().warn(f'route planner took {(time.perf_counter() - t0) * 1000:.0f} ms', throttle_duration_sec=5.0)
         return way
 
+    def _inset(self):
+        """Where a waypoint can stand with the fence on: it stops stop_distance short of the fence, so nearer than that it never gets there (it
+        circled 20 to 60 cm short of the dump or the dig point for minutes: 5 of 48 simulated runs without a single round)."""
+        c = self.cfg
+        return arena.edge(c, c['front_x'] + c['stop_distance'] + 0.05) if c['fence'] else arena.box(c, max(c['fence_m'], 0.3) + 0.35)
+
+    def _reachable(self, route):
+        """The waypoints, those too near to the fence moved inside."""
+        if not self.cfg['fence']:
+            return list(route)
+        x0, x1, y0, y1 = self._inset()
+        out = [w if len(w) == 1 else (min(max(w[0], x0), x1), min(max(w[1], y0), y1), w[2]) for w in route]
+        if out != list(route):
+            self.get_logger().info('route: moved inside the fence: ' + ' -> '.join('back' if len(w) == 1 else f'({w[0]:.2f}, {w[1]:.2f})' for w in out))
+        return out
+
     def _make_room(self, rp):
         """A waypoint where it turns before the bucket works moves to the nearest place it can turn in, up to 60 cm off: a rock beside it blocked
         that turn, and a blocked turn ends the route (3 of 28 simulated ones)."""
         c, b = self.cfg, self._leg()[1]
-        if self.wm is None or self.bucket_state is not None or not self.actions.get(self.leg, (None, 0.0))[1] or goal_distance(rp, b) > 1.5:
+        pick = c['dig_pick'] and self.actions.get(self.leg, (None,))[0] == 'EXCAVATE'
+        if self.wm is None or self.bucket_state is not None or not self.actions.get(self.leg, (None, 0.0))[1] or goal_distance(rp, b) > (2.5 if pick else 1.5):
             return
         need = math.hypot(max(c['front_x'] - c['pivot_x'], c['pivot_x'] - c['back_x']), c['half_width']) + c['body_margin']
         turn = np.array([[math.cos(rp[2]), math.sin(rp[2])], [-math.sin(rp[2]), math.cos(rp[2])]])
         pts = (np.vstack((self.wm.known(self.odom_pose, self.body), self.bare_pts)) - (c['pivot_x'], 0.0)) @ turn + rp[:2]      # it turns round pivot_x, not round base_link
+        if c['fence'] and len(pts):                              # the fence itself is no reason to move: there are fence_m more behind it. Moved for it, the
+            x0, x1, y0, y1 = arena.edge(c, 0.07)   # waypoint had to be met within 20 cm with the fence in the way: 8 min in front of the dump
+            x, y = np.array([from_odom(self.goal_start, q) for q in pts]).T
+            pts = pts[(x > x0) & (x < x1) & (y > y0) & (y < y1)]
         room = lambda q: np.hypot(*(pts - q).T).min(initial=9.0)
+        if pick:
+            self._pick_dig(b, pts, room, need)
+            return
         if room(b) >= need - 0.05:
             return
-        first = self.asked_for.setdefault(self.leg, b)
+        first = to_odom(self.goal_start, self.within[self.leg][:2])                 # as given: board_fix may have moved the start since
+        self.asked_for.add(self.leg)
         spots = [(first[0] + r * math.cos(a), first[1] + r * math.sin(a)) for r in (0.0, 0.15, 0.3, 0.45, 0.6) for a in np.radians(np.arange(0, 360, 30))]
         best = min(spots, key=lambda q: math.dist(q, first) + 5.0 * max(need - room(q), 0.0))
         if math.dist(best, b) > 0.1:
             self.route[self.leg] = (*from_odom(self.goal_start, best), self.route[self.leg][2])
             self.get_logger().info(f'route: no room to turn at waypoint {self.leg + 1}, {math.dist(best, first):.2f} m beside it instead')
+
+    def _pick_dig(self, b, pts, room, need):
+        """dig_pick: if there is no room to turn at b, or for the 1.5 m it backs up while digging, the nearest place in the excavation zone (the last 1.5 m)
+        that has both, facing as given or the other way."""
+        c, want = self.cfg, self.within[self.leg][:2]
+        x0, x1, y0, y1 = arena.box(c, max(c['fence_m'], 0.3))
+        way = [(0.0, 0.0)] + [w[:2] for w in self.plan]
+        given = leg_heading(way[self.leg], way[self.leg + 1]) + math.radians(self.actions[self.leg][1])        # which way it digs, in the route's frame
+        p = np.array([from_odom(self.goal_start, q) for q in pts]).reshape(-1, 2)
+
+        def lack(q, other):                                      # m of room that are missing
+            h = given + math.pi * other
+            u, end = np.array((math.cos(h), math.sin(h))), np.array(q) - (1.5 - c['back_x']) * np.array((math.cos(h), math.sin(h)))
+            d = p - q
+            behind, side = -d @ u, np.abs(d @ (-u[1], u[0]))
+            lane = side[(behind > 0.0) & (behind < 1.5 - c['back_x'])].min(initial=9.0)
+            out = max(x0 - end[0], end[0] - x1, y0 - end[1], end[1] - y1, 0.0)
+            return max(need - room(to_odom(self.goal_start, q)), 0.0) + max(c['half_width'] + 0.05 - lane, 0.0) + out
+        here, now_other = from_odom(self.goal_start, b), self.leg in self.other_way
+        if lack(here, now_other) < (0.12 if self.leg in self.asked_for else 0.05):         # once moved it stays, unless something new is there
+            return
+        _, far, low, high = self._inset()
+        far = min(far, c['arena_long'] - c['arena_back'] - 0.8)
+        spots = [(want, False), (here, now_other)] + [((x, y), o) for x in (far - 0.2, far - 0.1, far) for y in np.arange(low, high + 0.01, 0.15) for o in (False, True)]
+        best = min(spots, key=lambda s: math.dist(s[0], want) + 0.3 * s[1] + 20.0 * lack(*s))
+        if math.dist(best[0], here) > 0.1 or best[1] != now_other:
+            self.asked_for.add(self.leg)
+            self.route[self.leg] = (float(best[0][0]), float(best[0][1]), self.route[self.leg][2])
+            (self.other_way.add if best[1] else self.other_way.discard)(self.leg)
+            self.get_logger().info(f'route: no room to dig there, digging at ({best[0][0]:.2f}, {best[0][1]:+.2f}) instead' + (', facing the other way' if best[1] else ''))
 
     def _blend_cmd(self, sign):
         cmd = Twist()
@@ -595,7 +666,7 @@ class ForwardAvoid(Node):
         return True
 
     def _sequence(self, now):
-        """seq_m mode: True while it owns the rover (distance driven: stop, EXCAVATE, DUMP, stay stopped)."""
+        """seq_m mode: True while it owns the rover (distance driven: stop, EXCAVATE, DUMP, both again and again with loop, else stay stopped)."""
         dt = 0.0 if self.seq_t is None else min(now - self.seq_t, 0.5)
         self.seq_t = now
         if self.seq_i is None:
@@ -615,7 +686,8 @@ class ForwardAvoid(Node):
         elif self.bucket_state == 'done':
             self.seq_i, self.bucket_state = self.seq_i + 1, None
             if self.seq_i == len(steps):
-                self.get_logger().info('sequence: finished')
+                self.seq_i = 0 if self.cfg['loop'] else self.seq_i
+                self.get_logger().info('sequence: again' if self.cfg['loop'] else 'sequence: finished')
         if self.seq_i < len(steps) and self.bucket_state is None and self.stm_mode == 'A' and self._still(now):
             self.bucket_state, self.bucket_t = 'running', now
             self.bucket_pub.publish(String(data=steps[self.seq_i]))
@@ -637,7 +709,7 @@ class ForwardAvoid(Node):
                     self.pub.publish(Twist())
                     self.last_v = 0.0
                     return
-                self.goal_start = self.odom_pose         # where AUTO started: waypoints are given in this frame
+                self.goal_start, self.start_t = self.odom_pose, self._now()         # where AUTO started: waypoints are given in this frame
                 self.get_logger().info(f"route from ({self.goal_start[0]:.2f}, {self.goal_start[1]:.2f}) heading "
                                        f"{math.degrees(self.goal_start[2]):+.0f} deg: " +
                                        ' -> '.join('back the way it came' if w == ('back',) else
@@ -666,6 +738,19 @@ class ForwardAvoid(Node):
         lx, ly = t.translation.x, t.translation.y
         r = np.asarray(m.ranges, np.float32)
         a = m.angle_min + np.arange(len(r)) * m.angle_increment + yaw
+        blind = not (np.isfinite(r) & (r > m.range_min)).any()
+        if self.goal_start is not None and self.odom_pose is not None:
+            if self.boards is not None:
+                k = np.isfinite(r) & (r > 0.3) & (r < 8.0)
+                new = self.boards.look(self._now(), self.goal_start, self.odom_pose, np.column_stack((lx + r[k] * np.cos(a[k]), ly + r[k] * np.sin(a[k]))))
+                if new is not None:
+                    self.get_logger().info(f'boards: start moved by {math.dist(new[:2], self.goal_start[:2]) * 100:.0f} cm, {math.degrees(wrap(new[2] - self.goal_start[2])):+.1f} deg',
+                                           throttle_duration_sec=5.0)
+                    self.goal_start = new
+            if self.cfg['fence']:
+                x, y, h = *from_odom(self.goal_start, self.odom_pose), self.odom_pose[2] - self.goal_start[2]
+                d = arena.fence(arena.edge(self.cfg), x + lx * math.cos(h) - ly * math.sin(h), y + lx * math.sin(h) + ly * math.cos(h), a + h)
+                r = np.where(d < m.range_max, np.fmin(np.where(np.isfinite(r), r, np.inf), d), r).astype(np.float32)
         ok = np.isfinite(r) & (r > m.range_min) & (r < self.cfg['max_range'])
         pts = np.column_stack((lx + r[ok] * np.cos(a[ok]), ly + r[ok] * np.sin(a[ok])))
         c = self.cfg
@@ -673,7 +758,7 @@ class ForwardAvoid(Node):
         if c['push_first'] and self.stm_mode not in (None, 'A'):
             self._reset_stuck()                          # the operator has it: standing now is no reason to push when AUTO starts,
             self.move = self.turn_pending_since = self.blend = None   # and what was interrupted is not finished then
-        if c['measured_pose'] and not (np.isfinite(r) & (r > m.range_min)).any():
+        if c['measured_pose'] and blind:
             # covered or broken; or open sun, where nothing may come back for good (at dusk never under 9 beams, 15 runs): with a working camera it
             # goes on, at camera_max_speed, by what the camera and the memory know (operator 2026-12-24)
             if not c['use_camera'] or not self._camera_ok(now):
@@ -698,7 +783,7 @@ class ForwardAvoid(Node):
             self.arrived = True
         if rp is not None and not self.arrived:
             self._make_room(rp)
-        if rp is not None and (self.arrived or at_goal(rp, *self._leg(), dict(c, goal_pass_m=0.2) if self.leg in self.asked_for else c)):     # moved for its room: really go there
+        if rp is not None and (self.arrived or at_goal(rp, *self._leg(), dict(c, goal_pass_m=0.2) if self.leg in self.asked_for or c['fence'] and self.leg in self.actions else c)):     # moved: really go there
             # arrival first, before avoidance and escape (zane_drive/goal.py, run 01:56); latched until the next leg
             # (run 03:18). Then: corners up to corner_pass_deg are passed without stopping; else stop fully, hold if
             # asked, turn to face the next leg (the last: the start heading) if the pivot touches nothing, go on.
@@ -742,14 +827,19 @@ class ForwardAvoid(Node):
                     if self.stm_mode != 'A' or not self._still(now):
                         return                           # stop fully before turning (research item 1)
                     self.bucket_state = 'done' if act == 'TURN' else 'turned'
+                    way = [(0.0, 0.0)] + [w[:2] for w in self.plan]          # as given, not where _make_room put it
+                    want = math.radians(turn_deg) + math.pi * (self.leg in self.other_way) + wrap(self.goal_start[2] + leg_heading(way[self.leg], way[self.leg + 1]) - rp[2])
                     known = self.bare_pts if self.wm is None else np.vstack((self.wm.known(self.odom_pose, self.body), self.bare_pts))
                     # digging backs up 0.85 and 1.35 m (173237, 173424, 2026-12-22): 1.6 m free behind it if there is a turn for that, else 0.9
                     ang = next((a for back in ((1.6, 0.9) if act == 'EXCAVATE' else (0.0,)) for margin in (c['body_margin'], 0.03)
-                                if (a := bucket_turn(known, dict(c, body_margin=margin), math.radians(turn_deg), back, 0.4 * (act == 'DUMP'))) is not None), None)
+                                if (a := bucket_turn(known, dict(c, body_margin=margin), want, back, 0.4 * (act == 'DUMP'))) is not None), None)
                     if ang is None:
                         self.get_logger().warn(f'route: no free turn for {act} at waypoint {self.leg + 1}, turning all the same')
-                        ang = math.radians(turn_deg)
+                        ang = wrap(want)
                     turn_deg = math.degrees(ang)
+                    if abs(turn_deg) < c['goal_align_deg']:
+                        self.turn_pending_since = None
+                        return                           # it faces that way already
                     self.turn_pub.publish(Float32(data=ang))
                     self.turn_pending_since = now
                     self.get_logger().info(f'route: at waypoint {self.leg + 1}, turning {turn_deg:+g} deg' + ('' if act == 'TURN' else f' before {act}'))
@@ -764,6 +854,9 @@ class ForwardAvoid(Node):
                     self.bucket_state, self.bucket_t = 'running', now
                     self.bucket_pub.publish(String(data=act))
                     self.get_logger().info(f'route: at waypoint {self.leg + 1}, {act}')
+                bucket = rp[0] - 0.55 * math.cos(rp[2]), rp[1] - 0.55 * math.sin(rp[2])
+                if not self.worked or math.dist(bucket, self.worked[-1]) > 0.3:
+                    self.worked.append(bucket)
                 return                                   # running: the STM32 owns the drive until /bucket_done
             if hold > 0.0 and self.hold_until is None:
                 self.hold_until = now + hold
@@ -785,6 +878,14 @@ class ForwardAvoid(Node):
             along = (x - sx) * math.cos(sth) + (y - sy) * math.sin(sth)
             side = -(x - sx) * math.sin(sth) + (y - sy) * math.cos(sth)
             where = f'at ({along:.2f}, {side:+.2f}) m from the start, heading {math.degrees(wrap(th - sth)):+.0f} deg'
+            if last and c['loop']:
+                self.lap += 1
+                self.get_logger().info(f'route: round {self.lap} begins after {now - self.start_t:.0f} s {where}')
+                self.route, self.asked_for, self.stay_first, self.leg = list(self.within), set(), (-1, 0.0), -1
+                self.other_way = set()
+                self.crumbs = [tuple(self.odom_pose[:2])] if self.plan[-1] == ('back',) else None
+                self._next_leg()
+                return
             if last:
                 self.goal_done = True
                 self.get_logger().info(f'goal reached: {where}' +

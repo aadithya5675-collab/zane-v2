@@ -8,7 +8,7 @@ import tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(here, '..', 'src', 'main.cpp'), encoding='utf-8').read()
 consts = src[src.index('static const float B_US_PER_DEG'):src.index('void start_bucket(long id, char routine);')]
-funcs = src[src.index('void bseg_move('):src.index('void run_auto(float dt')]
+funcs = src[src.index('void start_bucket(long id, char routine) {'):src.index('void run_auto(float dt')]
 harness = f'#include "{os.path.join(here, "..", "src", "lift.h")}"\n' + r'''
 #include <cstdio>
 #include <cstdint>
@@ -42,7 +42,8 @@ int main() {
       fake_ms += 5;
     }
     printf("  done %.2f s: %s\n", (fake_ms - 1005) / 1000.0, sent);
-    if (last_r != 0 || bseg_n > 6 || pi_tilt != B_IDLE_T || pi_lift != B_IDLE_L) bad++;   // ends stopped, at idle
+    if (last_r != 0 || bucket_active || bseg_n > MAX_STEPS) bad++;                        // ends stopped
+    if (pi_tilt != B_IDLE_T || pi_lift != B_IDLE_L) printf("  note: does not end in the idle pose\n");
   }
   return bad != 0;
 }

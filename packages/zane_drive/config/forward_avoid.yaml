@@ -81,6 +81,7 @@ forward_avoid:
     # route (operator 2026-12-20): run.launch.py route:='x,y[,hold_s];...' waypoints in the start frame (x ahead, y left);
     # a third field E / D instead of hold_s: EXCAVATE / DUMP there (bucket routine on the STM32, operator 2026-12-22);
     # at each it turns to face the next leg (the last: the start heading). goal:=X is the same as route:='X,0'
+    # loop (operator 2026-12-28): run.launch.py loop:=true drives the route again and again until AUTO is switched off
     # a last route step 'back' retraces the driven path (crumbs every 0.3 m, loops cut) simplified to corners:
     back_tol: 0.10            # m: corners kept so the simplified path stays within this of the driven one
     goal_tol: 0.05            # m: this close to the goal point, or past the goal line = reached; checked every scan

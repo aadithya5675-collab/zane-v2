@@ -44,7 +44,29 @@ forward_avoid:
     push_keep_m: 0.4          # a push that works is kept this far: soft patches are bigger than the first 5 cm
     # floor figure = 180 us, 0.28 m/s in sand, the slowest that moves reliably. A crater is on the map 20 cm before the bumper in 75-85 % of rendered
     # drives, at 0.42 m/s in 62 % (bench/cam_approach.py). The 0.25 of the floor is 127 us and stands still here
-    camera_max_speed: 0.355
+    camera_max_speed: 0.4
     camera_grow_m: 0.05       # kept this much further (5 cm on the 5 cm grid; 8 closed gaps of 70 cm) from what the camera has mapped: the position wanders until it turns
                               # beside it. 0.15 boxed the rover in: 74 of 95 simulated routes arrived instead of 90 of 96
     camera_stale_s: 2.0       # no good picture for so long: stand still. In the camera runs of 2026-12-22 the last one was never more than 1.7 s old
+    # the arena by its known size (arena.py, operator 2026-12-29). All off; simulated only
+    fence: true               # keeps inside the walls the lidar does not see (glass)
+    fence_m: 0.3              # this far inside them (not at the far one): its own position is off by about that much
+    board_fix: false          # corrects its position by four flat white boards in the start zone
+    dig_pick: true            # digs where there is room when the given place has none
+    arena_back: 1.0           # m from the middle of the rover at the start to the wall behind it
+    arena_left: 1.0           # m to the wall at its left
+    arena_long: 9.0
+    arena_wide: 5.0
+    board_back_1: 0.7         # m from the corner of the start zone to the middle of each board: two on the wall behind,
+    board_back_2: 1.7
+    board_left_1: 0.8         # two on the wall at the left
+    board_left_2: 1.8
+    slow_distance: 1.0
+    ramp_up_us_per_s: 20.0
+    free_distance: 1.5
+camera_hazards:
+  ros__parameters:
+    map_ttl: 60.0             # s a crater or a low rock stays on the map
+    pit_sure: 0.035           # m: a crater that reads deeper than this counts from the first picture on
+    act_near_m: 0.75          # nearer than this ahead of base_link everything counts at once
+    max_latency_s: 1.8        # an older picture is not used

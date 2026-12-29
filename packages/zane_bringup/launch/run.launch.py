@@ -49,7 +49,7 @@ def planner(context):
 
     def arg(name, kind):
         return ParameterValue(LaunchConfiguration(name), value_type=kind)
-    given = {'goal_m': arg('goal', float), 'seq_m': arg('seq', float), 'route': arg('route', str), 'world_memory': arg('memory', bool),
+    given = {'goal_m': arg('goal', float), 'seq_m': arg('seq', float), 'route': arg('route', str), 'loop': arg('loop', bool), 'world_memory': arg('memory', bool),
              'use_camera': arg('camera', bool), 'camera_max_speed': arg('camera_speed', float), 'min_us': arg('min_us', float),
              'escape': arg('escape', bool), 'snap': arg('snap', bool)}
     if arena:
@@ -94,6 +94,7 @@ def generate_launch_description():
         DeclareLaunchArgument('snap', default_value='false'),   # route: align to the start scan on the last leg
         DeclareLaunchArgument('goal', default_value='0.0'),
         DeclareLaunchArgument('seq', default_value='0.0'),   # simple run: forward + avoid for this many m, then EXCAVATE, DUMP, stop
+        DeclareLaunchArgument('loop', default_value='false'),   # simple run: the route again and again until AUTO is switched off
         DeclareLaunchArgument('route', default_value=''),   # simple run: 'x,y[,hold_s];...' waypoints from the start pose   # simple run: m to the goal along the start heading; 0 = no goal
         DeclareLaunchArgument('cm', default_value='true'),   # simple run: nav2 collision monitor between planner and drive   # true = live map image on :8081 (off: saves CPU, 2026-12-18)   # true = STM32 worker drives the ESC and reads the IMU   # true = record Pi Cam frames for depth training
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
@@ -112,7 +113,8 @@ def generate_launch_description():
         # camera hazards on the nav cores (2 ONNX threads; the lidar chain keeps cores 0-1); frames go beside the bag
         TimerAction(period=5.0, actions=[Node(
             package='zane_drive', executable='camera_hazards', name='camera_hazards', output='screen',
-            parameters=[{'session': session, 'model': ParameterValue(LaunchConfiguration('camera_model'), value_type=str),
+            parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid_arena.yaml']),
+                        {'session': session, 'model': ParameterValue(LaunchConfiguration('camera_model'), value_type=str),
                          'crater_act': ParameterValue(LaunchConfiguration('craters'), value_type=bool),
                          'fusion': ParameterValue(LaunchConfiguration('fusion'), value_type=bool)}],
             prefix='taskset -c 1,2,3',   # still 2 threads; core 1 is free beside the lidar chain (which has RT priority)

@@ -9,11 +9,11 @@ The **transmitter is the commander**: CH6 (3-position switch) on the FlySky rece
 | CH6 | Mode | Drive | Tilt / lift servos | Pi commands |
 |---|---|---|---|---|
 | ~1000 (also failsafe) | OFF | nothing, whatever the other channels say: ESC neutral | released (no pulses) | refused (NOTAUTO) |
-| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH3 tilt, CH5 lift (positions; swapped 2026-12-22); CH4 unused | refused (NOTAUTO) |
+| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt (position); CH3 runs the lift: above the middle arms up, below down, middle stop, **no end stops**, works once the stick has been in the middle (2026-12-28); CH4 unused | refused (NOTAUTO) |
 | ~2000 | AUTO | the STM32 sends `#E,<ms>,A` at once, then the Pi drives, executed with the yaw PID | from the Pi | executed, acked OK |
 
 Receiver frames lost for 100 ms, or CH6 out of range → OFF. OFF is immediate; MANUAL needs the switch steady 25 ms,
-AUTO 50 ms. Entering AUTO: drive waits for a stop frame from the Pi; servos keep their positions from MANUAL.
+AUTO 50 ms. Entering AUTO: drive waits for a stop frame from the Pi; tilt and lift stay where MANUAL left them (a lift beyond its ends goes back to the nearer one).
 Pi silent for 300 ms in AUTO → drive neutral (servos held, so a lifted load does not drop) until the Pi sends a stop.
 **Set the transmitter failsafe** (FS-i6: System setup → Failsafe) with CH6 at OFF: the FS-iA6B keeps sending its last
 channels when the transmitter is lost, so only the failsafe makes a lost link read as OFF.
@@ -34,7 +34,7 @@ Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
 | `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release |
 | `$K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX` | yaw PID gains (sent by the bridge at start) |
 | `$T,<seq>,<id>,<effort_us>,<angle_mrad>*XX` | turn on the spot by angle (+ left) at effort_us; the STM32 measures it with its gyro, stops a little early for the coast, reports `#D`. Repeat the same id as keep-alive; a repeat after it finished re-sends the report; any `$C` cancels it |
-| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32 (2026-12-22): E excavate (tilt 1110 → lift 900 → back 95 µs 3 s → back 150 µs 9 s, tilt 1110→962 shaking ±222 µs at 2.5 Hz, never below 902 → tilt and lift together to idle; lift: 900 µs = 0° excavate, 2 µs per degree up to `LIFT_TOP` in `lift.h` = idle and dump, never driven outside: 264° = 1428 µs (20 mm pulley, 2026-12-28); at power-on the lift must stand within half a turn of the middle of that), D dump (idle → tilt 2100, hold 1 s, forward 95 µs 4 s → idle). Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
+| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32; its steps are in `src/sequences.h`, made by `bench/dashboard.py`. The poses and steps are set there (`bench/dashboard.json`). Lift: 900 µs = 0° excavate, 2 µs per degree up to `LIFT_TOP` (the highest place of the steps), never driven outside: for example 318° = 1536 µs; at power-on the lift must stand within half a turn of the middle of that. Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
 
 STM32 → Pi:
 
@@ -75,7 +75,7 @@ recovery; 0.5 s watchdog; ESC clamp ±300 µs; in AUTO drive no wheel ever runs 
 1. Receiver: transmitter on → status shows `rx 1`; flip CH6 → mode O / M / A follows. Set the transmitter failsafe.
 2. Gyro sign: turn the rover left by hand → status yaw rises (if it falls: `GYRO_Z_SIGN = -1`, reflash).
 3. [motors] Wheels up, MANUAL: sticks drive the right way (forward stick = forward, right stick = right turn);
-   rotate the chassis by hand → wheels correct against it. Tilt follows CH3, lift CH5.
+   rotate the chassis by hand → wheels correct against it. Tilt follows CH5; CH3 up = arms up, middle = stop, down = arms down.
 4. [motors] Wheels up, AUTO with `ros2 launch zane_bringup drive.launch.py drive:=stm motors:=true` and a `/cmd_vel`;
    kill the bridge → stop within 0.3 s; flip to MANUAL/OFF mid-run → Pi refused at once.
 5. [motors] Floor: 1 s forward, straight 3 m (heading hold), then the simple run with `stm:=true`.

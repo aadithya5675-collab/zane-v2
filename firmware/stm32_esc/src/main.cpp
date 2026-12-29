@@ -4,7 +4,8 @@
 // The transmitter is the commander: CH6 (3-position switch) selects the mode, read from the FlySky i-BUS receiver.
 //   OFF  (~1000 us, also the transmitter failsafe): no action at all whatever the other channels say: ESC neutral,
 //                   servos released (no pulses), Pi refused.
-//   MANUAL (~1500): only the receiver: sticks drive with the gyro yaw-rate PID (always on); CH3 tilt, CH5 lift.
+//   MANUAL (~1500): only the receiver: sticks drive with the gyro yaw-rate PID (always on); CH5 tilt, CH3 runs the lift
+//                   up or down without end stops (operator 2026-12-28).
 //                   Pi drive/servo commands are refused (acked NOTAUTO).
 //   AUTO (~2000):   the board tells the Pi (#E,<ms>,A) and then does what the Pi commands, with the PID; each
 //                   command is acked.
@@ -16,7 +17,7 @@
 //   i-BUS in PA3 (USART2 RX) | Pi: PA9 TX -> Pi GPIO15 RX, PA10 RX <- Pi GPIO14 TX (USART1, 115200)
 //   MPU6050 I2C1 PB6 SCL / PB7 SDA (0x68) | ESC left PB9 (TIM4 CH4; PB0 died 2026-12-25), right PB1 (TIM3 CH4)
 //   lift encoder AS5600 on the same I2C1 (0x36, operator 2026-12-25; the lift's servo board is gone); the lift motor's
-//   signal on PB5 runs until the encoder shows the wanted angle (lift.h). MANUAL: CH5; AUTO: the bucket routines and $V.
+//   signal on PB5 runs until the encoder shows the wanted angle (lift.h) in AUTO: the bucket routines and $V. MANUAL: as long as CH3 is out of its middle.
 //   tilt servo PB4 (TIM3 CH1), lift PB5 (TIM3 CH2) (swapped by the operator 2026-12-25). ESC forward = above 1500 us (2026-12-26).
 //
 // Pi -> STM32 (ASCII line, '*XX' = XOR of the chars between '$' and '*'):
@@ -69,12 +70,11 @@ static const uint32_t PI_TIMEOUT_MS = 300;
 static const uint32_t LOOP_US = 5000;          // 200 Hz
 static const uint8_t MPU_ADDR = 0x68;
 
-// receiver channels (0-based i-BUS index; CH1 = 0), operator 2026-12-22: CH1 steer, CH2 throttle, CH3 tilt, CH5 lift,
+// receiver channels (0-based i-BUS index; CH1 = 0), operator 2026-12-28: CH1 steer, CH2 throttle, CH3 lift, CH5 tilt,
 // CH6 mode; CH4 not used. The gyro is always on (no assist switch).
-static const int CH_STEER = 0, CH_THROTTLE = 1, CH_TILT = 2, CH_LIFT = 4, CH_MODE = 5;
+static const int CH_STEER = 0, CH_THROTTLE = 1, CH_LIFT = 2, CH_TILT = 4, CH_MODE = 5;
 static const int STICK_DEADZONE = 5;           // us around 1500 (operator 2026-12-17)
-static const float MANUAL_SCALE = 0.6f;        // full stick (500 us) -> 300 us offset
-static const float MANUAL_W_MAX = 2.0f;        // rad/s for full steer stick
+// MANUAL_SCALE, MANUAL_W_MAX (sequences.h): full stick (500 us) x 0.6 = 300 us offset; rad/s for full steer stick
 
 // ---------------- hardware ----------------
 HardwareTimer pwm(TIM3);                       // CH1 PB4 tilt, CH2 PB5 lift, CH4 PB1 ESC right
@@ -101,7 +101,7 @@ int pi_effort = 0;
 float pi_arg = 0.0f;
 uint32_t last_pi_ms = 0;
 // turn by angle (operator 2026-12-19: the Pi asks for an angle, this board turns it with the gyro and reports done)
-static const float TURN_LEAD_S = 0.06f;        // stop this early (x the turn rate): the rover coasts a little
+// TURN_LEAD_S (sequences.h): stop this early (x the turn rate): the rover coasts a little
 long turn_id = -1;
 bool turn_active = false, turn_settling = false;
 float turn_target = 0.0f, turn_start_yaw = 0.0f;
@@ -111,18 +111,12 @@ void finish_turn(const char *result);
 // bucket routines (operator 2026-12-22): the v1 EXCAVATE / DUMP sequence (zane_v1 rover-core bucket_routines.py, tuned
 // on sand 2026-12-09) with the v2 poses the operator set by transmitter 2026-12-22. Pulses in us; drive offsets + forward.
 static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
-static const int B_IDLE_T = 1137, B_IDLE_L = 900 + 2 * LIFT_TOP;    // idle / carry pose, lift at the top (lift: operator 2026-12-28, tilt 2026-12-27)
-static const int B_DIG_T = 1110, B_DIG_L = 900;       // excavate entry pose, lift 0 deg
-static const int B_DUMP_T = 2100, B_DUMP_L = B_IDLE_L;    // dump pose, lift as in idle
-static const int B_DIG_END_T = B_DIG_T - (int)(20 * B_US_PER_DEG + 0.5f);   // v1: curls 20 deg while scooping (less us = curl, more = tip since 2026-12-26)
+// poses, steps, speeds and times: sequences.h, made by bench/dashboard.py (operator 2026-12-29)
+static const int B_IDLE_T = IDLE_TILT, B_IDLE_L = 900 + 2 * IDLE_LIFT;   // idle / carry pose, lift 2 us per degree above the dig start
 static const int B_TILT_MIN = 902;             // lowest tilt the operator has driven; the shake stays above it
-static const float B_SHAKE_US = 30 * B_US_PER_DEG, B_SHAKE_HZ = 2.5f;      // v1: tilt shake +-30 deg at 2.5 Hz
-static const float B_MOVE_US_S = 60 * B_US_PER_DEG;   // v1: 60 deg/s repositioning moves
-static const int B_ENTRY_US = -95, B_SCOOP_US = -150, B_DUMP_US = 95;   // v1 -0.12 / -1.2 / +0.12 m/s: 95 is the least
-                                                                         // that moves; scoop 300 -> 150 (operator, arena 2026-12-22)
-static const uint32_t B_ENTRY_MS = 3000, B_SCOOP_MS = 9000, B_DUMP_HOLD_MS = 1000, B_DUMP_MS = 4000;
-struct BSeg { uint32_t ms; int t0, l0, t1, l1, drive; bool shake; };
-BSeg bseg[6];
+static const float B_MOVE_US_S = MOVE_DEG_S * B_US_PER_DEG;   // moves without a time of their own
+struct BSeg { uint32_t ms; int t0, l0, t1, l1, drive; float shake_us, shake_hz; };
+BSeg bseg[MAX_STEPS];
 int bseg_n = 0, bseg_i = 0;
 uint32_t bseg_start = 0;
 long bucket_id = -1;
@@ -142,10 +136,11 @@ bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
 Lift lift_ctl;
-#define LIFT_ZERO_RAW 3798                     // what the encoder reads at lift 0 = excavate (operator 2026-12-28, 20 mm pulley). Measure again
-                                               // (bench/lift_pose.py) whenever the pulley or the magnet is changed
+// LIFT_ZERO_RAW (sequences.h): what the encoder reads at lift 0 = excavate. Read that pose again in the dashboard whenever the pulley or the magnet is
+// changed. Up = the encoder's number rises, the motor's pulse above 1500 (cable wound anew 2026-12-28)
 static const float LIFT_ZERO = LIFT_ZERO_RAW * 360.0f / 4096;
 int lift_sig = 0;                              // pulse on PB5, 0 = none
+bool lift_free = false;                        // MANUAL: CH3 has been in its middle, from now on it moves the lift
 extern int enc_raw, enc_status;
 int out_right = NEUTRAL, out_left = NEUTRAL, out_tilt = 0, out_lift = 0;
 
@@ -160,11 +155,11 @@ void write_esc(float right_off, float left_off) {   // forward offsets in us (+ 
   set_channel(4, out_right);                   // 2026-12-26: turning was right while forward was reversed, so the ESC on PB1
   set_channel(3, out_left);                    // drives the right side and the one on PB9 the left
 }
-void write_servos(int tilt, int lift) {
+void write_servos(int tilt, int lift, int lift_run = 0) {   // lift: where to; or lift_run: the motor's pulse itself, no end stop
   out_tilt = tilt ? constrain(tilt, SERVO_MIN, SERVO_MAX) : 0;
   out_lift = lift ? constrain(lift, SERVO_MIN, SERVO_MAX) : 0;
-  lift_sig = lift_ctl.step(out_lift, fmodf(LIFT_ZERO + 360.0f - enc_raw * (360.0f / 4096), 360.0f), enc_raw >= 0 && (enc_status & 32), millis());
-  if (lift_sig) lift_sig = 2 * NEUTRAL - lift_sig;   // motor turns the other way (operator 2026-12-26); the angle above is counted that way too
+  lift_sig = lift_ctl.step(out_lift, fmodf(enc_raw * (360.0f / 4096) + 360.0f - LIFT_ZERO, 360.0f), enc_raw >= 0 && (enc_status & 32), millis());
+  if (lift_run) lift_sig = lift_run;
   set_channel(2, lift_sig);
   set_channel(1, out_tilt);
 }
@@ -506,7 +501,9 @@ void run_manual(float dt) {
   float room = ESC_MAX_OFFSET - fabsf(steer);
   fwd = constrain(fwd, -room, room);
   write_esc(fwd + steer, fwd - steer);         // + steer = left turn: right side faster
-  write_servos(ch[CH_TILT], ch[CH_LIFT]);
+  // CH3 above its middle: the arms go up, below: down (operator 2026-12-29), as long as the stick is there, faster further out, no end stop. Only once the
+  // stick has been in the middle in this MANUAL: the transmitter is switched on with it down
+  write_servos(ch[CH_TILT], 0, NEUTRAL + lift_by_stick(stick(CH_LIFT), lift_free));      // the angle is counted on, past the ends too: AUTO goes by it
 }
 
 void finish_turn(const char *result) {
@@ -533,30 +530,15 @@ void run_turn(uint32_t now) {
   }
 }
 
-void bseg_move(int &t, int &l, int t1, int l1) {   // both servos arrive together at the move speed (v1 _move)
-  int span = max(abs(t1 - t), abs(l1 - l));
-  bseg[bseg_n++] = {max((uint32_t)50, (uint32_t)(span * 1000.0f / B_MOVE_US_S)), t, l, t1, l1, 0, false};
-  t = t1; l = l1;
-}
-
 void start_bucket(long id, char routine) {
   int t = out_tilt ? out_tilt : B_IDLE_T, l = out_lift ? out_lift : lift_now_us();   // shortcut: released tilt = assume idle
-  bseg_n = 0;
-  if (routine == 'E') {
-    bseg_move(t, l, B_DIG_T, l);                                  // tilt to the dig angle first
-    bseg_move(t, l, B_DIG_T, B_DIG_L);                            // then the arms down
-    bseg[bseg_n++] = {B_ENTRY_MS, t, l, t, l, B_ENTRY_US, false};           // slow entry, backward
-    bseg[bseg_n++] = {B_SCOOP_MS, t, l, B_DIG_END_T, l, B_SCOOP_US, true};  // scoop backward, shaking
-    t = B_DIG_END_T;
-    bseg_move(t, l, B_IDLE_T, B_IDLE_L);                          // home: both together; idle is less curled than the
-                                                                  // scoop end now, so tilt first would tip the load out
-  } else {
-    bseg_move(t, l, B_IDLE_T, B_IDLE_L);
-    bseg_move(t, l, t, B_DUMP_L);                                 // arms to the dump height, then tip
-    bseg_move(t, l, B_DUMP_T, l);
-    bseg[bseg_n++] = {B_DUMP_HOLD_MS, t, l, t, l, 0, false};
-    bseg[bseg_n++] = {B_DUMP_MS, t, l, t, l, B_DUMP_US, false};   // drive forward, still tipped
-    bseg_move(t, l, B_IDLE_T, B_IDLE_L);
+  const Step *s = routine == 'E' ? DIG : DUMP;
+  bseg_n = routine == 'E' ? sizeof DIG / sizeof *DIG : sizeof DUMP / sizeof *DUMP;
+  for (int i = 0; i < bseg_n; i++, s++) {
+    int t1 = s->tilt == STAY ? t : s->tilt, l1 = s->lift == STAY ? l : 900 + 2 * s->lift;
+    int span = max(abs(t1 - t), abs(l1 - l));     // no time given: both arrive together at the move speed (v1 _move)
+    bseg[i] = {s->ms ? (uint32_t)s->ms : max((uint32_t)50, (uint32_t)(span * 1000.0f / B_MOVE_US_S)), t, l, t1, l1, s->drive, s->shake_deg * B_US_PER_DEG, s->shake_hz};
+    t = t1; l = l1;
   }
   bucket_id = id; bucket_active = true; bucket_last[0] = '\0';
   bseg_i = 0; bseg_start = millis();
@@ -582,7 +564,7 @@ void run_bucket(float dt, uint32_t now) {
   const BSeg &s = bseg[bseg_i];
   float f = (float)el / s.ms;
   float t = s.t0 + (s.t1 - s.t0) * f, l = s.l0 + (s.l1 - s.l0) * f;
-  if (s.shake) t += B_SHAKE_US * sinf(6.2831853f * B_SHAKE_HZ * el * 0.001f);
+  t += s.shake_us * sinf(6.2831853f * s.shake_hz * el * 0.001f);
   pi_tilt = constrain((int)lroundf(t), B_TILT_MIN, SERVO_MAX);
   pi_lift = constrain((int)lroundf(l), SERVO_MIN, SERVO_MAX);
   if (s.drive) {                               // straight, holding the heading like D / B
@@ -634,7 +616,7 @@ void update_mode(uint32_t now) {
     if (turn_active) finish_turn("ABORT");
     if (bucket_active) finish_bucket("ABORT");
     pi_failsafe = true; pi_drive = 'S';         // entering/leaving AUTO: wait for a fresh stop from the Pi
-    if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = out_lift; }   // hold the servos
+    if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = lift_ctl.seen ? lift_now_us() : 0; }   // hold them where they are
     else { pi_tilt = pi_lift = 0; }
     char e[24];
     snprintf(e, sizeof e, "E,%lu,%c", (unsigned long)now, mode);
@@ -749,6 +731,7 @@ void loop() {
   update_mode(now);
   if (mode == M_AUTO && !pi_failsafe && now - last_pi_ms > PI_TIMEOUT_MS) { pi_failsafe = true; pi_drive = 'S'; }
 
+  if (mode != M_MANUAL) lift_free = false;
   if (mode == M_MANUAL) run_manual(dt);
   else if (mode == M_AUTO) run_auto(dt, now);
   else { holding = false; i_term = 0.0f; all_safe(); }

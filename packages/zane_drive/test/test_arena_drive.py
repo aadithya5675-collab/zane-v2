@@ -21,6 +21,8 @@ class Rover:
         args = ['--ros-args', '--log-level', 'fatal']
         for f in ('forward_avoid.yaml', 'forward_avoid_arena.yaml'):
             args += ['--params-file', str(CONF / f)]
+        for v in ('fence:=false', 'board_fix:=false', 'dig_pick:=false', 'camera_max_speed:=0.355', 'slow_distance:=1.6', 'ramp_up_us_per_s:=10.0', 'free_distance:=2.0'):
+            args += ['-p', v]                                  # the operator sets these in the dashboard; the tests were written for these
         rclpy.init(args=args + ['-p', 'speed_file:=/nonexistent'] + [a for e in extra for a in ('-p', e)])
         self.n, self.t, self.x, self.y, self.us, self.scale = ForwardAvoid(), 100.0, 0.0, 0.0, 0.0, US_PER_MPS
         self.log, self.guess, self.post, self.blind = [], False, (1.5, 0.2), False
@@ -617,5 +619,167 @@ def test_the_ring_round_a_camera_hazard_does_not_hold_it_for_ever():
             if n.move is not None or n.turn_pending_since is not None:
                 break
         assert n.move is not None or n.turn_pending_since is not None          # it goes on
+    finally:
+        r.close()
+
+
+def test_the_route_is_driven_again_and_again():
+    """Dig, dump, back to the start, and again until AUTO is switched off (operator 2026-12-29: no time limit)."""
+    r = Rover("route:='3,0,E;1.5,0,D;0,0'", 'loop:=true')
+    try:
+        bucket, r.post, n = [], (9.0, 9.0), r.n
+        n.bucket_pub = NS(publish=lambda m: bucket.append((round(r.t - n.start_t), m.data)))
+        def drive(until):
+            while not until():
+                go = n.goal_start is not None and not n.arrived and not n.goal_done and n._leg()[1][0] - r.x
+                if n.bucket_state == 'running' and r.t - n.bucket_t > 5.0:
+                    n._on_bucket_done(NS(data=bucket[-1][1] + ' OK'))
+                r.step(v=math.copysign(0.3, go) if go and abs(go) > 0.02 else 0.0)
+                assert r.t < 1500
+        drive(lambda: n.lap == 2)
+        assert [b for _, b in bucket] == ['EXCAVATE', 'DUMP'] and abs(r.x) < 0.6 and n.leg == 0 and n.route == n.plan
+        n.route[0] = (2.8, 0.0, 0.0)                              # moved for its room: only for this round
+        drive(lambda: n.lap == 3)
+        assert n.route[0] == (3.0, 0.0, 0.0) and not n.asked_for
+        drive(lambda: r.t - n.start_t > 660)                      # past the 10 minutes it used to stop at
+        assert not n.goal_done and n.lap > 10
+    finally:
+        r.close()
+
+
+def test_the_fence_stands_where_the_glass_wall_is():
+    """Operator 2026-12-29: the arena's walls are glass. Known size and own position only."""
+    r = Rover("route:='7,0'", 'fence:=true', 'arena_left:=0.8')
+    try:
+        r.post, r.blind = (9.0, 9.0), True                        # the lidar gets nothing back at all
+        r.step()
+        r.step()
+        p = r.n.bare_pts
+        assert not len(p)                                         # and without any echo it still counts as blind
+        r.blind = False
+        r.step()
+        p = r.n.bare_pts
+        assert abs(p[:, 1].max() - 0.5) < 0.01 and abs(p[:, 0].min() + 0.7) < 0.01
+    finally:
+        r.close()
+
+
+def test_a_waypoint_near_the_fence_is_moved_to_where_it_can_get():
+    route = "route:='7.2,0,E90;0,-2.85,D-112;0,0'"
+    r = Rover(route)
+    try:
+        assert r.n.route == r.n.plan                              # nothing without the fence
+    finally:
+        r.close()
+    r = Rover(route, 'fence:=true')
+    try:
+        n, c = r.n, r.n.cfg
+        x0, x1, y0, y1 = 0.3 - 1.0, 9.0 - 1.0, 1.0 - 5.0 + 0.3, 1.0 - 0.3
+        assert n.plan[0] == (7.2, 0.0, 0.0)                       # the angles of the bucket go by the way as given
+        for x, y, _ in n.route:
+            assert min(x - x0, x1 - x, y - y0, y1 - y) > c['front_x'] + c['stop_distance']
+        assert n.route[0][0] > 6.5 + 0.5 and max(math.dist(a[:2], b[:2]) for a, b in zip(n.route, n.plan)) < 0.6           # still in the excavation zone
+    finally:
+        r.close()
+
+
+def test_the_fence_moves_no_waypoint():
+    r = Rover("route:='7.3,0,E90;0,-2.85,D-112;0,0'", 'fence:=true')
+    try:
+        r.post, n = (99.0, 99.0), r.n
+        r.step()
+        n.esc = None                                              # its grid does not follow a jump
+        for r.x, r.y, n.leg in ((6.0, 0.0, 0), (1.2, -2.6, 1)):
+            for _ in range(20):
+                r.step()
+            assert len(n.bare_pts) and not n.asked_for
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize('rock, moved, other_way', [((9.0, 9.0), False, False), ((7.0, 0.3), True, False)])
+def test_it_picks_a_dig_point_with_room(rock, moved, other_way):
+    r = Rover("route:='7,0,E90;0,0'", 'dig_pick:=true')
+    try:
+        r.post, r.x, n = (99.0, 99.0), 0.0, r.n
+        r.step()
+        r.x = 5.0
+        r._position()
+        n.bare_pts = np.array([(rock[0] - 5.0 + a, rock[1] + b) for a in (-0.1, 0.0, 0.1) for b in (-0.1, 0.0, 0.1)])
+        n._make_room(n._rpose())
+        x, y, _ = n.route[0]
+        assert (0 in n.asked_for) == moved and (0 in n.other_way) == other_way
+        if moved:
+            assert math.dist((x, y), rock) > 0.55 and 6.8 < x < 7.25 and math.dist((x, y), (7, 0)) < 1.5
+            k = n.route[0]
+            n._make_room(n._rpose())
+            assert n.route[0] == k                                # it stays with that
+    finally:
+        r.close()
+
+
+def test_it_digs_the_other_way_where_only_that_fits():
+    r = Rover("route:='7,0,E90;0,0'", 'dig_pick:=true')
+    try:
+        r.post, n = (99.0, 99.0), r.n
+        r.step()
+        r.x, r.y = 5.5, -1.0
+        r._position()
+        # two posts it cannot turn between, but back up between, and a row across 2 m to the right
+        rocks = [(6.65, 0.4), (7.45, 0.4)] + [(x, -2.0) for x in np.arange(6.0, 8.0, 0.1)]
+        n.bare_pts = np.array(rocks) - (r.x, r.y)
+        n._make_room(n._rpose())
+        x, y, _ = n.route[0]
+        assert n.other_way == {0} and 6.5 < x < 7.7 and y + 1.5 + 0.55 < 0.71           # facing right, its crawl ends inside the wall at the left
+    finally:
+        r.close()
+
+
+def test_the_other_way_is_a_turn_to_the_other_side():
+    turns = {}
+    for other in (False, True):
+        r = Rover("route:='7,-1.5,E102;0,0'")
+        try:
+            r.post, n = (99.0, 99.0), r.n
+            r.step()
+            n.turn_pub = NS(publish=lambda m: turns.setdefault(other, m.data))
+            n.other_way = {0} if other else set()
+            r.x, r.y = 7.0, -1.5
+            for _ in range(20):
+                r.step()
+        finally:
+            r.close()
+    assert abs(math.degrees(turns[False]) - 90) < 15 and abs(math.degrees(turns[True]) + 90) < 15
+
+
+@pytest.mark.parametrize('angle, turn', [(180, 90), (90, None)])
+def test_the_turn_before_the_bucket_counts_from_the_leg(angle, turn):
+    """Not from the way it came in: after a rock that was up to 60 deg off, and the bucket worked outside its zone (simulated 2026-12-28)."""
+    r = Rover(f"route:='1,0;1,-1,D{angle}'")                     # the helper always looks along x: 90 deg left of the second leg
+    try:
+        turns, bucket, r.post, n = [], [], (9.0, 9.0), r.n
+        n.turn_pub, n.bucket_pub = NS(publish=lambda m: turns.append(math.degrees(m.data))), NS(publish=lambda m: bucket.append(m.data))
+        while not turns and not bucket:
+            r.step(v=0.4 * (n.leg == 0), creep=-0.4 * (n.leg == 1 and not n.arrived))
+            assert r.t < 130
+            turns = [a for a in turns if n.leg == 1 and n.arrived]           # not the one towards the second leg
+        assert (abs(turns[0] - turn) < 1 and not bucket) if turn else (bucket == ['DUMP'] and not turns), (turns, bucket)
+    finally:
+        r.close()
+
+
+def test_what_its_own_bucket_left_is_no_obstacle():
+    """In the second round it kept 0.8 m away from its own berm (simulated 2026-12-28)."""
+    r = Rover('use_camera:=true', "route:='1,0,D;3,0'")
+    try:
+        r.post, n = (9.0, 9.0), r.n
+        left = lambda: n._camera_points(r.t) is not None and {round(float(q[0] + r.x)) for q in n.cam_seen}
+        while n.bucket_state != 'running':
+            r.step(v=0.4 * (not n.arrived))
+            assert r.t < 130
+            if n.bucket_state is None:
+                n._on_cam_pts(NS(data=[0.4, 0.4, 2.3, 0.4]))              # beside where the bucket will be, and somewhere else
+                assert n.arrived or left() == {0, 2}
+        assert left() == {2}
     finally:
         r.close()

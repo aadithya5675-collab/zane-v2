@@ -44,7 +44,8 @@ W, H = [float(v) for v in os.environ.get('SIZE', '10,7').split(',')]        # ar
 MANY = [int(v) for v in os.environ.get('MANY', '5,2').split(',')]           # rocks, mounds
 COLUMN, ANYWHERE = int(os.environ.get('COLUMN', 0)), int(os.environ.get('ANYWHERE', 0))        # column in the middle; start anywhere, facing anywhere
 START = [float(v) for v in os.environ.get('START', f'1.2,{H / 2}').split(',')]           # where it starts, facing +x
-# the rulebook's arena: SIZE=9,5 START=1.1,1.1 MANY=3,0 POSTS=0 COLUMN=1 ROCK=0.15,0.2,0.15,0.40
+ZONE = [float(v) for v in os.environ.get('ZONE', f'0.6,{W - 0.6}').split(',')]              # from where to where ahead things stand
+# the rulebook's arena (28 December 2026): SIZE=9,5 START=1,4 ZONE=2.2,7.3 MANY=3,0 POSTS=0 ROCK=0.15,0.2,0.15,0.40 LOW=3 LOW_KIND=c; dig in the last 1.5 m, berm at 1,0.75
 BEAMS = np.radians(np.arange(0, 360, 0.5))
 FAR = np.arange(0.35, 8.0, 0.05)
 WAVES = [float(v) for v in os.environ.get('WAVES', '0,0.5').split(',')]      # the sand is not flat: SD of its height, size of the waves, m; SD of the small relief (a third)
@@ -61,7 +62,7 @@ def arena(rng):
     for r, h in kinds:
         r, h = (rng.uniform(*ROCK[:2]), rng.uniform(*ROCK[2:])) if r is None else (r, h)
         for _ in range(200):
-            x, y = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6)
+            x, y = rng.uniform(*ZONE), rng.uniform(0.6, H - 0.6)
             if math.hypot(x - START[0], y - START[1]) > 1.3 + r and all(math.hypot(x - a, y - b) > r + c + GAP for a, b, c, _ in obs):
                 obs.append((x, y, r, h))
                 if r > 0.5:
@@ -71,7 +72,7 @@ def arena(rng):
     soft = soft + more if SOFT else [(0, 0, 0, 0)]
     for k in range(LOW):                              # by turns (LOW_KIND): r a block or rock under the scan plane, c a crater
         for _ in range(200):
-            x, y = rng.uniform(0.6, W - 0.6), rng.uniform(0.6, H - 0.6)
+            x, y = rng.uniform(*ZONE), rng.uniform(0.6, H - 0.6)
             if math.hypot(x - START[0], y - START[1]) > 1.4 and all(math.hypot(x - a, y - b) > c + GAP + 0.1 for a, b, c, _ in obs):
                 obs.append((x, y, rng.uniform(0.06, 0.15), rng.uniform(0.08, 0.18)) if LOW_KIND[k % len(LOW_KIND)] == 'r' else (x, y, rng.uniform(0.15, 0.25), -0.1))
                 break
@@ -310,7 +311,8 @@ def run(args):
     try:
         rng = np.random.default_rng(seed)
         obs, soft, field = arena(rng)
-        odo, scale, drift = GyroOdom(walls=ODO_WALLS, **ODO), rng.normal(1, 0.005), rng.normal(0, 0.0005)      # gyro: 0.5 % scale, 0.03 deg/s drift
+        own = np.zeros((0, 4))
+        odo, scale, drift = GyroOdom(walls=ODO_WALLS, **ODO), rng.normal(1, GYRO[0]), rng.normal(0, math.radians(GYRO[1]) / 60)      # gyro: scale, drift
         cam, mouse = Camera(np.random.default_rng(seed + 10 ** 6), obs), Mouse(np.random.default_rng(seed + 4 * 10 ** 6)) if FUSE else None
         sun['at'] = np.random.default_rng(seed + 5 * 10 ** 6).uniform(-math.pi, math.pi)
         x, y, th, t = *START, 0.0 if route else rng.uniform(-0.6, 0.6), 100.0
@@ -349,7 +351,7 @@ def run(args):
             S['spots'].append((m.data, x - x0, y - y0, math.degrees(th - th0), ox, oy))
         n.bucket_pub = NS(publish=bucket)
         pits, bad = set(), Faults(np.random.default_rng(seed + 2 * 10 ** 6))
-        S = dict(void=0, flips=0, held=0, dist=0.0, contacts=0, low=0, stuck=0.0, turns=0, near=0, vanish=0, rush=0.0, touching=False, push=0.0, power=0.0, silent=0.0, slow_t=0.0, slow_still=0.0, fast_t=0.0, fast_still=0.0, odo=0.0, goal=0, end=np.nan, time=secs, spot=0.0, close=0.0, spots=[])
+        S = dict(rounds=[], void=0, flips=0, held=0, dist=0.0, contacts=0, low=0, stuck=0.0, turns=0, near=0, vanish=0, rush=0.0, touching=False, push=0.0, power=0.0, silent=0.0, slow_t=0.0, slow_still=0.0, fast_t=0.0, fast_still=0.0, odo=0.0, goal=0, end=np.nan, time=secs, spot=0.0, close=0.0, spots=[])
         here = x, y, clock.t                                    # since when within 0.3 m of this place
         us, braking = 0.0, False
         prev_d, last_real, swung = np.inf, 0.0, (0.0, -9.0, -9.0)
@@ -406,7 +408,7 @@ def run(args):
             else:
                 S['silent'] += DT
             if n.cfg['use_camera']:
-                seen = cam.step(clock.t, obs, x, y, th, (ox, oy, oh + math.radians(bad.on('lens', clock.t))), lying)
+                seen = cam.step(clock.t, np.vstack((obs, own)), x, y, th, (ox, oy, oh + math.radians(bad.on('lens', clock.t))), lying)
                 n._on_craters(NS(data=cam.craters))
                 n._on_cam_pts(NS(data=seen))
                 n._on_cam_status(NS(data=getattr(cam, 'status', f'ok {CAM_LATE:.2f} ')))
@@ -423,6 +425,8 @@ def run(args):
                 e = X1 + 1.1
                 S['void'] += not (((bx - obs[:, 2] < e) & (bx > 0) & (np.abs(by) < HW + n.cfg['side_margin'] + 0.05 + obs[:, 2]) & (obs[:, 3] > 0)).any()
                                   or not (0 < x + e * c < W and 0 < y + e * s < H) or n.cfg['use_camera'])
+            if n.lap > len(S['rounds']) + 1:
+                S['rounds'].append((clock.t - 100, math.hypot(gx, gy), S['contacts'], S['low']))
             if route and n.goal_done and not S['goal']:
                 e = [float(v) for v in route.replace('back', '0,0').split(';')[-1].split(',')[:2]]
                 whole = n.leg == len(n.route) - 1 and n.bucket_state != 'failed'               # else it stopped for good at a turn or routine that failed
@@ -458,6 +462,8 @@ def run(args):
                 e = clock.t - buck.t
                 if e > (16.0 if buck.cmd == 'EXCAVATE' else 9.7):
                     name, buck.cmd, out.v = buck.cmd, '', 0.0
+                    if OWN:                                       # what it leaves behind: a pit where it dug, a heap where it dumped
+                        own = np.vstack((own, (x - 0.5 * c, y - 0.5 * s, 0.15, -0.05 if name == 'EXCAVATE' else 0.06)))
                     n._on_bucket_done(NS(data=name + ' OK'))
                 else:
                     out.v = -(95.0 if e < 5.0 else 150.0) / US_PER_MPS if buck.cmd == 'EXCAVATE' and 2.0 < e < 14.0 else 0.0
@@ -473,7 +479,7 @@ def run(args):
                 if math.hypot(x + 0.1 * c - sx, y + 0.1 * s - sy) < sr:
                     need = max(need, su)
             moving = us > need - (15.0 if moving else 0.0) or us < -need + BACK      # rolling needs less; guess: backing out of its own tracks is easier
-            v = math.copysign(SAND_K * max(abs(us) - SAND_DEAD, 5.0), us) * rng.uniform(0.85, 1.1) * (1.0 - bad.on('sag', clock.t)) if moving else 0.0
+            v = math.copysign((0.0037 if buck.cmd else SAND_K) * max(abs(us) - SAND_DEAD, 5.0), us) * rng.uniform(0.85, 1.1) * (1.0 - bad.on('sag', clock.t)) if moving else 0.0
             v = vel = v if abs(v) < abs(vel) or v * vel < 0 else vel + (v - vel) * min(DT / LAG, 1.0)
             w = out.w * 0.8 if moving else 0.0
             S['stuck'] += DT if us > 80 and not moving else 0.0
@@ -519,6 +525,8 @@ FUSE, MOUSE, MOUSE_LATE = int(os.environ.get('FUSE', 0)), [float(v) for v in os.
 PITCH_SD = float(os.environ.get('PITCH_SD', 2.4))                 # deg, each of the fast and the slow part
 LEVEL = float(os.environ.get('LEVEL', 0.7))                       # echoes of the sand taken out by the STM32's tilt: deg its zero is off (SD); 0 = without that filter
 TRACE = bool(os.environ.get('TRACE'))
+GYRO = [float(v) for v in os.environ.get('GYRO', '0.005,1.7').split(',')]                  # SD of the gyro's scale and of its drift, deg/min (standing on 28 December: 0-0.4)
+OWN = int(os.environ.get('OWN', 0))                               # the camera sees its own pits and heaps (loop); it drives over them freely
 POSTS, LOW, LOW_KIND = int(os.environ.get('POSTS', 4)), int(os.environ.get('LOW', 0)), os.environ.get('LOW_KIND', 'rc')
 DROP = [float(v) for v in os.environ.get('DROP', '0.2,0.5').split(',')]                    # share of beams that give nothing, on top of open ground
 SOFT, ODO_WALLS = int(os.environ.get('SOFT', 1)), bool(int(os.environ.get('ODO_WALLS', 0)))      # soft places; may gyro_odom use the walls?
@@ -579,4 +587,9 @@ if __name__ == '__main__':
               + (lambda o, w: f' | craters on the map {len(o)}/{sum(r["met"] for r in R)} met, {100 * np.median(o or [np.nan]):.0f} cm off (90 %: {100 * np.percentile(o or [np.nan], 90):.0f}), width '
                  f'{100 * np.median(w or [np.nan]):+.0f} cm, {sum(r["ghosts"] for r in R)} that are none' if any('met' in r for r in R) else '')(
                   [v for r in R for v in r.get('off', [])], [v for r in R for v in r.get('wide', [])])
+              + (f' | rounds {np.mean([len(r["rounds"]) for r in R]):.1f} (least {min(len(r["rounds"]) for r in R)}), m from the start after each: '
+                 + ' '.join(f'{np.median(q):.2f}' for q in ([r['rounds'][i][1] for r in R if len(r['rounds']) > i] for i in range(12)) if q) if any(r['rounds'] for r in R) else '')
+              + (lambda q: f' | {len(q)} dumps, middle ({np.median(q[:, 0]):.2f}, {np.median(q[:, 1]):.2f}), off it median {100 * np.median(np.hypot(*(q - np.median(q, 0)).T)):.0f}, 90 % '
+                 f'{100 * np.percentile(np.hypot(*(q - np.median(q, 0)).T), 90):.0f} cm' if len(q) else '')(
+                  np.array([(x - 0.55 * math.cos(math.radians(h)), y - 0.55 * math.sin(math.radians(h))) for r in R for k, x, y, h, *_ in r['spots'] if k == 'DUMP']))
               + ' | worst runs: still ' + ' '.join(f'{int(i)}:{f("stuck")[i]:.0f}s' for i in np.argsort(-f('stuck'))[:4]) + ', contacts in ' + ' '.join(map(str, np.flatnonzero(f('contacts'))[:16])))

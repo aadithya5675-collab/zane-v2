@@ -41,7 +41,7 @@ if __name__ == '__main__':
     few = '' if up > 2 else '   TOO LITTLE to tell: put more under the wheels'
     if sys.argv[3] == 'nose':
         a = board_axis(level, now)
-        print(f'raised by {up:.1f} deg{few}\n    tilt_x_axis_deg: {90 * round(a / 90)}.0      # measured {a:.0f}')
+        print(f'raised by {up:.1f} deg{few}\n    tilt_x_axis_deg: {a:.1f}')
     else:
         q = left_up(level, now, float(sys.argv[4]))
         print(f'left side up by {q:.1f} of {up:.1f} deg: ' + ('right' if q > 0.8 * up else 'WRONG, do not use level:=true') + few)

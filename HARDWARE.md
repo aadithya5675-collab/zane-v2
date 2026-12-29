@@ -6,8 +6,9 @@ Pin numbers are physical header pins.
 | Part | Connection | Pins |
 |---|---|---|
 | [RPLIDAR A2M8](https://robu.in/product/rp-lidar-a2m8-360-degrees-laser-range-finder-12-meter-range/) | USB | — |
-| [MPU6050 gyro/accel](https://robu.in/product/mpu-6050-gyro-sensor-2-accelerometer/) | I2C bus 1 | 3 SDA, 5 SCL, 1 3.3 V, 6 GND |
-| [VL53L0X ToF](https://robu.in/product/unsoldered-gyvl53l0xv2-laser-ranging-tof-sensor-module-serial-pwm/) | I2C bus 5 | 15 SDA, 16 SCL, 17 3.3 V, 9 GND, 11 XSHUT |
+| [MPU6050 gyro/accel](https://robu.in/product/mpu-6050-gyro-sensor-2-accelerometer/) | on the STM32 since 2026-12-16 ([wiring](docs/STM32_WIRING.md)) | — |
+| Two [VL53L0X ToF](https://robu.in/product/unsoldered-gyvl53l0xv2-laser-ranging-tof-sensor-module-serial-pwm/), **planned, not connected** | I2C bus 1 | both: 3 SDA, 5 SCL, 3.3 V from 1 / 17, GND 9 / 14; XSHUT left 11, right 13 |
+| One TF-Luna ToF, **planned, not connected** | UART2, `/dev/ttyAMA2` (`dtoverlay=uart2-pi5`, on the Pi since 2026-12-29) | its 1 → 2 (5 V), 2 → 7, 3 → 29, 4 → 30 (GND), 5 and 6 open; no protection against swapped power |
 | [Lenovo FHD 1080p webcam](https://www.lenovo.com/in/en/p/accessories-and-software/webcams-and-video/webcams-and-video_webcams/4xc1b34802) | USB | — |
 | [Pi Camera 3 Wide NoIR](https://robu.in/product/raspberry-pi-camera-3-noir-wide/) | CSI ribbon | — |
 | [ElectroCraze 20D-BD v2](https://www.technobotix.in/products/c2b1c06ae4/1781252000021226071) ch 1 (2 right motors) | servo PWM | 32 signal, 34 GND |
@@ -15,6 +16,8 @@ Pin numbers are physical header pins.
 | Lift servo (custom, see below) | IBT-2 (BTS7960) driver | 12 signal (other IBT-2 pins: open question) |
 | [Tilt servo, 60 kg·cm metal gear](https://robu.in/product/ultra-torque-quarter-scale-60kgcm-metal-gear-servo-motor/) | PWM | 35 signal |
 | Battery | LiPo 3S 3500 mAh | — |
+
+ToF test, reads only: `python3 ~/zane-v2/bench/tof_check.py`. No program on the rover uses them yet.
 
 ## Drive controller: ElectroCraze 20D-BD v2
 
