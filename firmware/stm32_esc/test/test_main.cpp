@@ -1,0 +1,116 @@
+// The whole board program on a PC, with a rover behind it (stub/Arduino.h):   g++ -std=c++17 -I firmware/stm32_esc/test/stub -o /tmp/tm firmware/stm32_esc/test/test_main.cpp && /tmp/tm
+// With its own values in place of sequences.h: whatever is set in the dashboard, this checks the program.
+#undef NDEBUG
+#include <assert.h>
+#define LIFT_TOP 0
+#define LIFT_LOW (-273)
+#define LIFT_ZERO_RAW 1001
+#define ESC_MAX 300
+static const float LIFT_JUMP = 20, MOVE_DEG_S = 60, TURN_LEAD_S = 0.06f, MANUAL_SCALE = 0.6f, MANUAL_W_MAX = 2, LIFT_SHARE = 0.5f;
+static const int T_DIG = 7, T_DUMP = 8, T_GYRO = 9;               // CH8, CH9, CH10 as keys
+static const int CH_STEER = 0, CH_THROTTLE = 1, CH_LIFT = 2, CH_TILT = 4, CH_MODE = 5, CH_DIG = T_DIG, CH_DUMP = T_DUMP, CH_GYRO = T_GYRO;
+static const int STEER_SIGN = 1, THROTTLE_SIGN = 1, LIFT_SIGN = -1, TILT_FROM = 2500, TILT_TO = 500, STICK_DEADZONE = 5, LIFT_DEADZONE = 100;
+static const char MODE_LOW = 'O', MODE_MID = 'M', MODE_HIGH = 'A';
+static const int IDLE_TILT = 2100, IDLE_LIFT = -268, STAY = -9999, MAX_STEPS = 24;
+struct Step { int tilt, lift, drive, ms; float shake_deg, shake_hz; };
+static const Step DIG[] = {{1560, STAY, 0, 100, 0, 0}, {1560, 0, 0, 1400, 0, 0}, {STAY, STAY, -110, 4000, 0, 0}, {STAY, IDLE_LIFT, 0, 3000, 0, 0}, {IDLE_TILT, STAY, 0, 0, 0, 0}};
+static const Step DUMP[] = {{1090, -202, 0, 2000, 0, 0}, {965, -273, 95, 2000, 5, 3}, {IDLE_TILT, IDLE_LIFT, 0, 2000, 0, 0}};
+#include "../src/main.cpp"
+
+uint16_t c[14]; bool rx_on = true; double lag = 0;
+void frame() {                                                    // one from the receiver
+  uint8_t f[32] = {0x20, 0x40}; uint16_t s = 0xFFFF;
+  for (int k = 0; k < 14; k++) { f[2 + 2 * k] = c[k] & 255; f[3 + 2 * k] = c[k] >> 8; }
+  for (int k = 0; k < 30; k++) s -= f[k];
+  f[30] = s & 255; f[31] = s >> 8;
+  for (uint8_t b : f) rx.in.push_back(b);
+}
+void run(int ms, const char *keep = nullptr) {                    // keep: a command repeated every 50 ms, as the Pi does
+  static long seq = 0;
+  for (int i = 0; i < ms; i++) {
+    if (rx_on && millis() % 7 == 0) frame();
+    if (keep && i % 50 == 0) {
+      char b[80], t[90]; snprintf(b, sizeof b, "%c,%ld%s", keep[0], ++seq, keep + 1);
+      snprintf(t, sizeof t, "$%s*%02X\n", b, xor_sum(b, b + strlen(b))); for (char *p = t; *p; p++) pi.in.push_back(*p);
+    }
+    for (int k = 0; k < 4; k++) { board.us += 250; loop(); }
+    double r = out_right - 1500, l = out_left - 1500, m = lift_sig ? lift_sig - 1500 : 0;
+    board.yaw_rate += ((r - l) / 200 - board.yaw_rate) * 0.01;
+    lag += ((fabs(m) < 40 ? 0 : m * 1.2) - lag) * 0.015; board.lift += lag * 0.001;
+  }
+}
+std::string last(const char *what) {                              // the newest line that starts with what
+  size_t i = pi.out.rfind(std::string("#") + what); return i == std::string::npos ? "" : pi.out.substr(i, pi.out.find('\n', i) - i);
+}
+double field(const char *k) { std::string s = last("S,"); size_t i = s.find(std::string(",") + k + "="); assert(i != std::string::npos); return atof(s.c_str() + i + strlen(k) + 2); }
+double near(double a, double b, double tol) { return fabs(a - b) <= tol; }
+
+int main() {
+  const double ZERO = LIFT_ZERO_RAW * 360.0 / 4096;
+  board.lift = ZERO + IDLE_LIFT; board.nose = 0.1;
+  for (auto &v : c) v = 1500;
+  c[CH_MODE] = c[T_DIG] = c[T_DUMP] = c[T_GYRO] = 1000;
+  // the receiver is lost while the board starts: the old stick positions still waiting in the buffer do nothing
+  c[CH_MODE] = 1500; c[CH_THROTTLE] = 2000; frame(); frame(); rx_on = false;
+  setup(); for (int i = 0; i < 300; i++) { run(1); assert(mode == 'O' && !rx_ok && out_right == 1500); }
+  c[CH_MODE] = 1000; c[CH_THROTTLE] = 1500; rx_on = true; run(2500);
+  assert(calibrated && mode == 'O' && out_right == 1500 && !out_tilt && !lift_sig);
+  // once a second a line that says it all, with a right checksum and in one piece
+  std::string s = last("S,"); size_t star = s.find('*');
+  assert(star != std::string::npos && star < 300 && strtol(s.c_str() + star + 1, 0, 16) == xor_sum(s.c_str() + 1, s.c_str() + star));
+  assert(near(field("nose"), 5.7, 0.2) && near(field("lift"), IDLE_LIFT, 0.3) && field("raw") >= 0 && field("magnet") == 64 && field("rx") == 1 && near(field("bias"), 1.15, 0.1));
+  { int n = 0; for (size_t i = 0; (i = pi.out.find("#S,", i)) != std::string::npos; i++) n++; assert(n >= 2 && n <= 7); }
+  c[12] = 1777; run(300); assert(last("R,").find(",1777,") != std::string::npos); c[12] = 1500;
+
+  // by hand: the tilt's own range, the turned lift stick, only after it has been in the middle
+  c[CH_MODE] = 1500; c[CH_TILT] = 1250; c[CH_LIFT] = 1000; run(300);
+  assert(mode == 'M' && out_tilt == 2000 && lift_sig == 1500);
+  c[CH_LIFT] = 1500; run(50); c[CH_LIFT] = 1000; run(100); assert(lift_sig == 1750); c[CH_LIFT] = 1500; run(1000);
+  c[CH_THROTTLE] = 2000; run(300); assert(out_right > 1700 && out_left > 1700); c[CH_THROTTLE] = 1500; run(200); assert(out_right == 1500);
+
+  // the gyro starts from 0 by a key, by a command, and when AUTO begins; the yaw for the Pi counts on
+  c[CH_STEER] = 1000; run(1500); c[CH_STEER] = 1500; run(1200);
+  double turned = yaw; assert(turned > 1 && near(field("yaw"), turned * 57.3, 1.5));
+  c[T_GYRO] = 2000; run(1300); assert(near(field("yaw"), 0, 0.3) && near(yaw, turned, 0.01) && field("resets") == 1); c[T_GYRO] = 1000;
+  board.bias = 0.05; run(700, "Z"); run(3000); assert(field("resets") >= 2 && near(bias[2], 0.05, 0.002) && near(yaw, turned, 0.1));       // it drifts until the new bias is known
+  int n = resets; c[CH_MODE] = 2000; run(200); assert(mode == 'A' && resets == n + 1);
+  run(200, "C,S,0,0"); run(1000, "C,D,200,0"); n = resets; run(100, "C,D,200,0"); run(60, "Z"); assert(resets == n && last("A,").find("BUSY") != std::string::npos);     // not while the Pi drives
+
+  // dig from the Pi: done, bucket back in idle
+  run(200, "C,S,0,0"); run(40000, "X,55,E"); assert(last("X,").find("X,55,OK") != std::string::npos && near(board.lift - ZERO, IDLE_LIFT, 5));
+  // the encoder jumps on the way: no signal to the lift, but every other step of the dig and of the dump after it (operator 2026-12-30)
+  board.enc_off = 0; run(200, "C,S,0,0");
+  { int ms = 0; while (abs(lift_sig - 1500) < 100 && ms++ < 30000) run(1, ms % 50 == 1 ? "X,56,E" : nullptr); assert(ms < 30000); }
+  board.enc_off = 60; run(30, "X,56,E"); assert(lift_sig == 0 && field("jumps") == 0);
+  run(1200, "X,56,E"); assert(bucket_active && lift_ctl.lost && lift_sig == 0 && field("jumps") == 1 && field("stuck") == 2);
+  double at = board.lift;
+  { int ms = 0; while (out_right > 1450 && ms++ < 30000) run(1, ms % 50 == 1 ? "X,56,E" : nullptr); assert(ms < 30000 && lift_sig == 0); }        // it still backs up
+  run(40000, "X,56,E"); assert(last("X,").find("X,56,JUMP") != std::string::npos && lift_sig == 0 && out_right == 1500 && out_tilt == IDLE_TILT && near(board.lift, at, 0.5));
+  run(200, "C,S,0,0"); run(300, "C,D,200,0"); assert(out_right > 1550); run(200, "C,S,0,0");      // and drives on
+  { int ms = 0; while (out_tilt > 1000 && ms++ < 30000) run(1, ms % 50 == 1 ? "X,57,D" : nullptr); assert(ms < 30000); }                          // it still tips
+  run(40000, "X,57,D"); assert(last("X,").find("X,57,JUMP") != std::string::npos && out_tilt == IDLE_TILT && lift_sig == 0 && near(board.lift, at, 0.5));
+  board.enc_off = 0; run(8000, "C,S,0,0"); assert(!lift_ctl.jumped && near(board.lift - ZERO, IDLE_LIFT, 5));       // right again: the lift goes where it belongs
+  board.enc_there = false; run(40000, "X,58,E"); assert(last("X,").find("X,58,") != std::string::npos && !bucket_active && out_tilt == IDLE_TILT); board.enc_there = true; run(300, "C,S,0,0");
+  // the Pi was silent: a lift command that comes late is refused until a stop came
+  run(2000); { int was = pi_lift; assert(pi_failsafe); run(60, "V,1500,900"); assert(last("A,").find("FAILSAFE") != std::string::npos && pi_lift == was); }
+  run(100, "C,S,0,0"); run(60, "V,1500,1000"); assert(pi_lift == 1000);
+  c[CH_MODE] = 1000; run(300);
+
+  // dig on a key, by hand: up = runs, down = stops; a key that is up when MANUAL begins does nothing
+  c[T_DIG] = 2000; c[CH_MODE] = 1500; run(500); assert(mode == 'M' && !bucket_active);
+  c[T_DIG] = 1000; run(100); c[T_DIG] = 2000; run(300); assert(bucket_active);
+  c[T_DIG] = 1000; run(100); assert(!bucket_active && out_right == 1500 && last("X,").find("ABORT") != std::string::npos);
+  c[T_DIG] = 2000; run(300); c[T_DUMP] = 2000; run(300); assert(bucket_active); c[T_DIG] = 1000; run(100); assert(!bucket_active && out_right == 1500);     // the other key does not keep it running
+  run(1000); assert(!bucket_active); c[T_DUMP] = 1000; run(100);
+  c[T_DIG] = 2000; c[CH_MODE] = 1000; run(100); c[CH_MODE] = 1500; run(100); c[T_DIG] = 0; run(50); c[T_DIG] = 2000; run(300); assert(mode == 'M' && !bucket_active);     // no pulse is not "down"
+  c[T_DIG] = 1000; run(100);
+  c[T_DUMP] = 2000; run(60000); assert(!bucket_active && last("X,").find("X,-2,OK") != std::string::npos && near(board.lift - ZERO, IDLE_LIFT, 5) && out_right == 1500);
+  c[T_DUMP] = 1000; run(100); assert(out_tilt == 2000);
+
+  // a channel that is used but not there, or no receiver: OFF
+  c[CH_STEER] = 0; run(300); assert(mode == 'O' && last("R,").find(",0,1500,") != std::string::npos); c[CH_STEER] = 1500; run(300); assert(mode == 'M');
+  rx_on = false; run(300); assert(mode == 'O' && !out_tilt && !lift_sig && out_right == 1500 && last("R,").find(",0,0,0,0,") != std::string::npos);
+  c[T_GYRO] = 2000; n = resets; rx_on = true; run(300); assert(mode == 'M' && resets == n);          // up when the receiver comes back: no reset
+  c[T_GYRO] = 1000; run(50); c[T_GYRO] = 2000; run(50); assert(resets == n + 1);
+  puts("board ok");
+}

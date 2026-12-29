@@ -1,6 +1,5 @@
-import math
-
-from zane_drive.stm_link import US_PER_MPS, bucket, checksum, cmd, gains, parse, rover_tilt, servos, turn, twist_to_cmd
+from zane_drive import stm_link
+from zane_drive.stm_link import US_PER_MPS, bucket, checksum, cmd, gains, parse, reset_gyro, servos, turn, twist_to_cmd
 
 
 def _line(body):
@@ -24,6 +23,8 @@ def test_parse_ack_and_status():
     assert parse(_line('E,90,A')) == ('E', {'ms': 90, 'mode': 'A'})
     assert parse(_line('E,90,X')) is None
     assert parse(_line('R,77,1500,1501,1000,2000,1500,1000')) == ('R', {'ms': 77, 'ch': [1500, 1501, 1000, 2000, 1500, 1000]})
+    assert parse(_line('R,77' + ',1500' * 14))[1]['ch'] == [1500] * 14
+    assert parse(_line('S,ms=9,mode=A,yaw=-1.5,goal=-')) == ('S', 'ms=9,mode=A,yaw=-1.5,goal=-')
 
 
 def test_parse_rejects_bad_lines():
@@ -70,14 +71,21 @@ def test_bucket_frame_and_done_report():
     assert bucket(8, 13, 'D').startswith(b'$X,8,13,D*')
     assert parse(_line('X,12,OK,2100,2100')) == ('X', {'id': 12, 'result': 'OK', 'tilt_us': 2100, 'lift_us': 2100})
     assert parse(_line('X,13,ABORT,1931,1756'))[1]['result'] == 'ABORT'
+    assert parse(_line('X,13,JUMP,1931,1756'))[1]['result'] == 'JUMP'
 
 
-def test_tilt():
-    assert parse(_line('G,90,-52,17')) == ('G', {'ms': 90, 'tilt': (-0.052, 0.017)})
-    near = lambda a, b: all(abs(p - q) < 1e-6 for p, q in zip(a, b))
-    up = math.radians(5)
-    assert near(rover_tilt((up, 0.0), (0.0, 0.0), 0.0), (up, 0.0))
-    assert near(rover_tilt((up, math.radians(2)), (5.0, 2.0), 0.0), (0.0, 0.0))        # that is how the board sits on a level floor
-    assert near(rover_tilt((-up, 0.0), (0.0, 0.0), 180.0), (up, 0.0))                  # its x axis points back: nose up reads as x down
-    assert near(rover_tilt((0.0, -up), (0.0, 0.0), 90.0), (up, 0.0))                   # x to the left, so y points back
-    assert near(rover_tilt((up, 0.0), (0.0, 0.0), 90.0), (0.0, up))
+def test_reset_and_the_serial_monitor(tmp_path, monkeypatch):
+    assert reset_gyro(5) == f'$Z,5*{checksum("Z,5"):02X}\n'.encode()
+    monkeypatch.setattr(stm_link, 'SHOWN', str(tmp_path / 'stm.log'))
+    launcher, bridge = [], []                                    # two programs, one after the other
+    for file in (launcher, bridge, launcher):
+        for i in range(3):
+            stm_link.show(b'#S,ms=%d*00\n' % i, file)
+    assert (tmp_path / 'stm.log').read_bytes().count(b'\n') == 9
+    for _ in range(4000):
+        stm_link.show(b'x' * 99 + b'\n', bridge)
+    stm_link.show(b'last\n', launcher)
+    left = (tmp_path / 'stm.log').read_bytes()
+    assert len(left) < 301_000 and left.endswith(b'last\n') and b'\0' not in left
+    monkeypatch.setattr(stm_link, 'SHOWN', str(tmp_path / 'no' / 'folder'))
+    stm_link.show(b'lost\n', [])                                 # never in the way

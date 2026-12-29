@@ -80,3 +80,4 @@ def test_moved_by_scan():
     assert moved_by_scan(a, a - 0.10, 0.02) is True
     b = np.full(100, np.inf)
     assert moved_by_scan(b, b, 0.02) is None
+    assert moved_by_scan(np.full(155, np.nan), np.full(269, np.nan), 0.02) is None       # lengths of the run of 29 December 13:32

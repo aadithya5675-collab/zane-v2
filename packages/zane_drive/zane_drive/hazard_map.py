@@ -14,7 +14,7 @@ import math
 import cv2
 import numpy as np
 
-CRATER, ROCK = 0, 1
+CRATER, ROCK, HOLE = 0, 1, 2                    # HOLE: a crater a ToF sensor looked into (tof.py)
 BARE = (0.6, 0.8, 1.0, 1.2, 1.4)            # m from the lens the votes for bare ground are given for (camera_hazards bare_votes)
 
 
@@ -89,10 +89,10 @@ class HazardMap:
     def __init__(self, cell=0.05, size=24.0, need=2.0, most=4.0, off=0.7, bare=(0.7,) * 5, side=1.0, lens=0.23, sure=9.0):
         self.cell, self.n, self.need, self.most, self.off = cell, int(size / cell), need, most, off
         self.bare, self.side, self.lens, self.sure = bare, side, lens, sure                   # side: no such votes further to the side of the lens than this * the distance ahead
-        self.v = np.zeros((2, self.n, self.n), np.float32)                   # votes now
-        self.t = np.zeros((2, self.n, self.n))                               # last seen
-        self.h = np.zeros((2, self.n, self.n), np.float32)                   # its depth or height
-        self.ever = np.zeros((2, self.n, self.n), bool)                      # counted at least once: for the map of the whole run
+        self.v = np.zeros((3, self.n, self.n), np.float32)                   # votes now
+        self.t = np.zeros((3, self.n, self.n))                               # last seen
+        self.h = np.zeros((3, self.n, self.n), np.float32)                   # its depth or height
+        self.ever = np.zeros((3, self.n, self.n), bool)                      # counted at least once: for the map of the whole run
         self.mid = np.zeros(2)                                               # where its middle lies in the odometry frame
 
     def _index(self, pts, pose):
@@ -130,6 +130,23 @@ class HazardMap:
                 self.v[kind, i[q], j[q]] = np.maximum(self.v[kind, i[q], j[q]] - votes[q], 0)
         self.ever |= self.v >= self.need
 
+    def hole(self, t, pose, spot, r=0.2, near=0.35, depth=0.05):
+        """A ToF sensor looks into a hole at `spot` (x, y in the rover's frame): as big as the camera sees it, if that has a crater within `near` m of there,
+        else a round one of radius r that begins there (rule of zane v1). The camera's votes for bare ground do not take it away. -> True: sized by the camera"""
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        at = lambda x, y: (np.array([pose[0] + c * x - s * y, pose[1] + s * x + c * y]) - self.mid) / self.cell + self.n // 2
+        cam = np.argwhere(self.v[CRATER] > 0)
+        d = np.hypot(*(cam - at(*spot)).T) * self.cell
+        sized = bool(len(d)) and d.min() <= near
+        if sized:
+            lab = cv2.connectedComponents((self.v[CRATER] > 0).astype(np.uint8), connectivity=8)[1]
+            m = lab == lab[tuple(cam[d.argmin()])]
+        else:
+            m = np.hypot(*(np.indices((self.n, self.n)) - at(spot[0] + r - 0.05, spot[1])[:, None, None])) * self.cell <= r         # 5 cm: driven on while it made sure
+        self.v[HOLE][m], self.t[HOLE][m], self.h[HOLE][m] = self.most, t, -depth
+        self.ever[HOLE] |= m
+        return sized
+
     def points(self, kind, now=None, keep=np.inf, pose=None, near=0.9):
         """Cells that count, odometry frame (N, 2); older than keep s only while the rover is within `near` m of them, else they are given up."""
         i, j = np.nonzero(self.v[kind] >= self.need)
@@ -143,9 +160,9 @@ class HazardMap:
         return p[ok]
 
     def things(self, least=3):
-        """[{kind, x, y, width, across, height}, ...] in m, odometry frame. A crater's height is what was seen of it: at least that deep."""
+        """[{kind, x, y, width, across, height}, ...] in m, odometry frame. A crater's height is what was seen of it: at least that deep. by: 'tof' if a ToF sensor found it."""
         out = []
-        for kind, name in ((CRATER, 'crater'), (ROCK, 'rock')):
+        for kind, name in ((CRATER, 'crater'), (ROCK, 'rock'), (HOLE, 'crater')):
             n, lab, stats, mid = cv2.connectedComponentsWithStats(cv2.dilate(self.ever[kind].astype(np.uint8), np.ones((3, 3), np.uint8)), connectivity=8)
             for k in range(1, n):
                 i, j = np.nonzero((lab == k) & self.ever[kind])
@@ -154,11 +171,11 @@ class HazardMap:
                 p = (np.stack((i, j), 1) - self.n // 2) * self.cell + self.mid
                 _, (a, b), _ = cv2.minAreaRect(p.astype(np.float32))
                 out.append(dict(kind=name, x=round(float(p[:, 0].mean()), 2), y=round(float(p[:, 1].mean()), 2), width=round(max(a, b) + self.cell, 2),
-                                across=round(min(a, b) + self.cell, 2), height=round(float(np.median(self.h[kind, i, j])), 2)))
+                                across=round(min(a, b) + self.cell, 2), height=round(float(np.median(self.h[kind, i, j])), 2), **({'by': 'tof'} if kind == HOLE else {})))
         return out
 
     def picture(self, track=(), scale=4):
-        """The map from above, x up, y left: craters blue, rocks red, the driven track (x, y) grey, a line every metre."""
+        """The map from above, x up, y left: craters blue, those a ToF sensor found purple, rocks red, the driven track (x, y) grey, a line every metre."""
         img = np.full((self.n, self.n, 3), 255, np.uint8)
         m = round(1 / self.cell)
         img[self.n // 2 % m::m] = img[:, self.n // 2 % m::m] = 225
@@ -166,7 +183,7 @@ class HazardMap:
             i, j = int(round(x / self.cell)) + self.n // 2, int(round(y / self.cell)) + self.n // 2
             if 0 <= i < self.n and 0 <= j < self.n:
                 img[i, j] = 120
-        img[self.ever[CRATER]], img[self.ever[ROCK]] = (255, 120, 0), (0, 0, 230)
+        img[self.ever[CRATER]], img[self.ever[HOLE]], img[self.ever[ROCK]] = (255, 120, 0), (200, 0, 160), (0, 0, 230)
         i, j = np.nonzero((img != 255).any(2) & (img != 225).any(2))
         a, b, c, d = (max(i.min() - m, 0), i.max() + m, max(j.min() - m, 0), j.max() + m) if len(i) else (0, self.n, 0, self.n)
         return cv2.resize(img[a:b, c:d][::-1, ::-1], None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)

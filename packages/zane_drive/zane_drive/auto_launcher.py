@@ -1,6 +1,6 @@
 """Boot-time launcher (operator 2026-12-18): the Pi idles until the STM32 reports AUTO, then starts the run.
 
-Idle: listens on the UART (read only) for the STM32's status/event frames. Light: no ROS, no lidar.
+Idle: listens on the UART (read only) for the STM32's status/event frames and shows every line to the dashboard (stm_link.show). Light: no ROS, no lidar.
 CH6 at AUTO for auto_confirm_s -> start `ros2 launch zane_bringup run.launch.py <run_args>` (the simple lidar run
 through the STM32, motors enabled, bag recorded). The run's stm_bridge then owns the UART.
 Running: watches /stm/mode from the bridge. Out of AUTO for stop_after_s (or the run dies) -> stop the whole run,
@@ -52,7 +52,10 @@ def wait_for_auto():
         try:
             with serial.Serial(PORT, 115200, timeout=0.2) as ser:
                 while True:
-                    msg = stm_link.parse(ser.readline())
+                    line = ser.readline()
+                    msg = stm_link.parse(line)
+                    if msg is not None:
+                        stm_link.show(line)
                     if msg is None or msg[0] not in ('M', 'E'):
                         continue
                     if msg[1]['mode'] == 'A':

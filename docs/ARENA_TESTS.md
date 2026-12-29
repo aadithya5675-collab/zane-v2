@@ -80,9 +80,7 @@ Set values also copies the program itself, so the rover always runs what is on t
 
    Live picture: `http://<pi ip>:8080/`. Bare sand must stay free of marks. Then put a stone 1 m ahead: it must be marked, at about the right distance. Then dig a hole for test 5: the same. The new mount (28 December) looks 10 degrees down, lens 22.5 cm above the ground. Measure the angle once it is screwed on (`bench/cam_laser_calib.py`): 2 degrees wrong are fine, 4 are not. It goes into `~/.zane/cam_tune.json` as `pitch_deg`.
    If bare sand shows holes, leave test 5 out.
-8. **How the board sits in the rover, for the tilt** (once, `zane-run` stopped, nothing moves): `python3 ~/zane-v2/bench/tilt_check.py` on a level floor, again with 3 to 5 cm under both front wheels, again under both left wheels.
-   It prints the two settings for `packages/zane_drive/config/stm.yaml`. The dashboard does the first part: All values, Roll filter, Read the level; the direction (145.8) is already in. Every run records the tilt. `level:=true` after the way takes the lidar's echoes of the sand out with it; it is off, and in the simulator it made no difference.
-9. **Processor check** after the first run with the camera: `vcgencmd get_throttled` must say `0x0`. Tests 3 to 5 measure the way with the camera too (fusion), and that has never run on the Pi. If it says something else, add `fusion:=false` after the way.
+8. **Processor check** after the first run with the camera: `vcgencmd get_throttled` must say `0x0`. Tests 3 to 5 measure the way with the camera too (fusion), and that has never run on the Pi. If it says something else, add `fusion:=false` after the way.
 
 What can be added after the way: `fusion:=`, `craters:=`, `lidar_mode:=`, `escape:=`. Power, camera speed and memory (`min_us:=`, `camera_speed:=`, `memory:=`) do nothing in these tests: they come from `packages/zane_drive/config/forward_avoid_arena.yaml`.
 
@@ -163,7 +161,6 @@ Then copy the recordings before the battery goes. Every run is in `~/bags/run_<d
   there with craters on too.
 - It ends about 45 cm from the start in good light, 50 cm in the sun (typical).
 - What was still touched stood behind the rover while it backed up to dig, or beside it in the turn before that. Keep 2 m free beyond the dig point and 1 m round it where you can.
-- `level:=true`: no difference in good light, position 15 cm worse in the sun. That is why it is off.
 
 The new way, 10 minutes, 9 x 5 m as in the new rulebook, **walls the lidar can see** (glass: see "Glass walls" above, far worse), 3 rocks and 3 craters, craters on (test 5), gyro creeping 0.3 deg a minute, 12 arenas it was not tried on before:
 

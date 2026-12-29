@@ -93,6 +93,8 @@ def moved_by_scan(prev, now, min_change):
     same beam order) above min_change m. None if too few beams to judge (sun-blind)."""
     import numpy as np
     prev, now = np.asarray(prev, float), np.asarray(now, float)
+    if prev.shape != now.shape:       # blinded by the sun the lidar sends scans of changing length (run 2026-12-29 13:32: it crashed here)
+        return None
     ok = np.isfinite(prev) & np.isfinite(now) & (prev > 0.05) & (now > 0.05)
     if ok.sum() < 20:
         return None

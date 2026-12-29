@@ -11,3 +11,4 @@ train/out/
 train/hf_cache/
 bench/dashboard_state.json
 bench/dashboard.log
+*.session

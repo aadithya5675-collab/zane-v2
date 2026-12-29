@@ -4,7 +4,7 @@ ASCII lines: '$' Pi -> STM32, '#' STM32 -> Pi, comma fields, '*', two hex digits
 char and '*'. The receiver's CH6 sets the mode on the STM32 (~1000 O off, ~1500 M manual, ~2000 A auto); Pi commands only act in A.
 """
 
-import math
+import os
 
 # Forward pulse offset per m/s. shortcut: nominal, 178 us = 0.15 m/s (the cruise the operator set); the real speed at
 # 178 us is not measured yet. It only converts units between nodes: the effort sent is what the planner chose in us.
@@ -47,6 +47,11 @@ def servos(seq, tilt_us, lift_us):
     return frame(f'V,{int(seq)},{int(tilt_us)},{int(lift_us)}')
 
 
+def reset_gyro(seq):
+    """The gyro counts from 0 again and measures its bias at the next second standing still (operator 2026-12-29). BUSY while the Pi drives."""
+    return frame(f'Z,{int(seq)}')
+
+
 def gains(seq, kp_head, kff, kp, ki, i_max, w_max):
     return frame(f'K,{int(seq)},' + ','.join(f'{float(v):.4g}' for v in (kp_head, kff, kp, ki, i_max, w_max)))
 
@@ -56,11 +61,11 @@ STATUS_FIELDS = ('ms', 'mode', 'rx', 'failsafe', 'right_us', 'left_us', 'tilt_us
 
 def parse(line):
     """'#A,seq,result*XX' -> ('A', {'seq', 'result'}) ; '#M,...*XX' -> ('M', status dict) ;
-    '#R,ms,ch1..ch6*XX' -> ('R', {'ms', 'ch': [6 x us], 0 = receiver lost}) ;
+    '#R,ms,ch1..ch14*XX' -> ('R', {'ms', 'ch': [14 x us], 0 = receiver lost}) ;
     '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ;
     '#D,id,result,turned_mrad*XX' -> ('D', {'id', 'result' OK|TIMEOUT|ABORT, 'turned' rad}) ;
-    '#X,id,result,tilt_us,lift_us*XX' -> ('X', {'id', 'result' OK|ABORT, 'tilt_us', 'lift_us'}) ;
-    '#G,ms,nose_up_mrad,left_up_mrad*XX' -> ('G', {'ms', 'tilt': (rad, rad)}) ; else None."""
+    '#X,id,result,tilt_us,lift_us*XX' -> ('X', {'id', 'result' OK|ABORT|JUMP, 'tilt_us', 'lift_us'}) ;
+    '#S,ms=..,mode=..,...*XX' -> ('S', 'ms=..,mode=..,...'): once a second everything the board measures ; else None."""
     if isinstance(line, bytes):
         line = line.decode('ascii', 'replace')
     line = line.strip()
@@ -79,9 +84,9 @@ def parse(line):
             return 'X', {'id': int(f[1]), 'result': f[2], 'tilt_us': int(f[3]), 'lift_us': int(f[4])}
         if f[0] == 'E' and len(f) == 3 and f[2] in ('O', 'M', 'A'):
             return 'E', {'ms': int(f[1]), 'mode': f[2]}
-        if f[0] == 'G' and len(f) == 4:
-            return 'G', {'ms': int(f[1]), 'tilt': (int(f[2]) / 1000.0, int(f[3]) / 1000.0)}
-        if f[0] == 'R' and len(f) == 8:
+        if f[0] == 'S' and len(f) > 2:
+            return 'S', body[2:]
+        if f[0] == 'R' and len(f) >= 8:
             return 'R', {'ms': int(f[1]), 'ch': [int(x) for x in f[2:]]}
         if f[0] == 'M' and len(f) == 11:
             d = dict(zip(STATUS_FIELDS, f[1:]))
@@ -99,12 +104,20 @@ def parse(line):
     return None
 
 
-def rover_tilt(board, zero_deg, x_axis_deg):
-    """(nose up, left side up) of the rover, rad, from the same of the MPU board: zero_deg = what the board says on a level floor, x_axis_deg = where
-    its x axis points, + left of straight ahead (bench/tilt_check.py measures both)."""
-    a, b = (v - math.radians(z) for v, z in zip(board, zero_deg))
-    c, s = math.cos(math.radians(x_axis_deg)), math.sin(math.radians(x_axis_deg))
-    return c * a - s * b, s * a + c * b
+SHOWN = '/dev/shm/zane_stm.log'
+
+
+def show(line, _file=[]):
+    """Every line from the STM32 into SHOWN, in memory only: the dashboard's serial monitor follows it, while the rover waits and while it drives. It starts
+    again at 300 kB. Never in the way of the link."""
+    try:
+        if not _file:
+            _file.append(open(SHOWN, 'ab', buffering=0))          # append: the launcher and the run's bridge take turns
+        if os.fstat(_file[0].fileno()).st_size > 300_000:
+            _file[0].truncate(0)
+        _file[0].write(line)
+    except OSError:
+        pass
 
 
 def twist_to_cmd(v, w, pivot_us, max_drive_us, min_drive_us, pivot_min_w=1e-3, allow_reverse=False):

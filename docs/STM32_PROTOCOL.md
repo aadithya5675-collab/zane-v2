@@ -5,6 +5,7 @@ correction). Pi side: `packages/zane_drive/zane_drive/stm_bridge.py` + `stm_link
 
 ## Who commands what
 The **transmitter is the commander**: CH6 (3-position switch) on the FlySky receiver picks the mode on the STM32.
+Which channel does what, reversed or not, the dead bands and what each place of the switch means are set in the dashboard, page Transmitter (2026-12-29); the table shows them as set at first.
 
 | CH6 | Mode | Drive | Tilt / lift servos | Pi commands |
 |---|---|---|---|---|
@@ -17,7 +18,7 @@ AUTO 50 ms. Entering AUTO: drive waits for a stop frame from the Pi; tilt and li
 Pi silent for 300 ms in AUTO → drive neutral (servos held, so a lifted load does not drop) until the Pi sends a stop.
 **Set the transmitter failsafe** (FS-i6: System setup → Failsafe) with CH6 at OFF: the FS-iA6B keeps sending its last
 channels when the transmitter is lost, so only the failsafe makes a lost link read as OFF.
-Channel numbers are constants at the top of the firmware (`CH_*`); change them there if the transmitter differs.
+The channels are in `src/sequences.h` (`CH_*`), which the dashboard makes. A key for dig or dump runs that routine in MANUAL while it is up and stops it when it is down.
 
 ## Pins (operator's wiring, state of 2026-12-28)
 i-BUS → PA3 (USART2 RX). Pi GPIO14 TX → PA10, GPIO15 RX ← PA9 (USART1, 115200). MPU6050 SCL PB6 / SDA PB7, AD0 GND (0x68).
@@ -31,24 +32,28 @@ Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
 | `$C,<seq>,S,0,0*XX` | stop |
 | `$C,<seq>,D,<effort_us>,<rate_mrad_s>*XX` | forward at effort_us (pulse offset), yaw rate (+ left); 0 = hold heading |
 | `$C,<seq>,P,<effort_us>,<±1000>*XX` | turn on the spot at effort_us, + = left |
-| `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release |
+| `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release; after a Pi failsafe refused until a stop came |
 | `$K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX` | yaw PID gains (sent by the bridge at start) |
 | `$T,<seq>,<id>,<effort_us>,<angle_mrad>*XX` | turn on the spot by angle (+ left) at effort_us; the STM32 measures it with its gyro, stops a little early for the coast, reports `#D`. Repeat the same id as keep-alive; a repeat after it finished re-sends the report; any `$C` cancels it |
+| `$Z,<seq>*XX` | gyro reset, in every mode: the direction in `#S` counts from 0 again and the bias is measured anew at the next second standing still. BUSY while the Pi drives. Also done at every change to AUTO. The yaw in `#M` counts on, the Pi goes by it |
 | `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32; its steps are in `src/sequences.h`, made by `bench/dashboard.py`. The poses and steps are set there (`bench/dashboard.json`). Lift: 900 µs = 0° excavate, 2 µs per degree up to `LIFT_TOP` (the highest place of the steps), never driven outside: for example 318° = 1536 µs; at power-on the lift must stand within half a turn of the middle of that. Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
 
 STM32 → Pi:
 
 | Frame | When | Fields |
 |---|---|---|
-| `#A,<seq>,<result>*XX` | every command | OK, NOTAUTO (switch not in AUTO), FAILSAFE (send a stop first), BAD (invalid) |
+| `#A,<seq>,<result>*XX` | every command | OK, NOTAUTO (switch not in AUTO), FAILSAFE (send a stop first), BUSY (not now), BAD (invalid) |
 | `#D,<id>,<result>,<turned_mrad>*XX` | when a turn ends (3 times) | OK (reached; angle measured 0.3 s after stopping, coast included), TIMEOUT (slower than 0.3 rad/s: stuck), ABORT (cancelled, mode change, Pi silent) |
-| `#X,<id>,<result>,<tilt_us>,<lift_us>*XX` | when a bucket routine ends (3 times) | OK or ABORT (cancelled, mode change, Pi silent); servos held at those pulses |
+| `#X,<id>,<result>,<tilt_us>,<lift_us>*XX` | when a bucket routine ends (3 times) | OK, ABORT (cancelled, mode change, Pi silent) or JUMP (finished without the lift: its encoder jumped and was still wrong at the end); servos held at those pulses |
 | `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
 
-`#R,<ms>,<ch1..ch6>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.
-`#G,<ms>,<nose_up_mrad>,<left_up_mrad>*XX` 20 Hz (2026-12-28): how far the board's x and y axis point above the horizontal, from the Madgwick filter. The bridge turns it
-into the rover's tilt (`tilt_zero_deg`, `tilt_x_axis_deg` in `stm.yaml`, measured with `bench/tilt_check.py`) on `/stm/tilt`; `level_scan` takes the lidar's echoes
-of the sand out with it (`level:=true`). `#L` 10 Hz: lift encoder, see the head of `main.cpp`. Corrupt frames are ignored without an ack.
+`#R,<ms>,<ch1..ch14>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.
+`#S,ms=..,mode=..,yaw=..,turn=..,nose=..,side=..,tilt=..,tiltdeg=..,lift=..,goal=..,raw=..,magnet=..,motor=..,jumps=..,stuck=..,right=..,left=..,rx=..,pi=..,enc_err=..,mpu_err=..,resets=..,bias=..*XX`
+once a second (2026-12-29): everything the board measures or commands, in degrees and us. `#L` 10 Hz: lift encoder, see the head of `main.cpp`. Corrupt frames are ignored without an ack.
+Every line goes to the dashboard's page Live (`/dev/shm/zane_stm.log` on the Pi, kept in memory only) and, while a run is on, into its bag (`/stm/serial`, `/stm/channels`).
+
+**Encoder jump** (2026-12-29, `src/lift.h`): two readings 10 ms apart that differ by more than 20 degrees (8 while the lift stands; `JUMP_DEG` in the dashboard) are the encoder, not the lift. The motor gets no signal at once.
+It goes on when the reading has jumped back for 50 ms. A dig or dump goes on meanwhile: its other steps (tilt, driving) run without the lift, it ends with JUMP, and the route goes on (operator 2026-12-30). In MANUAL the stick still moves the lift.
 
 ## Heading: Madgwick filter (operator 2026-12-17)
 Madgwick 6-axis IMU update in the firmware, β = 0.033, real measured dt, started level from the accelerometer, gyro

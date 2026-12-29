@@ -25,7 +25,7 @@ from launch_ros.substitutions import FindPackageShare
 sys.path.insert(0, os.path.dirname(__file__))
 from common import NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
-BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/map', '/camera/status', '/camera/motion', '/stm/yaw', '/stm/tilt', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/map', '/camera/status', '/camera/motion', '/stm/yaw', '/stm/serial', '/stm/channels', '/tof', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_yalio', '/odom_gyro', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
@@ -84,7 +84,8 @@ def generate_launch_description():
         DeclareLaunchArgument('fusion', default_value='false'),   # arena + camera: the camera measures the way driven too and gyro_odom uses it
         DeclareLaunchArgument('lidar', default_value='true'),     # false: drive by the camera alone (arena test 3)
         DeclareLaunchArgument('lidar_mode', default_value='Sensitivity'),   # bench/lidar_modes.py shows which one sees most in the light of the day
-        DeclareLaunchArgument('level', default_value='false'),    # true: echoes of the sand out of the scan by the STM32's tilt (bench/tilt_check.py first)
+        DeclareLaunchArgument('tof', default_value='false'),      # true: the two VL53L0X at the front look for craters (zane_drive/tof.py; only with camera:=true)
+        DeclareLaunchArgument('luna', default_value='false'),     # true: the TF-Luna too
         # field tuning (~/.zane/run_args), defaults = forward_avoid.yaml; detector thresholds are in ~/.zane/cam_tune.json
         DeclareLaunchArgument('camera_speed', default_value='0.25'),   # m/s cap while the camera is on (floor figure 0.00197 m/s per us)
         DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx')),
@@ -103,8 +104,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_yaw', default_value='-1.971'),  # -112.9 deg, right and front wall 2026-12-28 (after the rebuild)
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py', {'imu': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'pi'"]),
-                                                  'lidar_mode': LaunchConfiguration('lidar_mode'), 'lidar': LaunchConfiguration('lidar'),
-                                                  'level': LaunchConfiguration('level')}),
+                                                  'lidar_mode': LaunchConfiguration('lidar_mode'), 'lidar': LaunchConfiguration('lidar')}),
         inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors'),
                                                 'drive': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'gpio'"])}),
         Node(package='zane_viz', executable='map_view', name='map_view', prefix=f'taskset -c {NAV_CPUS}',
@@ -116,6 +116,7 @@ def generate_launch_description():
             parameters=[PathJoinSubstitution([FindPackageShare('zane_drive'), 'config', 'forward_avoid_arena.yaml']),
                         {'session': session, 'model': ParameterValue(LaunchConfiguration('camera_model'), value_type=str),
                          'crater_act': ParameterValue(LaunchConfiguration('craters'), value_type=bool),
+                         'tof': ParameterValue(LaunchConfiguration('tof'), value_type=bool), 'luna': ParameterValue(LaunchConfiguration('luna'), value_type=bool),
                          'fusion': ParameterValue(LaunchConfiguration('fusion'), value_type=bool)}],
             prefix='taskset -c 1,2,3',   # still 2 threads; core 1 is free beside the lidar chain (which has RT priority)
             remappings=[('odom_yalio', PythonExpression(["'odom_gyro' if '", LaunchConfiguration('arena'), "' == 'true' else 'odom_yalio'"]))],

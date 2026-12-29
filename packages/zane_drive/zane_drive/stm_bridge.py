@@ -9,12 +9,13 @@ sends an event at once; on AUTO the Pi takes over. This node only matters in AUT
      gyro at pivot_us and reports done; /turn_done (Float32MultiArray [asked, turned, ok 1/0]) is published then.
      While a turn runs, /cmd_vel is ignored (the turn's own frame is the keep-alive).
   /bucket_cmd (String EXCAVATE | DUMP) -> the bucket routine on the STM32 (operator 2026-12-22: its servo moves and
-     drive run there); /bucket_done (String '<routine> OK|ABORT|NOREPORT') when it ends. While it runs, /cmd_vel and
+     drive run there); /bucket_done (String '<routine> OK|ABORT|JUMP|NOREPORT') when it ends (JUMP: done without the lift, its encoder jumped). While it runs, /cmd_vel and
      /servo_cmd wait; afterwards the servos are held where the routine left them (until the next /servo_cmd).
   Outside AUTO, or before the STM32 has armed, it sends stop frames.
 From the STM32: acks (each command executed or refused: OK / NOTAUTO / FAILSAFE / BAD) and a 10 Hz status ->
-  /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /stm/tilt (Float32MultiArray [nose up, left side up] rad, 20 Hz, for level_scan), /esc/pulse_us (Int32MultiArray [right, left]),
-  /stm/channels (Int32MultiArray, receiver CH1-6 in us, 0 = lost), logs.
+  /stm/mode (String O/M/A), /stm/yaw (Float32 rad), /esc/pulse_us (Int32MultiArray [right, left]),
+  /stm/serial (String 'ms=..,mode=..,yaw=..,...', once a second everything the STM32 measures, operator 2026-12-29),
+  /stm/channels (Int32MultiArray, receiver CH1-14 in us, 0 = lost), logs. Every line also goes to stm_link.SHOWN for the dashboard.
 enabled=false (motors:=false): only stop frames, so nothing moves whatever the switch says.
 """
 import threading
@@ -34,7 +35,7 @@ class StmBridge(Node):
         super().__init__('stm_bridge')
         p = {'enabled': False, 'port': '/dev/ttyAMA0', 'baud': 115200, 'send_hz': 20.0, 'cmd_timeout_s': 0.5,
              'pivot_us': 236, 'max_drive_us': 300, 'min_drive_us': 60, 'pivot_min_w': 0.3, 'allow_reverse': False,
-             'require_gyro_cal': True, 'tilt_zero_deg': [0.0, 0.0], 'tilt_x_axis_deg': 0.0,
+             'require_gyro_cal': True, 'bucket_wait_s': 60.0,
              'kp_head': 2.0, 'kff_rate': 75.0, 'kp_rate': 45.0, 'ki_rate': 25.0, 'i_max': 120.0, 'w_max': 1.2}
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -55,7 +56,7 @@ class StmBridge(Node):
         self.last_event = None
         self.mode_pub = self.create_publisher(String, 'stm/mode', 10)
         self.yaw_pub = self.create_publisher(Float32, 'stm/yaw', 10)
-        self.tilt_pub = self.create_publisher(Float32MultiArray, 'stm/tilt', 10)
+        self.serial_pub = self.create_publisher(String, 'stm/serial', 10)
         self.pulse_pub = self.create_publisher(Int32MultiArray, 'esc/pulse_us', 10)
         self.ch_pub = self.create_publisher(Int32MultiArray, 'stm/channels', 10)
         self.create_subscription(Twist, 'cmd_vel', self._on_cmd, 10)
@@ -148,7 +149,7 @@ class StmBridge(Node):
             if st is not None and st['mode'] != 'A':
                 with self.lock:
                     self._bucket_over('ABORT')      # left AUTO: the STM32 aborted it
-            elif time.monotonic() - bucket['t'] > 60.0:   # excavate ~14 s, dump ~10.5 s
+            elif time.monotonic() - bucket['t'] > c['bucket_wait_s']:
                 with self.lock:
                     self._bucket_over('NOREPORT')   # no report at all: give up, stop below
                 self.get_logger().warn(f"bucket {bucket['id']}: no report from the STM32, stopping")
@@ -200,6 +201,7 @@ class StmBridge(Node):
             msg = stm_link.parse(line) if line else None
             if msg is None:
                 continue
+            stm_link.show(line)
             kind, d = msg
             if kind == 'D':
                 with self.lock:
@@ -222,8 +224,8 @@ class StmBridge(Node):
                     self.last_event = d['mode']
                 self.mode_pub.publish(String(data=d['mode']))
                 continue
-            if kind == 'G':
-                self.tilt_pub.publish(Float32MultiArray(data=stm_link.rover_tilt(d['tilt'], self.cfg['tilt_zero_deg'], self.cfg['tilt_x_axis_deg'])))
+            if kind == 'S':
+                self.serial_pub.publish(String(data=d))
                 continue
             if kind == 'R':
                 self.ch_pub.publish(Int32MultiArray(data=d['ch']))

@@ -19,7 +19,7 @@ using std::max;
 static const int SERVO_MIN = 500, SERVO_MAX = 2500;
 template<class T> T constrain(T v, T a, T b) { return v < a ? a : (v > b ? b : v); }
 uint32_t fake_ms = 0; uint32_t millis() { return fake_ms; }
-int out_tilt = 0, out_lift = 0, pi_tilt = 0, pi_lift = 0; char pi_drive = 'S'; bool holding = false; float i_term = 0;
+int out_tilt = 0, out_lift = 0, pi_tilt = 0, pi_lift = 0; char pi_drive = 'S'; bool holding = false; float i_term = 0; struct { bool lost = false; } lift_ctl;
 float last_r = 0; char sent[64] = "";
 void write_esc(float r, float) { last_r = r; }
 float steer_pid(float, bool, float, float) { return 0.0f; }
@@ -32,9 +32,9 @@ int main() {
     start_bucket(7, r);
     int last_seg = -1;
     printf("== %c\n", r);
-    while (bucket_active && fake_ms < 100000) {
+    while (bucket_active && fake_ms < 4000000) {
       run_bucket(0.005f, fake_ms);
-      if (pi_tilt < SERVO_MIN || pi_tilt > SERVO_MAX || pi_lift < SERVO_MIN || pi_lift > SERVO_MAX) bad++;
+      if (pi_tilt < SERVO_MIN || pi_tilt > SERVO_MAX || pi_lift < 900 || pi_lift > 900 + 2 * (LIFT_TOP - LIFT_LOW)) bad++;
       if (bseg_i != last_seg && bucket_active) {
         printf("  t=%6.2f s: tilt %d lift %d drive %+.0f\n", (fake_ms - 1000) / 1000.0, pi_tilt, pi_lift, last_r);
         last_seg = bseg_i;

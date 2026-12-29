@@ -15,6 +15,8 @@ points are only ADDED to the lidar points before its unchanged decide().
   map       only with the network fine-tuned for it (train/ft_craters.py, 2026-12-23; its file says so): zane_drive/hazard_map.py reads
             the craters off the depth, lays them on the ground and votes over the frames. The list of craters and rocks goes to
             /camera/map (String, JSON) and with a picture into the run's folder (map.json, map.png)
+  tof       tof.py (tof:=true, luna:=true): a hole one of the distance sensors looks into goes on that map too, sized by the camera if it sees a crater there, and
+            counts whatever crater_act says. With crater_act false only those do: the ToF decides, the camera gives the size (as in zane v1)
   memory    hazard points moved into the yalio odometry frame with the pose AT CAPTURE TIME (a 1 s old frame is 0.35 m
             behind at cruise), kept rock_ttl / crater_ttl s, and while within keep_near_m of the rover
 Publishes at 10 Hz:
@@ -43,9 +45,9 @@ import numpy as np  # noqa: E402
 import rclpy  # noqa: E402
 from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
-from std_msgs.msg import Float32, Float32MultiArray, Float64MultiArray, String  # noqa: E402
+from std_msgs.msg import Float32, Float32MultiArray, Float64MultiArray, Int32MultiArray, String  # noqa: E402
 
-from zane_drive import cam_detect, hazard_map, parallax  # noqa: E402
+from zane_drive import cam_detect, hazard_map, parallax, tof  # noqa: E402
 from zane_drive.cam_odom import CamOdom, half  # noqa: E402
 from zane_drive.gyro_odom import add_yaw, heading_at  # noqa: E402
 
@@ -93,6 +95,7 @@ class CameraHazards(Node):
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
              'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'front_ttl': 1.5, 'blocked_max_s': 3.0,
              'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True,
+             'tof': False, 'luna': False, 'tof_drop_cm': 7.0, 'luna_drop_cm': 20.0,        # the distance sensors at the front; so much longer than flat sand is a hole
              'fusion': False,                                  # measure the way driven too (cam_odom.py), for gyro_odom
              'own_tilt': False, 'map_ttl': 60.0,              # only with the fine-tuned model and a level camera: tilt read from every picture (at 13 deg down a wall 1.1 m ahead came out at 3 m); s a crater or rock stays
              'pair_m': 0.22, 'bare_votes': [0.3, 0.25, 0.15, 0.05, 0.0], 'bare_side': 0.62, 'pit_sure': 0.035}          # what bare ground takes off the map, by distance (hazard_map.BARE) and to the side
@@ -166,6 +169,14 @@ class CameraHazards(Node):
             self.create_subscription(Float32, 'stm/yaw', lambda m: add_yaw(self.yaw, time.time(), float(m.data)), 20)
             self.motion_pub = self.create_publisher(Float64MultiArray, 'camera/motion', 10)
             threading.Thread(target=self._measure, daemon=True).start()
+        names = ['left', 'right'] * c['tof'] + ['luna'] * c['luna']
+        self.drive, self.tof = (0.0, 0, 0), None                 # when they changed to this, how much forward right and left, us
+        if names and self.map is not None:
+            self.beams = {n: tof.Beam(tof.BEAMS[n][2], c['luna_drop_cm' if n == 'luna' else 'tof_drop_cm']) for n in names}
+            self.create_subscription(Int32MultiArray, 'esc/pulse_us', self._on_pulses, 10)
+            self.tof_pub = self.create_publisher(Float32MultiArray, 'tof', 10)
+            self.tof = tof.Reader(names, self._on_tof, self.get_logger().warn)
+            self.tof.start()
         if c['overlay_port']:
             threading.Thread(target=self._serve, daemon=True).start()
         self.get_logger().info(f"camera_hazards: {os.path.basename(c['model'])} {c['width']}x{c['height']}, "
@@ -177,6 +188,21 @@ class CameraHazards(Node):
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
         with self.lock:
             self.odom.append((t, m.pose.pose.position.x, m.pose.pose.position.y, yaw))
+
+    def _on_pulses(self, m):
+        now = 1500 - m.data[0], 1500 - m.data[1]
+        if now != self.drive[1:]:
+            self.drive = (time.time(), *now)
+
+    def _on_tof(self, name, cm):
+        """Every reading of a distance sensor (tof.py's thread)."""
+        since, right, left = self.drive
+        beam, pose = self.beams[name], self._pose_at(time.time())
+        if beam.add(cm, min(right, left) > 20, right == left == 0 and time.time() - since > 0.5) and pose is not None:
+            with self.lock:
+                sized = self.map.hole(time.time(), pose, tof.BEAMS[name][:2])
+            self.get_logger().warn(f"tof: hole ahead: {name} reads {'no echo' if cm is None else f'{cm:.0f} cm'}, flat sand {beam.flat:.0f} cm; "
+                                   + ('as big as the camera sees it' if sized else '40 cm assumed'))
 
     def _pose_at(self, t):
         """Odometry pose interpolated at time t (yaw unwrapped between the two samples); None if not covered."""
@@ -427,9 +453,12 @@ class CameraHazards(Node):
             allp, craters = (np.array(q, np.float64).reshape(-1, 2) * c['cell_m'] for q in (act, sus))
             if self.map is not None:                       # rocks: the memory above shows them sooner, the map longer and whole
                 craters, rocks = (self.map.points(kind, now, c['map_ttl'], od and od[1:3], c['keep_near_m']) for kind in (hazard_map.CRATER, hazard_map.ROCK))
-                allp = np.vstack((allp, rocks, craters) if c['crater_act'] else (allp, rocks))
+                holes = self.map.points(hazard_map.HOLE, now, c['map_ttl'], od and od[1:3], c['keep_near_m'])
+                allp, craters = np.vstack((allp, rocks, holes, craters) if c['crater_act'] else (allp, rocks, holes)), np.vstack((craters, holes))
         self.crater_pub.publish(Float32MultiArray(data=craters.astype(np.float32).ravel().tolist()))
         self.pub.publish(Float32MultiArray(data=allp.astype(np.float32).ravel().tolist()))
+        if self.tof is not None:
+            self.tof_pub.publish(Float32MultiArray(data=[float(self.tof.now[n]) for n in tof.BEAMS]))        # left, right, luna in cm; 0 switched off, -1 no echo, -2 does not answer
         since = now - self.last_valid if self.last_valid else -1.0
         self.status_pub.publish(String(data=f'{self.state} {since:.2f} {self.reason}'))
 

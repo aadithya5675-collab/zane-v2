@@ -5,13 +5,14 @@
 #include <initializer_list>
 #include <stdio.h>
 #include "../src/lift.h"
-struct Sim {   // motor with 0.1 s lag, encoder at 50 Hz, control at 200 Hz
-  Lift l; double deg, v = 0; int wire; double full, lo = -1e9, hi = 1e9; uint32_t t = 0; double enc; int us = 0; bool ok = true; double lag = 100; int dead = 0, zone = 0;   // ms, us
+struct Sim {   // motor with 0.1 s lag, encoder at 100 Hz, control at 200 Hz
+  Lift l; double deg, v = 0; int wire; double full, lo = -1e9, hi = 1e9; uint32_t t = 0; double enc; int us = 0, every = 10; bool ok = true; double lag = 100; int dead = 0, zone = 0;   // ms, us
+  double off = 0;                                                                                // the encoder says this much too much
   int q[16] = {};
   Sim(double d, int w, double f) : deg(d), wire(w), full(f), enc(d) { l.top = 450; l.low = 0; l.mid = (float)d; }
   void run(int cmd, double s) {
     for (int i = 0; i < s * 200; i++, t += 5) {
-      if (t % 20 == 0) enc = fmod(fmod(deg, 360) + 360, 360);
+      if (t % every == 0) enc = fmod(fmod(deg + off, 360) + 360, 360);
       us = l.step(cmd, (float)enc, ok, t);
       q[t / 5 % 16] = us; int us_d = q[(t / 5 + 16 - dead / 5) % 16];
       double u = us_d ? us_d - 1500 : 0;
@@ -24,7 +25,8 @@ struct Sim {   // motor with 0.1 s lag, encoder at 50 Hz, control at 200 Hz
 };
 int main() {
   for (int wire : {1}) for (double full : {60., 200., 600., 750., 900.}) for (double lag : {50., 100., 150.}) for (int cmd : {1000, 1250, 1794, 1950, 2000}) {
-    Sim s(286, wire, full); s.lag = lag; s.run(cmd, 25);
+    Sim s(286, wire, full); s.lag = lag; s.every = 20; s.run(cmd, 25);
+    assert(s.l.jumps == 0);                                                                         // fast is not a jump
     if (s.err(cmd) > 5 || s.us != 1500) { printf("wire %d full %.0f lag %.0f cmd %d err %.1f us %d\n", wire, full, lag, cmd, s.err(cmd), s.us); return 1; }
   }
   { Sim s(350, 1, 200); s.l.mid = -10; s.run(1050, 5); assert(fabs(s.deg - 435) < 5); }                 // through zero, short way
@@ -44,15 +46,44 @@ int main() {
     if (hi - lo > 0.5 || s.err(1000) > 5 || s.l.fault) { printf("shakes: dead %d full %.0f swing %.1f err %.1f\n", dead, full, hi - lo, s.err(1000)); return 1; } }
   for (double at : {-2., 2., 275., 434.}) {                                                        // switched on in a pose: right turn, no move
     Sim s(at, 1, 750); s.lag = 70; s.run(0, 0.5); s.run(900 + (int)(fmax(at, 0) * 2), 2); assert(fabs(s.deg - at) < 5); }
-  for (double at = LIFT_TOP / 2 - 179; at <= LIFT_TOP / 2 + 179; at += 1) {                                                       // started anywhere in the travel: the right turn
+  for (double at = (LIFT_TOP + LIFT_LOW) / 2 - 179; at <= (LIFT_TOP + LIFT_LOW) / 2 + 179; at += 1) {                                                       // started anywhere in the travel: the right turn
     Sim s(at, 1, 750); s.l = Lift(); s.run(0, 0.1); assert(fabs(s.l.pos - at) < 0.6); }
-  const double T = LIFT_TOP; const int C = 900 + 2 * LIFT_TOP;
-  for (double at : {T, T + 0.7, T + 3, 0., -0.7, -3., T / 2}) for (double full : {200., 750., 900.}) {       // never driven past an end
-    Sim s(at, 1, full); s.l = Lift(); s.lag = 70; double hi = -1e9, lo = 1e9;
-    for (int cmd : {1800, C, 900, 2000, 1400, 900, 1800, 901, C}) for (int i = 0; i < 600; i++) { s.run(cmd, 0.005); hi = fmax(hi, s.deg); lo = fmin(lo, s.deg); }
+  for (double j : {30., -45., 100., 179.}) for (double go : {0., 0.25}) {                          // the encoder jumps while the lift stands, or on its way up,
+    Sim s(286, 1, 750); s.lag = 70; s.run(1472, 2); assert(s.us == 1500);                          // and stays wrong: no signal at once and for good
+    if (go) { s.run(1800, go); assert(s.us > 1500); }
+    s.off = j; s.run(1800, 0.02); assert(s.us == 0 && s.l.jumped && !s.l.lost);
+    double at = s.deg; for (int i = 0; i < 600; i++) { s.run(i / 100 % 2 ? 900 : 1800, 0.005); assert(s.us == 0); }
+    assert(s.l.lost && s.l.jumps == 1 && fabs(s.deg - at) < (go ? 60 : 1));
+    s.l.trust(); assert(!s.l.jumped && fabs(remainder(s.l.pos - s.deg - j, 360)) < 1);               // OFF or MANUAL: its word counts again
+    s.off = 0; s.l.trust(); s.run(0, 0.02); s.l.trust(); s.run(1400, 4); assert(s.err(1400) < 5); }
+  for (double j : {30., 120., -170.}) for (double go : {0., 0.25}) for (double secs : {0.02, 0.4}) {  // one wrong reading, or some: a short stop, then on to the goal
+    Sim s(200, 1, 750); s.lag = 70; s.run(1300, 2); if (go) s.run(1800, go);
+    s.off = j; s.run(1800, secs); assert(s.us == 0); s.off = 0; s.run(1800, 3); assert(s.us == 1500 && s.err(1800) < 5 && s.l.jumps == 1 && !s.l.jumped); }
+  { Lift l; l.top = 450; l.low = 0; l.mid = 100; float a = 100; uint32_t t = 1000;                  // 24 deg in one reading where it does 6: stays 18 wrong, so no signal
+    for (int i = 0; i < 20; i++, t += 10) assert(l.step(1800, a += 6, true, t) > 1500);
+    a += 24; for (int i = 0; i < 110; i++, t += 10) assert(l.step(1800, a, true, t) == 0);
+    assert(l.lost && l.jumps == 1); }
+  { Lift l; l.top = 450; l.low = 0; l.mid = 100; float a = 100; uint32_t t = 1000;                  // jumped, and then the lift only stops: that is not the way back
+    for (int i = 0; i < 20; i++, t += 10) l.step(1800, a += 8, true, t);
+    a += 24; for (int i = 0; i < 220; i++, t += 5) { if (i == 2 || i == 4) a += 1; assert(l.step(1800, a, true, t) == 0); }
+    assert(l.lost && l.jumps == 1); }
+  { Lift l; l.top = 450; l.low = 0; l.mid = 100; float a = 100; uint32_t t = 1000;                  // the same, but the next reading is right again
+    for (int i = 0; i < 20; i++, t += 10) l.step(1800, a += 6, true, t);
+    assert(l.step(1800, a + 24, true, t) == 0); a += 10; for (int i = 0; i < 8; i++) l.step(1800, a, true, t += 10);
+    assert(!l.jumped && l.jumps == 1 && l.step(1800, a, true, t += 10) > 1500 && fabsf(l.pos - a) < 1); }
+  { Sim s(286, 1, 750); s.lag = 70; s.run(1472, 2); s.ok = false; s.run(1472, 0.2); s.off = 100; s.ok = true; s.run(1472, 0.02);       // it stood, one reading failed, the next is far off
+    assert(s.us == 0 && s.l.jumped); }
+  { Sim s(200, 1, 750); s.lag = 70; s.run(1300, 2); s.run(1800, 0.2); s.ok = false; s.run(1800, 0.2); s.ok = true; s.run(1800, 3);    // no reading for 0.2 s on its way: no jump
+    assert(s.l.jumps == 0 && s.err(1800) < 5); }
+  { Sim s(200, 1, 750); s.lag = 70; s.run(1300, 2); s.off = 60; s.run(1800, 0.02); s.ok = false; s.run(1800, 1.2); assert(s.l.lost && s.us == 0); }     // jumped, then gone
+  { Sim s(0, 1, 750); s.l.mid = 0; s.run(900, 1); for (int i = 0; i < 400; i++) { s.off = i % 3 - 1; s.run(900, 0.005); } assert(s.l.jumps == 0); }   // noise at 0/360
+  const double T = LIFT_TOP, L = LIFT_LOW; const double W = fmax(1, (T - L) / 273); const int C = 900 + 2 * (LIFT_TOP - LIFT_LOW);           // W: a longer way takes longer
+  for (double at : {T, T + 0.7, T + 3, L, L - 0.7, L - 3., (T + L) / 2}) for (double full : {200., 750., 900.}) {       // never driven past an end
+    Sim s(at, 1, full); s.l = Lift(); s.l.mid = (float)at; s.lag = 70; double hi = -1e9, lo = 1e9;
+    for (int cmd : {1800, C, 900, 2000, 1400, 900, 1800, 901, C}) for (int i = 0; i < 600 * W; i++) { s.run(cmd, 0.005); hi = fmax(hi, s.deg); lo = fmin(lo, s.deg); }
     printf("start %.1f full %.0f: %.1f to %.1f, ends %.1f\n", at, full, lo, hi, s.deg);
-    assert(hi < fmax(at, T) + 6 && lo > fmin(at, 0) - 6 && fabs(s.deg - T) < 6);
-    s.run(900, 4); assert(fabs(s.deg) < 6); }
+    assert(hi < fmax(at, T) + 6 && lo > fmin(at, L) - 6 && fabs(s.deg - T) < 6);
+    s.run(900, 4 * W); assert(fabs(s.deg - L) < 6); }
 #if LIFT_TOP == 344
   { Lift l; l.step(0, 4059 * 360.0f / 4096 - 141 * 360.0f / 4096, true, 5); assert(fabsf(l.pos - 344.4f) < 0.5f);    // recorded 2026-12-28: raw 141 = idle
     int down = l.step(900, 4059 * 360.0f / 4096 - 141 * 360.0f / 4096, true, 10); assert(down < 1500); }             // to excavate: down
@@ -65,6 +96,7 @@ int main() {
 #endif
   { bool free = false;                                                                             // MANUAL: the stick starts at the bottom, nothing moves
     assert(lift_by_stick(-500, free) == 0 && lift_by_stick(500, free) == 0 && !free);              // before it has been in the middle
-    assert(lift_by_stick(60, free) == 0 && free && lift_by_stick(500, free) == 250 && lift_by_stick(-500, free) == -250 && lift_by_stick(-99, free) == 0); }
+    assert(lift_by_stick(60, free) == 0 && free && lift_by_stick(500, free) == 250 && lift_by_stick(-500, free) == -250 && lift_by_stick(-99, free) == 0);
+    free = false; assert(lift_by_stick(300, free, 0) == 0 && lift_by_stick(0, free, 0) == 0 && free && lift_by_stick(1, free, 0, 1) == 1); }      // no dead band at all
   puts("lift ok");
 }

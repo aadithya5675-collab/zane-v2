@@ -65,7 +65,7 @@ class ForwardAvoid(Node):
                     'real_speed_scale': 1.0, 'arc_horizon_s': 1.0, 'arc_dt': 0.1,
                     'age_correct': True, 'memory': True, 'memory_age_s': 1.5, 'memory_range': 1.2,
                     'yaw_timeout_s': 0.5, 'mps_per_us': 0.35 / 178.0,
-                    'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'commit_s': 1.5,
+                    'turn_mode': 'continuous', 'turn_extra_deg': 5.0, 'turn_wait_s': 6.0, 'bucket_wait_s': 75.0, 'commit_s': 1.5,
                     'reverse_enabled': False, 'wedge_deg': 50.0, 'reverse_speed': 0.12, 'reverse_s': 0.4,
                     'reverse_turn_rate': 0.5, 'reverse_block_s': 1.5,
                     'escape': False, 'escape_speed': 0.12, 'escape_retry': False, 'escape_tight_deg': 70.0, 'route_narrow_m': 0.0, 'move_min_us': 80.0,
@@ -313,8 +313,9 @@ class ForwardAvoid(Node):
     def _on_bucket_done(self, m):
         if self.bucket_state != 'running':
             return
-        ok = m.data.split()[-1] == 'OK'
-        self.bucket_state = 'done' if ok else 'failed'
+        result = m.data.split()[-1]
+        ok = result == 'OK'
+        self.bucket_state = 'done' if ok or result == 'JUMP' else 'failed'      # JUMP: done without the lift, the route goes on (operator 2026-12-30)
         (self.get_logger().info if ok else self.get_logger().error)(f'route: bucket {m.data}')
 
     def _leg(self):
@@ -680,7 +681,7 @@ class ForwardAvoid(Node):
         self.pub.publish(Twist())
         self.last_v = 0.0
         steps = ('EXCAVATE', 'DUMP')
-        if self.bucket_state == 'failed' or (self.bucket_state == 'running' and now - self.bucket_t > 75.0):
+        if self.bucket_state == 'failed' or (self.bucket_state == 'running' and now - self.bucket_t > self.cfg['bucket_wait_s']):
             self.get_logger().error(f'sequence: {steps[self.seq_i]} did not finish, staying stopped')
             self.seq_i, self.bucket_state = len(steps), None
         elif self.bucket_state == 'done':
@@ -819,7 +820,7 @@ class ForwardAvoid(Node):
             self.last_v = 0.0
             act, turn_deg = self.actions.get(self.leg, (None, 0.0))
             if act is not None and self.bucket_state != 'done':
-                if self.bucket_state == 'failed' or (self.bucket_state == 'running' and now - self.bucket_t > 75.0):
+                if self.bucket_state == 'failed' or (self.bucket_state == 'running' and now - self.bucket_t > c['bucket_wait_s']):
                     self.goal_done = True                # don't drive on with the bucket in an unknown state
                     self.get_logger().error(f'route: stopped at waypoint {self.leg + 1}: {act} did not finish')
                     return

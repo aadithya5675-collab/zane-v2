@@ -300,7 +300,6 @@ def run(args):
     from zane_drive import forward_avoid as fa
     from zane_drive.forward_avoid import US_PER_MPS, ForwardAvoid
     from zane_drive.gyro_odom import GyroOdom
-    from zane_drive.level_scan import is_sand
     fa.save_speed = lambda *_: None                               # runs must not share a last speed
     os.environ['ROS_LOG_DIR'] = tempfile.gettempdir()
     params = dict(params, **({'route': "'" + route + "'"} if route else {}))
@@ -324,8 +323,6 @@ def run(args):
         x0, y0, th0, moving = x, y, th, False
         wob, tilt, drop = 0.0, 0.0, rng.uniform(*DROP)
         srng = np.random.default_rng(seed + 3 * 10 ** 6)
-        trng = np.random.default_rng(seed + 6 * 10 ** 6)
-        askew, leant = trng.normal(0, math.radians(LEVEL), 2), np.zeros(2)
         lean, sand = 0.0, dunes(srng) if WAVES[0] or os.environ.get('EYES') else None
         if os.environ.get('EYES'):                                # pictures instead of a model of the camera
             if os.environ['EYES'] == 'shape':                     # or the true shape of the sand
@@ -369,9 +366,6 @@ def run(args):
                 lean += -lean * DT / 0.5 + math.radians(PITCH_SD) * math.sqrt(2 * DT / 0.5) * srng.normal() if WAVES[0] else 0.0             # and to the side
             lying = np.add(stand(sand, x, y, th)[1:] if sand is not None else (tilt, 0.0), (wob, lean))         # uneven sand itself makes the slow part
             r = bad.echoes(clock.t, scan(obs, x, y, th + math.radians(bad.on('laser', clock.t)), *lying, rng, drop, sand))
-            if LEVEL:                                             # level_scan.py, by the tilt of the scan before this one, 0.5 deg of noise, up to about 1 deg wrong all the time
-                r = np.where(np.isfinite(r) & is_sand(np.where(np.isfinite(r), r, 0.0), BEAMS, *(leant + trng.normal(0, math.radians(0.5), 2) + askew), LZ), np.inf, r)
-                leant = np.array(lying)
             c, s = math.cos(th), math.sin(th)
             bx, by = c * (obs[:, 0] - x) + s * (obs[:, 1] - y), -s * (obs[:, 0] - x) + c * (obs[:, 1] - y)
             rf = np.where(np.isfinite(r), r, 99.0)
@@ -523,7 +517,6 @@ SUN, SUN_REACH, sun = int(os.environ.get('SUN', 0)), [float(v) for v in os.envir
 #   come back, walls from twice as far (yard, 17 December 2026: a trunk and a board at 1 m hardly, white shaded walls up to 7.5 m; per scan 25-150 echoes of 1080, none at all in 0-5 %)
 FUSE, MOUSE, MOUSE_LATE = int(os.environ.get('FUSE', 0)), [float(v) for v in os.environ.get('MOUSE', '0.03,0.06,0.01,0.2').split(',')], float(os.environ.get('MOUSE_LATE', 0.25))
 PITCH_SD = float(os.environ.get('PITCH_SD', 2.4))                 # deg, each of the fast and the slow part
-LEVEL = float(os.environ.get('LEVEL', 0.7))                       # echoes of the sand taken out by the STM32's tilt: deg its zero is off (SD); 0 = without that filter
 TRACE = bool(os.environ.get('TRACE'))
 GYRO = [float(v) for v in os.environ.get('GYRO', '0.005,1.7').split(',')]                  # SD of the gyro's scale and of its drift, deg/min (standing on 28 December: 0-0.4)
 OWN = int(os.environ.get('OWN', 0))                               # the camera sees its own pits and heaps (loop); it drives over them freely

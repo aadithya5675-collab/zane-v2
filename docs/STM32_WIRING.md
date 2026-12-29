@@ -15,7 +15,7 @@ Researched with Gemini (agy) 2026-12-16; the two datasheet URLs marked unverifie
 ## Pins that are already taken on the Black Pill — do not use
 PC13 (LED), PA0 (KEY button), PA11/PA12 (USB), PA13/PA14 (SWD), PH0/PH1 (25 MHz crystal), PC14/PC15 (32 kHz crystal), BOOT0.
 
-## Pin map
+## Pin map (first plan; the pins in use: "Wiring as built" at the end)
 
 | Function | STM32 pin | Peripheral | Goes to | Notes |
 |---|---|---|---|---|
@@ -70,3 +70,10 @@ not by STM32 PWM to the IBT-2 + pot.)
 | Tilt servo signal / lift signal | PB4 / PB5 (TIM3 CH1 / CH2; swapped 2026-12-25), tilt power from the servo BEC; lift = servo-type signal, 1500 us stop, run to the AS5600 angle (src/lift.h) |
 | STM32 5V / GND | 5 V buck OUT+ / OUT- |
 All grounds common. Modes and protocol: docs/STM32_PROTOCOL.md.
+
+## Distance sensors on the Pi (2026-12-29, not connected yet; test: `bench/tof_check.py` or the dashboard, page Sensors)
+| Sensor, wire | Pi pin |
+|---|---|
+| TF-Luna 1 (+5 V) / 2 (RXD) / 3 (TXD) / 4 (GND) | 2 (5 V) / 7 (GPIO4) / 29 (GPIO5) / 30 (GND); 5 and 6 open; `dtoverlay=uart2-pi5` -> `/dev/ttyAMA2` |
+| both VL53L0X VIN / GND / SDA / SCL | 1 (3.3 V, never 5 V) / 9 (GND) / 3 (GPIO2) / 5 (GPIO3); `dtparam=i2c_arm=on` |
+| VL53L0X XSHUT left / right | 11 (GPIO17) / 13 (GPIO27); GPIO1 open |

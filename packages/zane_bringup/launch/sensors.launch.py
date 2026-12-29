@@ -1,6 +1,5 @@
 """Lidar (+ self filter) and IMU (+ complementary filter).
 Topics: /scan_raw -> laser_filters -> /scan ; /imu/mpu6050 -> complementary filter -> /imu/data
-level:=true: /scan_raw -> level_scan (echoes of the sand out, by the STM32's tilt) -> /scan_level -> laser_filters. Only after bench/tilt_check.py on the rover
 imu:=pi (default) reads the MPU6050 on the Pi's I2C; imu:=stm leaves /imu/mpu6050 to stm_bridge (drive:=stm)."""
 import os
 import sys
@@ -31,13 +30,11 @@ def generate_launch_description():
         DeclareLaunchArgument('imu', default_value='pi'),
         DeclareLaunchArgument('lidar_mode', default_value='Sensitivity'),
         DeclareLaunchArgument('lidar', default_value='true'),   # false: /scan is empty for everything that drives, /scan_raw is still recorded
-        DeclareLaunchArgument('level', default_value='false'),
         lidar,
-        Node(package='zane_drive', executable='level_scan', name='level_scan', output='screen', prefix=RT_PREFIX, condition=LaunchConfigurationEquals('level', 'true')),
         Node(package='laser_filters', executable='scan_to_scan_filter_chain',
              parameters=[cfg('laser_filter.yaml'), {'filter1.params.upper_threshold': ParameterValue(
                  PythonExpression(["8.0 if '", LaunchConfiguration('lidar'), "' == 'true' else 0.151"]), value_type=float)}],
-             remappings=[('scan', PythonExpression(["'scan_level' if '", LaunchConfiguration('level'), "' == 'true' else 'scan_raw'"])), ('scan_filtered', 'scan')], prefix=RT_PREFIX),
+             remappings=[('scan', 'scan_raw'), ('scan_filtered', 'scan')], prefix=RT_PREFIX),
         Node(package='ros2_mpu6050', executable='ros2_mpu6050', name='mpu6050_sensor',
              parameters=[cfg('imu.yaml')], prefix=RT_PREFIX, condition=LaunchConfigurationEquals('imu', 'pi')),
         Node(package='imu_complementary_filter', executable='complementary_filter_node',

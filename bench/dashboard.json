@@ -1,12 +1,12 @@
 {
- "pi": "192.168.137.195",
+ "pi": "192.168.137.160",
  "run": {
   "mode": "route",
   "see": "all",
   "points": [
    {
     "x": 7.3,
-    "y": -1.25,
+    "y": -1.15,
     "do": "dig",
     "turn": 90
    },
@@ -27,26 +27,26 @@
  "poses": [
   {
    "name": "idle",
-   "tilt": 1930,
-   "lift": 314
+   "tilt": 2100,
+   "lift": -268
   },
   {
    "name": "dig start",
-   "tilt": 1973,
+   "tilt": 1560,
    "lift": 0
   },
   {
    "name": "dump end",
-   "tilt": 1046,
-   "lift": 251
+   "tilt": 965,
+   "lift": -273
   },
   {
    "name": "dump start",
-   "tilt": 1047,
-   "lift": 335
+   "tilt": 1090,
+   "lift": -202
   }
  ],
- "zero_raw": 3412,
+ "zero_raw": 1001,
  "move_deg_s": 60,
  "dig": "Dig",
  "dump": "Dump",
@@ -78,8 +78,8 @@
      "lift": "",
      "drive": -110,
      "s": 4,
-     "shake": 2,
-     "hz": 4
+     "shake": 0,
+     "hz": 0
     },
     {
      "what": "Scoop backward, shaking",
@@ -87,13 +87,22 @@
      "lift": "",
      "drive": -140,
      "s": 8,
-     "shake": 20,
-     "hz": 3
+     "shake": 0,
+     "hz": 0
     },
     {
      "what": "Back to idle",
-     "tilt": "idle",
+     "tilt": "",
      "lift": "idle",
+     "drive": 0,
+     "s": 3,
+     "shake": 0,
+     "hz": 0
+    },
+    {
+     "what": "back to idle",
+     "tilt": "idle",
+     "lift": "",
      "drive": 0,
      "s": 3,
      "shake": 0,
@@ -152,12 +161,50 @@
    ]
   }
  ],
+ "tx": {
+  "steer": {
+   "ch": 1,
+   "rev": false
+  },
+  "drive": {
+   "ch": 2,
+   "rev": false
+  },
+  "lift": {
+   "ch": 3,
+   "rev": false
+  },
+  "tilt": {
+   "ch": 5,
+   "rev": false
+  },
+  "mode": {
+   "ch": 6
+  },
+  "dig": {
+   "ch": 0
+  },
+  "dump": {
+   "ch": 0
+  },
+  "gyro": {
+   "ch": 0
+  },
+  "low": "O",
+  "mid": "M",
+  "high": "A"
+ },
  "set": {
   "det.pitch_deg": 9.6,
   "det.h": 0.225,
   "fw.TURN_LEAD_S": 0.06,
   "fw.MANUAL_SCALE": 0.6,
   "fw.MANUAL_W_MAX": 2,
-  "arg.level": true
+  "fw.STICK_DEAD": 5,
+  "fw.LIFT_DEAD": 100,
+  "fw.LIFT_SHARE": 0.5,
+  "fw.TILT_FROM": 1000,
+  "fw.TILT_TO": 2000,
+  "fw.JUMP_DEG": 20
  }
 }

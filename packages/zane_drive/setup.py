@@ -15,6 +15,5 @@ setup(
                                     'gyro_odom = zane_drive.gyro_odom:main',
                                     'stm_bridge = zane_drive.stm_bridge:main',
                                     'auto_launcher = zane_drive.auto_launcher:main',
-                                    'level_scan = zane_drive.level_scan:main',
                                     'camera_hazards = zane_drive.camera_hazards:main']},
 )

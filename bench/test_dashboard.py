@@ -18,45 +18,99 @@ assert D.write_yaml(text, 'forward_avoid', 'min_us', D.written(190, 180.0)) == t
 assert D.write_yaml(text, 'camera_hazards', 'n', '7') == text + '    n: 7\n' and D.write_yaml(text, 'forward_avoid', 'k', 'true') == text.replace('n: 6\n', 'n: 6\n    k: true\n')
 assert D.read_yaml(text, 'camera_hazards') == {'map_ttl': (60.0, '')} and D.read_yaml(text, 'forward_avoid')['min_us'] == (180.0, 'sand')
 
-# what must be refused
-for changed in ({'fa.min_us': 20}, {'fa.min_us': '180'}, {'fa.min_us': None}, {'fa.nonsense': 1}, {'fa.escape': 1}):
+# only what cannot be understood is refused; any number goes, what looks odd is named (operator 2026-12-29: full freedom)
+for changed in ({'fa.min_us': '180'}, {'fa.min_us': None}, {'fa.min_us': 1e9}, {'fa.nonsense': 1}, {'fa.escape': 1}):
     assert D.check(data, changed)[0], changed
-for spoil in (dict(tilt=800), dict(lift=360), dict(drive=400), dict(s=31), dict(s=0), dict(drive=1.5), dict(tilt='no such pose')):
+for changed in ({'fa.min_us': 20}, {'fa.goal_tol': -5}, {'fa.wm_keep_s': 0.5}, {'fa.stuck_steps': 2.5}):
+    assert not D.check(data, changed)[0] and D.check(data, changed)[1], changed
+for spoil, odd in ((dict(tilt=300), 1), (dict(tilt=-800), 1), (dict(lift=-3600), 1), (dict(lift=720.5), 1), (dict(drive=400), 1), (dict(drive=-900), 1), (dict(s=300), 0), (dict(s=0), 0), (dict(s=-2), 0), (dict(drive=-120.5), 0), (dict(shake=-4, hz=2), 0)):
+    d = copy()
+    d['sequences'][0]['steps'][3].update(spoil)
+    assert not D.check(d, {})[0] and bool(D.check(d, {})[1]) == bool(odd), (spoil, D.check(d, {}))
+    assert D.segments(d, d['sequences'][0]['steps']) and D.header(d)
+for spoil in (dict(tilt='no such pose'), dict(lift='7'), dict(drive='')):
     d = copy()
     d['sequences'][0]['steps'][3].update(spoil)
     assert D.check(d, {})[0], spoil
+# the Pi waits longer for a longer routine, and as always for today's
+assert D.waits(data) == {'stm.bucket_wait_s': 60.0, 'fa.bucket_wait_s': 75.0}
 d = copy()
-d['sequences'][0]['steps'] = [dict(d['sequences'][0]['steps'][3], s=20)] * 3                        # 60 s: the Pi would have given up
+d['sequences'][0]['steps'][3]['s'] = 100
+assert 110 < D.waits(d)['stm.bucket_wait_s'] < 135 and D.waits(d)['fa.bucket_wait_s'] == D.waits(d)['stm.bucket_wait_s'] + 15
+# the transmitter: another channel, reversed, a key; two things on one channel is only named
+d = copy()
+d['tx']['lift'], d['tx']['tilt'], d['tx']['dig'] = {'ch': 7, 'rev': True}, {'ch': 5, 'rev': True}, {'ch': 8}
+h = D.header(d)
+assert 'CH_LIFT = 6,' in h and 'CH_DIG = 7,' in h and 'LIFT_SIGN = -1' in h and 'TILT_FROM = 2000, TILT_TO = 1000' in h and D.check(d, {}) == ([], [])
+d['tx']['lift']['ch'], d['tx']['low'] = 2, 'M'
+assert not D.check(d, {})[0] and len(D.check(d, {})[1]) == 2
+d['tx']['lift']['ch'] = 15
 assert D.check(d, {})[0]
+# more power asked for in a value: the STM32 lets it through, never more than an ESC takes
+assert 'ESC_MAX 300 ' in D.header(data) and 'ESC_MAX 420 ' in D.header(data, {'stm.pivot_us': 420}) and 'ESC_MAX 500 ' in D.header(data, {'stm.pivot_us': 4200})
+# a way arena_test.sh takes, whatever the numbers
+assert D.way({'points': [dict(x=0.00001, y=-20.5, do='turn', turn=0), dict(x=-1234567.25, y=-0.00001, do='dig', turn=-450)]}) == '0,-20.5;-1234567.25,0,E-450'
+# what the run gets: the lidar's place and the distance sensors only when they are set
+d = copy()
+d['set'] |= {'arg.lidar_yaw': -1.5, 'arg.lidar_x': 0.02, 'arg.tof': True}
+assert D.test_args(d)[3:] == ['lidar_yaw:=-1.5', 'lidar_x:=0.02', 'tof:=true'] and D.test_args(data)[3:] == []
+assert any('camera on' in t for t in D.check(d | {'run': d['run'] | {'see': 'lidar'}}, {})[1]) and not D.check(d, {})[1]
 
 # the steps as the STM32 makes them: an automatic one lasts as long as the slower of the two moves
 assert [round(s[1], 2) for s in D.segments(copy(poses=[dict(name='idle', tilt=1271, lift=318)], move_deg_s=60), [dict(tilt=1419, lift='', drive=0, s=None, shake=0), dict(tilt='', lift=0, drive=0, s=None, shake=0)])] == [0.33, 1.43]
-# the roll filter: not without a measured level; the level goes into its list in stm.yaml and nowhere else
-assert D.check(data, {'arg.level': True, 'tilt.nose': 0, 'tilt.left': 0})[0] and not D.check(data, {'arg.level': True, 'tilt.nose': 0.9, 'tilt.left': 0.2})[0]
+# values go into the files as the programs want them, and the two waiting times come along
 import tempfile
 from pathlib import Path
-root, text = D.ROOT, D.on_disk(D.STM)
+root, text = D.ROOT, {p: D.on_disk(p) for p in (D.STM, D.ARENA, D.BRAKE)}
 with tempfile.TemporaryDirectory() as tmp:
     for p in (D.BASE, D.ARENA, D.STM, D.BRAKE, D.LAUNCH, 'packages/zane_drive/zane_drive/cam_detect.py'):
         (Path(tmp) / p).parent.mkdir(parents=True, exist_ok=True)
         (Path(tmp) / p).write_text(D.on_disk(p), encoding='utf-8')
     D.ROOT = Path(tmp)
     d = copy()
-    D.store(d, {'tilt.nose': -1.5, 'tilt.left': 0.2, 'stm.tilt_x_axis_deg': 140.0, 'arg.level': True})
-    new = D.on_disk(D.STM)
+    D.store(d, {'stm.max_drive_us': -20, 'fa.goal_tol': -5, 'cm.time_before_collision': -1, 'cam.tof_drop_cm': 9, 'fa.bucket_wait_s': 130.0, 'arg.luna': True, 'fw.JUMP_DEG': 35})
     v = D.values(d, D.on_disk)
+    changed = {p: [y for x, y in zip(t.splitlines(), D.on_disk(p).splitlines()) if x != y] for p, t in text.items()}
     D.ROOT = root
-assert 'tilt_zero_deg: [-1.5, 0.2]' in new and (v['tilt.nose'][0], v['tilt.left'][0], v['stm.tilt_x_axis_deg'][0], v['arg.level'][0]) == (-1.5, 0.2, 140.0, True)
-assert sum(a != b for a, b in zip(text.splitlines(), new.splitlines())) == 2
-assert 'level:=true' in D.test_args(d)
-D.pi = lambda *a, **k: (0, '0.9 -0.2\r\n    tilt_zero_deg: [0.9, -0.2]\r\n')                               # what bench/tilt_check.py prints
-assert D.read_level('1.2.3.4') == {'nose': 0.9, 'left': -0.2}
-D.pi = lambda *a, **k: (1, 'AUTO is on: switch it off first.\n')
-try:
-    D.read_level('1.2.3.4')
-    raise AssertionError('a refusal must stop it')
-except D.Stop as e:
-    assert 'AUTO is on' in str(e)
+assert [v[k][0] for k in ('stm.max_drive_us', 'fa.goal_tol', 'cm.time_before_collision', 'cam.tof_drop_cm', 'fa.bucket_wait_s', 'arg.luna', 'fw.JUMP_DEG')] == [-20, -5.0, -1.0, 9.0, 130.0, True, 35]
+assert [len(changed[p]) for p in (D.STM, D.BRAKE)] == [1, 1], changed
+# every value of the page has a name, a place and a value; every group is there
+shown = D.listed(data)
+assert {k for _, k, *_ in D.described()} <= {q['id'] for q in shown} and not [q for q in shown if 'tilt_zero' in q['id'] or 'level' in q['id'] or 'bucket_wait' in q['id']]
+
+# live: damaged lines are dropped, the lift counts from the zero of the page even when the STM32 still has another one
+sent = lambda body: f"#{body}*{__import__('functools').reduce(lambda x, c: x ^ c, body.encode(), 0):02X}"
+for body in ('M,77,M,1,1,1500,1500,1560,0,-1500,1', 'L,77,1001,32,64,0,0,0,0,-40', 'R,77' + ',1500' * 13 + ',2000', 'S,ms=77,mode=M,yaw=-1.5,lift=-40.0,goal=-'):
+    D.heard(sent(body))
+D.heard('#M,78,A,1,1,1500,1500,900,0,0,1*00')
+D.heard('#L,78,2')
+at = D.stands(data)
+assert at == dict(tilt=1560, lift=0, raw=1001, gain=64, mode='M'), at
+assert D.stands(data | {'zero_raw': 1001 - 1024})['lift'] == 90 and D.lift_of(1001, 700, data) == 720
+D.follow = lambda ip: None
+r = D.live({'data': data, 'n': 2})
+assert r['ch'] == [] and r['lines'] == []                                                                    # another address: nothing of the old one
+D.pi = lambda *a, **k: (0, 'side: nearest flat wall: normal at 113.4 deg in lidar frame, 0.312 m from lidar, rms 0.0031 m, 81 points\r\n')
+assert D.wall({'data': data, 'changed': {}, 'face': 'front'}) == {'face': 'front', 'yaw': -113.4, 'far': 0.312, 'off': round(D.values(data, D.on_disk)['fa.front_x'][0] - 0.312, 3), 'points': 81}
+assert D.wall({'data': data, 'changed': {}, 'face': 'back'})['yaw'] == 66.6
+D.pi = lambda *a, **k: (D.heard(sent('A,901,OK')), (0, ''))[1]
+assert 'confirmed' in D.reset_gyro({'data': data})['ok']
+D.pi = lambda *a, **k: (D.heard(sent('A,901,BAD')), (0, ''))[1]
+for out, code in ((None, 0), ('bad AUTO is on: switch it off first.', 1), ('Traceback\nOSError: x', 1), ('', 255)):
+    if out is not None:
+        D.pi = lambda *a, **k: (code, out)
+    try:
+        D.reset_gyro({'data': data})
+        raise AssertionError('must stop')
+    except D.Stop as e:
+        assert ('older program' if out is None else 'does not answer' if code == 255 else out.removeprefix('bad ').splitlines()[-1]) in str(e), e
+D.JOB.update(running=True, what='Set values')
+assert D.live({'data': data})['note'] and D.NOW['ip'] == ''                                                  # it lets go of the STM32's port
+D.JOB.update(running=False, what='')
+for script in (D.LIVE, D.GYRO, D.SENSORS, D.LISTEN):
+    compile(script, 'on the Pi', 'exec')
+# reports: from before the issues were looked for, too
+assert D.found({'bad': ['x'], 'odd': ['y']}) == [dict(level='bad', t=None, what='x', why='', do=''), dict(level='look', t=None, what='y', why='', do='')] and D.found({'broken': 'z'})[0]['what'] == 'z' and D.found({'issues': [1]}) == [1]
 D.log = lambda *a: None
 # what goes to the rover: its whole program, new files included
 assert {'packages/zane_drive/zane_drive/arena.py', D.LAUNCH, D.ARENA, 'bench/arena_test.sh', 'bench/stm_flash.py'} <= set(D.program()) and not [p for p in D.program() if p.startswith(('bags', 'train'))]

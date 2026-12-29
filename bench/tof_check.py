@@ -22,11 +22,17 @@ def luna_text(r):
     return f'{cm:4d} cm, strength {strength}' + (' TOO WEAK' if strength < 100 else ' TOO BRIGHT' if strength == 65535 else ' too near' if cm < 20 else '')
 
 
-def open_vl():
+_chip = []
+
+
+def open_vl(say=print):
     import adafruit_vl53l0x
     import lgpio
     from adafruit_extended_bus import ExtendedI2C
-    chip, bus, out = lgpio.gpiochip_open(4), ExtendedI2C(1), {}
+    if _chip:
+        lgpio.gpiochip_close(_chip.pop())                    # again after a fault: lets the pins go
+    _chip.append(lgpio.gpiochip_open(4))
+    chip, bus, out = _chip[0], ExtendedI2C(1), {}
     for gpio, _ in XSHUT.values():
         lgpio.gpio_claim_output(chip, gpio, 0)                # all asleep
     time.sleep(0.05)
@@ -41,7 +47,7 @@ def open_vl():
             s.start_continuous()
             out[name] = s
         except Exception as e:
-            print(f'VL53L0X {name}: not found ({e})')
+            say(f'VL53L0X {name}: not found ({e})')
             lgpio.gpio_free(chip, gpio)
             lgpio.gpio_claim_output(chip, gpio, 0)            # asleep again, or it could answer in place of the next one
     return out
