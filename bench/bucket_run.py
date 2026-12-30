@@ -53,7 +53,7 @@ try:
             sys.exit(f'left AUTO: {st["mode"]}')
         if time.time() - last >= 0.5:
             last = time.time()
-            print(f"{last - t0:5.1f}s tilt {st['tilt_us']} lift {st['lift_us']} right {st['right_us']} left {st['left_us']}")
+            print(f"{last - t0:5.1f}s tilt {st['tilt_us']} lift {st['lift']} right {st['right_us']} left {st['left_us']}")
         if time.time() - t0 > 40:
             sys.exit('no report in 40 s')
     print(f'{time.time() - t0:5.1f}s done: {done}')

@@ -67,7 +67,7 @@ not by STM32 PWM to the IBT-2 + pot.)
 | MPU6050 VCC / GND / SCL / SDA / AD0 | 3V3 / GND / PB6 / PB7 / GND (0x68) |
 | FlySky i-BUS | PA3 (USART2 RX); receiver VCC from the 5 V buck |
 | Left ESC signal / right ESC signal (forward = above 1500 µs, 2026-12-26) | PB9 / PB1 (TIM4 CH4 / TIM3 CH4); PB0 died 2026-12-25 |
-| Tilt servo signal / lift signal | PB4 / PB5 (TIM3 CH1 / CH2; swapped 2026-12-25), tilt power from the servo BEC; lift = servo-type signal, 1500 us stop, run to the AS5600 angle (src/lift.h) |
+| Tilt servo signal / lift signal | PB4 / PB5 (TIM3 CH1 / CH2; swapped 2026-12-25), tilt power from the servo BEC; lift = servo-type signal, 1500 us stop, run to the AS5600's value (src/lift.h) |
 | STM32 5V / GND | 5 V buck OUT+ / OUT- |
 All grounds common. Modes and protocol: docs/STM32_PROTOCOL.md.
 

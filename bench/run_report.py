@@ -28,7 +28,7 @@ SLOW, SLOW_S = 1.3, 20.0                                    # a round 30 % and 2
 HELD_S = 3.0            # driving asked and nothing sent on (the emergency brake)
 END_M = 0.6             # a round ends this far from the start by its own count: within 0.5 counts as reached
 MAGNET = (40, 90)       # AS5600 gain with the magnet at the right distance
-LIFT_DEG, LIFT_S = 8, 3.0
+LIFT_OFF, LIFT_S = 90, 3.0
 TILT_DEG = 15
 FEW = 3                 # samples (1 a second) before a state counts: one can be a glitch
 ENC_ERRORS = 5          # failed readings during one run; a single one is noise
@@ -295,14 +295,14 @@ def check_serial(b, x, add):
     for t, d in rows:
         a, g = num(d, 'lift'), num(d, 'goal')
         err = None if a is None or g is None else abs(a - g)
-        if err is None or err <= LIFT_DEG:
+        if err is None or err <= LIFT_OFF:
             since = None
-        elif since is None or g != goal or err < best - LIFT_DEG:  # a new goal, or still on its way there
+        elif since is None or g != goal or err < best - LIFT_OFF:  # a new goal, or still on its way there
             since, goal, best = t, g, err
         elif t - since > LIFT_S:
             off_goal.append((since, err))
     if off_goal:
-        add('look', off_goal[0][0], f'The lift stayed {off_goal[0][1]:.0f} degrees from where it should be for over {LIFT_S:.0f} s, first at {x.clock(off_goal[0][0])}.',
+        add('look', off_goal[0][0], f'The lift stayed {off_goal[0][1]:.0f} encoder counts from where it should be for over {LIFT_S:.0f} s, first at {x.clock(off_goal[0][0])}.',
             'Likely too heavy a load, a slipping string or a slipped magnet.', 'Check the string and magnet, then set the lift poses again.')
     say(when(lambda d: num(d, 'rx') == 0), FEW, 'bad', 'The receiver had no signal from the transmitter', 'The transmitter was off, too far or its battery weak.', 'Check the transmitter battery and the receiver aerial.')
     say([t for t in when(lambda d: num(d, 'pi') == 0 and d.get('mode') == 'A') if t > x.t0 + 5], FEW, 'bad', 'The STM32 got no commands from the Pi while in AUTO',

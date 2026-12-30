@@ -54,7 +54,7 @@ function tick(){fetch('/s').then(r=>r.json()).then(s=>{const st=s.status;
  document.getElementById('ch').innerHTML=(s.ch||[]).map((v,i)=>'<tr><td>CH'+(i+1)+'</td><td>'+(v||'-')+
   '</td><td>'+bar(v)+'</td></tr>').join('');
  document.getElementById('out').innerHTML=st?['right ESC','left ESC','tilt','lift'].map((n,i)=>{const v=[st.right_us,
-  st.left_us,st.tilt_us,st.lift_us][i];return '<tr><td>'+n+'</td><td>'+(v||'released')+'</td></tr>'}).join(''):'';
+  st.left_us,st.tilt_us,st.lift][i];return '<tr><td>'+n+'</td><td>'+(v||'released')+'</td></tr>'}).join(''):'';
 });}
 setInterval(tick,200);tick();</script></body></html>"""
 

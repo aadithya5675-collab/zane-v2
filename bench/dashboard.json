@@ -1,7 +1,7 @@
 {
- "pi": "192.168.137.160",
+ "pi": "192.168.137.194",
  "run": {
-  "mode": "route",
+  "mode": "spot",
   "see": "all",
   "points": [
    {
@@ -27,26 +27,30 @@
  "poses": [
   {
    "name": "idle",
-   "tilt": 2100,
-   "lift": -268
+   "tilt": 2006,
+   "lift": 3000
   },
   {
    "name": "dig start",
-   "tilt": 1560,
-   "lift": 0
+   "tilt": 1847,
+   "lift": 101
   },
   {
    "name": "dump end",
-   "tilt": 965,
-   "lift": -273
+   "tilt": 901,
+   "lift": 2290
   },
   {
    "name": "dump start",
    "tilt": 1090,
-   "lift": -202
+   "lift": 2886
   }
  ],
- "zero_raw": 1001,
+ "lift_zero": 1877,
+ "lift_dir": -1,
+ "lift_min": 50,
+ "lift_max": 3000,
+ "lift_free": false,
  "move_deg_s": 60,
  "dig": "Dig",
  "dump": "Dump",
@@ -74,35 +78,35 @@
     },
     {
      "what": "Slow entry, backward",
-     "tilt": "",
+     "tilt": 1800,
      "lift": "",
-     "drive": -110,
+     "drive": -120,
      "s": 4,
-     "shake": 0,
-     "hz": 0
+     "shake": 5,
+     "hz": 3
     },
     {
      "what": "Scoop backward, shaking",
      "tilt": "",
      "lift": "",
-     "drive": -140,
+     "drive": -180,
      "s": 8,
-     "shake": 0,
-     "hz": 0
+     "shake": 15,
+     "hz": 4
     },
     {
      "what": "Back to idle",
-     "tilt": "",
-     "lift": "idle",
+     "tilt": "idle",
+     "lift": "",
      "drive": 0,
-     "s": 3,
+     "s": 4,
      "shake": 0,
      "hz": 0
     },
     {
      "what": "back to idle",
-     "tilt": "idle",
-     "lift": "",
+     "tilt": "",
+     "lift": "idle",
      "drive": 0,
      "s": 3,
      "shake": 0,
@@ -172,7 +176,7 @@
   },
   "lift": {
    "ch": 3,
-   "rev": false
+   "rev": true
   },
   "tilt": {
    "ch": 5,
@@ -205,6 +209,7 @@
   "fw.LIFT_SHARE": 0.5,
   "fw.TILT_FROM": 1000,
   "fw.TILT_TO": 2000,
-  "fw.JUMP_DEG": 20
+  "fw.JUMP": 228,
+  "fw.DEADBAND": 20
  }
 }

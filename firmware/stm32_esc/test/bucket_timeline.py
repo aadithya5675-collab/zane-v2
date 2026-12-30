@@ -24,7 +24,7 @@ float last_r = 0; char sent[64] = "";
 void write_esc(float r, float) { last_r = r; }
 float steer_pid(float, bool, float, float) { return 0.0f; }
 void send(const char *b) { snprintf(sent, sizeof sent, "%s", b); }
-''' + consts + 'int lift_now_us() { return B_IDLE_L; }\n' + funcs + r'''
+''' + consts + 'int lift_cmd(float raw) { int v = (int)lroundf(raw); return v ? v : 1; }\nint lift_now() { return B_IDLE_L; }\n' + funcs + r'''
 int main() {
   int bad = 0;
   for (char r : {'E', 'D'}) {
@@ -34,7 +34,7 @@ int main() {
     printf("== %c\n", r);
     while (bucket_active && fake_ms < 4000000) {
       run_bucket(0.005f, fake_ms);
-      if (pi_tilt < SERVO_MIN || pi_tilt > SERVO_MAX || pi_lift < 900 || pi_lift > 900 + 2 * (LIFT_TOP - LIFT_LOW)) bad++;
+      if (pi_tilt < SERVO_MIN || pi_tilt > SERVO_MAX || !pi_lift || (pi_lift != 1 && (pi_lift < LIFT_LOW || pi_lift > LIFT_TOP))) bad++;
       if (bseg_i != last_seg && bucket_active) {
         printf("  t=%6.2f s: tilt %d lift %d drive %+.0f\n", (fake_ms - 1000) / 1000.0, pi_tilt, pi_lift, last_r);
         last_seg = bseg_i;

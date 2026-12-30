@@ -4,6 +4,7 @@ import json
 import dashboard as D
 
 data = json.loads(D.DATA.read_text(encoding='utf-8'))
+data['run']['mode'] = 'route'                                  # whatever AUTO is set to today
 copy = lambda **k: json.loads(json.dumps(data)) | k
 
 # what is saved is allowed, the header belongs to it, and the usual way is the one of arena_test.sh
@@ -23,7 +24,7 @@ for changed in ({'fa.min_us': '180'}, {'fa.min_us': None}, {'fa.min_us': 1e9}, {
     assert D.check(data, changed)[0], changed
 for changed in ({'fa.min_us': 20}, {'fa.goal_tol': -5}, {'fa.wm_keep_s': 0.5}, {'fa.stuck_steps': 2.5}):
     assert not D.check(data, changed)[0] and D.check(data, changed)[1], changed
-for spoil, odd in ((dict(tilt=300), 1), (dict(tilt=-800), 1), (dict(lift=-3600), 1), (dict(lift=720.5), 1), (dict(drive=400), 1), (dict(drive=-900), 1), (dict(s=300), 0), (dict(s=0), 0), (dict(s=-2), 0), (dict(drive=-120.5), 0), (dict(shake=-4, hz=2), 0)):
+for spoil, odd in ((dict(tilt=300), 1), (dict(tilt=-800), 1), (dict(lift=-40000), 1), (dict(lift=8200.5), 1), (dict(drive=400), 1), (dict(drive=-900), 1), (dict(s=300), 0), (dict(s=0), 0), (dict(s=-2), 0), (dict(drive=-120.5), 0), (dict(shake=-4, hz=2), 0)):
     d = copy()
     d['sequences'][0]['steps'][3].update(spoil)
     assert not D.check(d, {})[0] and bool(D.check(d, {})[1]) == bool(odd), (spoil, D.check(d, {}))
@@ -57,7 +58,7 @@ assert D.test_args(d)[3:] == ['lidar_yaw:=-1.5', 'lidar_x:=0.02', 'tof:=true'] a
 assert any('camera on' in t for t in D.check(d | {'run': d['run'] | {'see': 'lidar'}}, {})[1]) and not D.check(d, {})[1]
 
 # the steps as the STM32 makes them: an automatic one lasts as long as the slower of the two moves
-assert [round(s[1], 2) for s in D.segments(copy(poses=[dict(name='idle', tilt=1271, lift=318)], move_deg_s=60), [dict(tilt=1419, lift='', drive=0, s=None, shake=0), dict(tilt='', lift=0, drive=0, s=None, shake=0)])] == [0.33, 1.43]
+assert [round(s[1], 2) for s in D.segments(copy(poses=[dict(name='idle', tilt=1271, lift=3618)], move_deg_s=60), [dict(tilt=1419, lift='', drive=0, s=None, shake=0), dict(tilt='', lift=0, drive=0, s=None, shake=0)])] == [0.33, 1.43]
 # values go into the files as the programs want them, and the two waiting times come along
 import tempfile
 from pathlib import Path
@@ -68,25 +69,38 @@ with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / p).write_text(D.on_disk(p), encoding='utf-8')
     D.ROOT = Path(tmp)
     d = copy()
-    D.store(d, {'stm.max_drive_us': -20, 'fa.goal_tol': -5, 'cm.time_before_collision': -1, 'cam.tof_drop_cm': 9, 'fa.bucket_wait_s': 130.0, 'arg.luna': True, 'fw.JUMP_DEG': 35})
+    D.store(d, {'stm.max_drive_us': -20, 'fa.goal_tol': -5, 'cm.time_before_collision': -1, 'cam.tof_drop_cm': 9, 'fa.bucket_wait_s': 130.0, 'arg.luna': True, 'fw.JUMP': 350})
     v = D.values(d, D.on_disk)
     changed = {p: [y for x, y in zip(t.splitlines(), D.on_disk(p).splitlines()) if x != y] for p, t in text.items()}
     D.ROOT = root
-assert [v[k][0] for k in ('stm.max_drive_us', 'fa.goal_tol', 'cm.time_before_collision', 'cam.tof_drop_cm', 'fa.bucket_wait_s', 'arg.luna', 'fw.JUMP_DEG')] == [-20, -5.0, -1.0, 9.0, 130.0, True, 35]
+assert [v[k][0] for k in ('stm.max_drive_us', 'fa.goal_tol', 'cm.time_before_collision', 'cam.tof_drop_cm', 'fa.bucket_wait_s', 'arg.luna', 'fw.JUMP')] == [-20, -5.0, -1.0, 9.0, 130.0, True, 350]
 assert [len(changed[p]) for p in (D.STM, D.BRAKE)] == [1, 1], changed
 # every value of the page has a name, a place and a value; every group is there
 shown = D.listed(data)
 assert {k for _, k, *_ in D.described()} <= {q['id'] for q in shown} and not [q for q in shown if 'tilt_zero' in q['id'] or 'level' in q['id'] or 'bucket_wait' in q['id']]
 
-# live: damaged lines are dropped, the lift counts from the zero of the page even when the STM32 still has another one
+# live: damaged lines are dropped, the lift is the encoder's value, whole turns added; degrees of the program before are not taken for it
 sent = lambda body: f"#{body}*{__import__('functools').reduce(lambda x, c: x ^ c, body.encode(), 0):02X}"
-for body in ('M,77,M,1,1,1500,1500,1560,0,-1500,1', 'L,77,1001,32,64,0,0,0,0,-40', 'R,77' + ',1500' * 13 + ',2000', 'S,ms=77,mode=M,yaw=-1.5,lift=-40.0,goal=-'):
+for body in ('M,77,M,1,1,1500,1500,1560,0,-1500,1', 'L,77,1001,32,64,0,0,0,0,-3095', 'R,77' + ',1500' * 13 + ',2000', 'S,ms=77,mode=M,yaw=-1.5,lift=-40.0,goal=-'):
     D.heard(sent(body))
 D.heard('#M,78,A,1,1,1500,1500,900,0,0,1*00')
 D.heard('#L,78,2')
-at = D.stands(data)
-assert at == dict(tilt=1560, lift=0, raw=1001, gain=64, mode='M'), at
-assert D.stands(data | {'zero_raw': 1001 - 1024})['lift'] == 90 and D.lift_of(1001, 700, data) == 720
+at = D.stands({'lift_zero': 0, 'lift_dir': 1, 'lift_min': 50, 'lift_max': 3000})
+assert at == dict(tilt=1560, lift=-3095, raw=1001, gain=64, mode='M'), at
+assert D.stands({'lift_zero': 1391, 'lift_dir': 1, 'lift_min': 50, 'lift_max': 3000})['lift'] == -390 and D.stands({'lift_zero': 1391, 'lift_dir': 1, 'lift_min': 50, 'lift_max': 3000})['raw'] == 3706           # another 0, before it is flashed
+D.heard(sent('S,ms=78,zero=1391'))
+assert D.stands({'lift_zero': 1391, 'lift_dir': 1, 'lift_min': 50, 'lift_max': 3000})['lift'] == -3095                                                         # and after
+D.heard(sent('S,ms=78,zero=1391,dir=-1'))
+assert D.stands({'lift_zero': 1391, 'lift_dir': 1, 'lift_min': 50, 'lift_max': 3000})['lift'] == 3095 and D.stands({'lift_zero': 1391, 'lift_dir': -1, 'lift_min': 50, 'lift_max': 3000})['lift'] == -3095      # the other way round
+assert D.stands({'lift_zero': 1000, 'lift_dir': -1, 'lift_min': 50, 'lift_max': 3000})['lift'] == 610
+D.heard(sent('S,ms=78,zero=0'))
+D.heard(sent('L,78,1017,32,64,0,0,0,0,1'))
+assert D.stands({'lift_zero': 0, 'lift_dir': 1, 'lift_min': 50, 'lift_max': 3000}) is None
+assert D.check(data | {'zero_raw': 1001}, {})[0]                                                               # a page still open from before
+assert D.check({k: v for k, v in data.items() if k != 'lift_max'}, {})[0]
+assert 'LIFT_FREE = false' in D.header(copy(lift_free=False)) and 'LIFT_FREE = true' in D.header(copy(lift_free=True))
+d = D.header(copy(lift_min=50, lift_max=3000, poses=[p | {'lift': 5000} for p in data['poses']]))              # the ends are fixed, a pose beyond them goes to the end
+assert '#define LIFT_TOP (3000)' in d and '#define LIFT_LOW (50)' in d and 'IDLE_LIFT = 3000;' in d and '5000' not in d and 'LIFT_DEADBAND = 20.0f' in D.header(data)
 D.follow = lambda ip: None
 r = D.live({'data': data, 'n': 2})
 assert r['ch'] == [] and r['lines'] == []                                                                    # another address: nothing of the old one
@@ -143,7 +157,7 @@ with tempfile.TemporaryDirectory() as t:
     D.DATA, D.HEADER, D.LOG, D.push, D.store = Path(t, 'd.json'), Path(t, 'h.h'), Path(t, 'l.log'), lambda *a: sent.append(a), lambda *a: None
     D.DATA.write_text(json.dumps(data), encoding='utf-8')
     d = copy(pi='192.168.137.2')
-    d['poses'][0]['lift'] += 1
+    d['poses'][0]['lift'] -= 1
     assert D.set_values({'data': d, 'changed': {}}) == {'ok': True}
     D.time.sleep(0.2)
     assert sent and sent[0][1:] == ('192.168.137.2', True) and json.loads(D.DATA.read_text(encoding='utf-8')) == d and D.HEADER.read_text(encoding='utf-8') == D.header(d)

@@ -97,7 +97,7 @@ for level, words, kw in (
         ('bad', "encoder jumped 1 time", dict(board=lambda t: dict(jumps=int(t > 50)))),
         ('look', 'lift did not move', dict(board=lambda t: dict(stuck=int(t > 50)))),
         ('look', 'magnet reads 128', dict(board=lambda t: dict(magnet=128))),
-        ('look', 'lift stayed', dict(board=lambda t: dict(goal=100) if 50 < t < 60 else dict(goal='-') if t > 100 else {})),
+        ('look', 'lift stayed', dict(board=lambda t: dict(goal=1000) if 50 < t < 60 else dict(goal='-') if t > 100 else {})),
         ('look', 'gyro failed 9', dict(board=lambda t: dict(mpu_err=min(max(t - 50, 0), 9)))),
         ('bad', 'no signal from the transmitter', dict(board=lambda t: dict(rx=int(not 50 < t < 60)))),
         ('bad', 'no commands from the Pi', dict(board=lambda t: dict(pi=int(not 50 < t < 60)))),

@@ -18,7 +18,7 @@ def test_parse_ack_and_status():
     assert parse(_line('A,13,NOTAUTO').encode())[1]['result'] == 'NOTAUTO'
     kind, d = parse(_line('M,5000,A,1,0,1322,1340,1500,0,-1571,5'))
     assert kind == 'M' and d['mode'] == 'A' and d['rx'] and not d['failsafe']
-    assert (d['right_us'], d['left_us'], d['tilt_us'], d['lift_us']) == (1322, 1340, 1500, 0)
+    assert (d['right_us'], d['left_us'], d['tilt_us'], d['lift']) == (1322, 1340, 1500, 0)
     assert d['yaw'] == -1.571 and d['calibrated'] and d['saturated'] and not d['i2c_error']
     assert parse(_line('E,90,A')) == ('E', {'ms': 90, 'mode': 'A'})
     assert parse(_line('E,90,X')) is None
@@ -69,7 +69,7 @@ def test_reverse_only_when_allowed():
 def test_bucket_frame_and_done_report():
     assert bucket(7, 12, 'E') == f'$X,7,12,E*{checksum("X,7,12,E"):02X}\n'.encode()
     assert bucket(8, 13, 'D').startswith(b'$X,8,13,D*')
-    assert parse(_line('X,12,OK,2100,2100')) == ('X', {'id': 12, 'result': 'OK', 'tilt_us': 2100, 'lift_us': 2100})
+    assert parse(_line('X,12,OK,2100,-2048')) == ('X', {'id': 12, 'result': 'OK', 'tilt_us': 2100, 'lift': -2048})
     assert parse(_line('X,13,ABORT,1931,1756'))[1]['result'] == 'ABORT'
     assert parse(_line('X,13,JUMP,1931,1756'))[1]['result'] == 'JUMP'
 
@@ -97,7 +97,7 @@ def test_the_waiting_program_shows_the_lift_encoder_too(monkeypatch):
     import types
     from zane_drive import auto_launcher
     frame = lambda body: b'#%s*%02X\n' % (body, stm_link.checksum(body.decode()))
-    lines, shown = [frame(b'L,5,3827,32,15,0,0,0,0,-472'), frame(b'E,6,A')], []
+    lines, shown = [frame(b'L,5,3827,32,15,0,0,0,0,-4365'), frame(b'E,6,A')], []
 
     class Port:
         def __init__(self, *a, **k): pass

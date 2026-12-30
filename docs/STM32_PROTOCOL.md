@@ -10,7 +10,7 @@ Which channel does what, reversed or not, the dead bands and what each place of 
 | CH6 | Mode | Drive | Tilt / lift servos | Pi commands |
 |---|---|---|---|---|
 | ~1000 (also failsafe) | OFF | nothing, whatever the other channels say: ESC neutral | released (no pulses) | refused (NOTAUTO) |
-| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt (position); CH3 runs the lift: above the middle arms up, below down, middle stop, **no end stops**, works once the stick has been in the middle (2026-12-28); CH4 unused | refused (NOTAUTO) |
+| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt (position); CH3 runs the lift: above the middle arms up, below down, middle stop, **stops at `LIFT_LOW` and `LIFT_TOP`** (2026-12-30), stands without the encoder, works once the stick has been in the middle (2026-12-28); CH4 unused | refused (NOTAUTO) |
 | ~2000 | AUTO | the STM32 sends `#E,<ms>,A` at once, then the Pi drives, executed with the yaw PID | from the Pi | executed, acked OK |
 
 Receiver frames lost for 100 ms, or CH6 out of range → OFF. OFF is immediate; MANUAL needs the switch steady 25 ms,
@@ -32,11 +32,11 @@ Pi → STM32 (bridge sends drive frames at 20 Hz; they are also the keep-alive):
 | `$C,<seq>,S,0,0*XX` | stop |
 | `$C,<seq>,D,<effort_us>,<rate_mrad_s>*XX` | forward at effort_us (pulse offset), yaw rate (+ left); 0 = hold heading |
 | `$C,<seq>,P,<effort_us>,<±1000>*XX` | turn on the spot at effort_us, + = left |
-| `$V,<seq>,<tilt_us>,<lift_us>*XX` | servo pulses 500–2500 µs, 0 = release; after a Pi failsafe refused until a stop came |
+| `$V,<seq>,<tilt_us>,<lift>*XX` | tilt pulse 500–2500 µs, lift as the encoder's value (see `$X`), 0 = release; after a Pi failsafe refused until a stop came |
 | `$K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX` | yaw PID gains (sent by the bridge at start) |
 | `$T,<seq>,<id>,<effort_us>,<angle_mrad>*XX` | turn on the spot by angle (+ left) at effort_us; the STM32 measures it with its gyro, stops a little early for the coast, reports `#D`. Repeat the same id as keep-alive; a repeat after it finished re-sends the report; any `$C` cancels it |
 | `$Z,<seq>*XX` | gyro reset, in every mode: the direction in `#S` counts from 0 again and the bias is measured anew at the next second standing still. BUSY while the Pi drives. Also done at every change to AUTO. The yaw in `#M` counts on, the Pi goes by it |
-| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32; its steps are in `src/sequences.h`, made by `bench/dashboard.py`. The poses and steps are set there (`bench/dashboard.json`). Lift: 900 µs = 0° excavate, 2 µs per degree up to `LIFT_TOP` (the highest place of the steps), never driven outside: for example 318° = 1536 µs; at power-on the lift must stand within half a turn of the middle of that. Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
+| `$X,<seq>,<id>,<E\|D>*XX` | bucket routine run on the STM32; its steps are in `src/sequences.h`, made by `bench/dashboard.py`. The poses and steps are set there (`bench/dashboard.json`). Lift: the encoder's own value (operator 2026-12-30, no degrees) less `LIFT_ZERO` (the place chosen as 0) and turned round by `LIFT_DIR` -1 (arm up = more), 4096 to a turn, counted on past 0 and 4095 (-1 is one before 0), never driven outside `LIFT_LOW` to `LIFT_TOP`, the lowest and highest of the steps; within `LIFT_DEADBAND` (20) of its goal the motor stands; a goal of 0 is sent as 1; at power-on the lift must stand within half a turn of the middle of that. Repeat the same id as keep-alive; `$C`/`$T` cancel it; `$V` is refused (BUSY) while it runs |
 
 STM32 → Pi:
 
@@ -44,15 +44,15 @@ STM32 → Pi:
 |---|---|---|
 | `#A,<seq>,<result>*XX` | every command | OK, NOTAUTO (switch not in AUTO), FAILSAFE (send a stop first), BUSY (not now), BAD (invalid) |
 | `#D,<id>,<result>,<turned_mrad>*XX` | when a turn ends (3 times) | OK (reached; angle measured 0.3 s after stopping, coast included), TIMEOUT (slower than 0.3 rad/s: stuck), ABORT (cancelled, mode change, Pi silent) |
-| `#X,<id>,<result>,<tilt_us>,<lift_us>*XX` | when a bucket routine ends (3 times) | OK, ABORT (cancelled, mode change, Pi silent) or JUMP (finished without the lift: its encoder jumped and was still wrong at the end); servos held at those pulses |
-| `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
+| `#X,<id>,<result>,<tilt_us>,<lift>*XX` | when a bucket routine ends (3 times) | OK, ABORT (cancelled, mode change, Pi silent) or JUMP (finished without the lift: its encoder jumped and was still wrong at the end); servos held there |
+| `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, lift as in `$V`, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
 
 `#R,<ms>,<ch1..ch14>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.
-`#S,ms=..,mode=..,yaw=..,turn=..,nose=..,side=..,tilt=..,tiltdeg=..,lift=..,goal=..,raw=..,magnet=..,motor=..,jumps=..,stuck=..,right=..,left=..,rx=..,pi=..,enc_err=..,mpu_err=..,resets=..,bias=..*XX`
-once a second (2026-12-29): everything the board measures or commands, in degrees and us. `#L` 10 Hz: lift encoder, see the head of `main.cpp`. Corrupt frames are ignored without an ack.
+`#S,ms=..,mode=..,yaw=..,turn=..,nose=..,side=..,tilt=..,tiltdeg=..,lift=..,goal=..,raw=..,magnet=..,motor=..,jumps=..,stuck=..,right=..,left=..,rx=..,pi=..,enc_err=..,mpu_err=..,resets=..,bias=..,zero=..,dir=..*XX`
+once a second (2026-12-29): everything the board measures or commands, in degrees and us, the lift as the encoder's value. `#L` 10 Hz: lift encoder, see the head of `main.cpp`. Corrupt frames are ignored without an ack.
 Every line goes to the dashboard's page Live (`/dev/shm/zane_stm.log` on the Pi, kept in memory only) and, while a run is on, into its bag (`/stm/serial`, `/stm/channels`).
 
-**Encoder jump** (2026-12-29, `src/lift.h`): two readings 10 ms apart that differ by more than 20 degrees (8 while the lift stands; `JUMP_DEG` in the dashboard) are the encoder, not the lift. The motor gets no signal at once.
+**Encoder jump** (2026-12-29, `src/lift.h`): two readings 10 ms apart that differ by more than 228 counts (91 while the lift stands; `JUMP` in the dashboard) are the encoder, not the lift. The motor gets no signal at once.
 It goes on when the reading has jumped back for 50 ms. A dig or dump goes on meanwhile: its other steps (tilt, driving) run without the lift, it ends with JUMP, and the route goes on (operator 2026-12-30). In MANUAL the stick still moves the lift.
 
 ## Heading: Madgwick filter (operator 2026-12-17)

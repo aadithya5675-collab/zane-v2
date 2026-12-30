@@ -1,5 +1,5 @@
 // The board on a PC, only what main.cpp uses: a clock that the test moves, the pulses on the pins, both serial lines, and the two I2C chips with
-// a rover behind them (yaw, tilt, lift angle). For test_main.cpp.
+// a rover behind them (yaw, tilt, lift). For test_main.cpp.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -15,7 +15,7 @@ enum { PA2, PA3, PB1, PB4, PB5, PB6, PB7, PB9, PC13, INPUT_PULLUP, OUTPUT_OPEN_D
        MICROSEC_COMPARE_FORMAT = 0, MICROSEC_FORMAT = 0, TIMER_OUTPUT_COMPARE_PWM1 = 0 };
 struct Board {
   uint32_t us = 0; int pulse[5][5] = {};                      // pulse[timer][channel]
-  double yaw_rate = 0, bias = 0.02, lift = 0, enc_off = 0, nose = 0;     // rad/s, rad/s, deg, deg, rad
+  double yaw_rate = 0, bias = 0.02, lift = 0, enc_off = 0, nose = 0, dir = 1;     // rad/s, rad/s, encoder values, rad
   bool enc_there = true, mpu_there = true; uint8_t mpu[128] = {};
 };
 inline Board board;
@@ -53,7 +53,7 @@ struct TwoWire {
   int requestFrom(int a, int k) {
     q.clear();
     if (a == 0x68 && !board.mpu_there || a == 0x36 && !board.enc_there) return 0;
-    if (a == 0x36 && b[0] == 0x0B) { q.push_back(32); put16((int)lround((board.lift + board.enc_off) * 4096 / 360) & 4095); }
+    if (a == 0x36 && b[0] == 0x0B) { q.push_back(32); put16((int)lround(board.dir * board.lift + board.enc_off) & 4095); }
     else if (a == 0x36) q.push_back(64);
     else if (b[0] == 0x75) q.push_back(0x68);
     else if (b[0] == 0x3B) { put16(lround(-sin(board.nose) * -16384)); put16(0); put16(lround(cos(board.nose) * 16384)); put16(0); put16(0); put16(0); put16(lround((board.yaw_rate + board.bias) * 57.29578 * 65.5)); }

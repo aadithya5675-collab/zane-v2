@@ -54,11 +54,10 @@ Set values also copies the program itself, so the rover always runs what is on t
        sudo systemctl stop zane-run
        python3 ~/zane-v2/bench/lift_pose.py
 
-   The travel fits into one turn. The count it prints must fit what you see: 0 dig start, 314 idle, 251 end of the dump, 335 start of the dump (poses of 29 December, `bench/dashboard.json`). If it does not, leave the transmitter off: driving the lift would run it past its end.
-   **New pulley or magnet:** transmitter off, arms by hand in the excavate position, cable just tight. Then in the dashboard "Read from rover" at dig start, the same at every other pose, and Set values: it builds and flashes.
-   With the old firmware (0 to 344) and the new pulley the lift would wind 60 mm of cable instead of 45: do not drive it before.
-   **In MANUAL the lift has no end stops** (CH3 up = arms up, middle = stop, CH3 down = arms down; tilt on CH5). It counts the turns only while the board has power: bring the lift back between dig and idle before you switch
-   the power off, or AUTO is a whole turn wrong afterwards.
+   The travel fits into one turn (4096 counts of the encoder). The value it prints must fit the poses in `bench/dashboard.json`. If it does not, leave the transmitter off: driving the lift would run it past its end.
+   **The rope slipped or the number is wrong:** untick "CH3 stops at the ends", Set values, bring the arms to dig start, press "The arm is at dig start", Set values.
+   **New pulley:** bring the arms to every pose in MANUAL and press Take there in the dashboard, all of them without a reset in between, then Set values: it builds and flashes.
+   **In MANUAL too the lift stops at its ends** (`lift_min`, `lift_max` in bench/dashboard.json) (CH3 up = arms up, middle = stop, CH3 down = arms down; tilt on CH5). Between the ends the number is the same after every start.
    **Before AUTO put the bucket into the carrying pose.** AUTO holds tilt and lift where MANUAL left them until the first dig.
 3. **Lidar check in the sun** (one minute, motors off):
 

@@ -64,6 +64,7 @@ forward_avoid:
     slow_distance: 1.6
     ramp_up_us_per_s: 10.0
     free_distance: 2.0
+    bucket_wait_s: 75.0
 camera_hazards:
   ros__parameters:
     map_ttl: 60.0             # s a crater or a low rock stays on the map

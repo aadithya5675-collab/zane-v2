@@ -132,7 +132,8 @@ fw TILT_FROM | Tilt with its stick all the way down | us | 500 2500 | Needs flas
 fw TILT_TO | Tilt with its stick all the way up | us | 500 2500 | Needs flashing.
 
 # Lift encoder
-fw JUMP_DEG | Stops the lift motor when the reading jumps by more than | deg | 10 60 | Between two readings, 10 ms apart; while the lift stands, 0.4 of it. The motor gets no signal until the reading is back; the dig or dump goes on without the lift, and so does the route. Needs flashing.
+fw DEADBAND | The lift is there when the encoder is this near | counts | 5 200 | 4096 counts are one turn. Needs flashing.
+fw JUMP | Stops the lift motor when the reading jumps by more than | counts | 110 700 | Between two readings, 10 ms apart; while the lift stands, 0.4 of it. The motor gets no signal until the reading is back; the dig or dump goes on without the lift, and so does the route. Needs flashing.
 
 # Size of the rover and sensors
 fa front_x | Front of the tyres ahead of the middle | m | 0.2 0.5 |
@@ -168,7 +169,7 @@ fa board_left_2 | Left wall: corner to the middle of board 2 | m | 0.1 2 |
 # not offered: set by the run part, for modes the arena does not use, never read by the program, or not allowed (snap uses the walls)
 SKIP = {'speed_file', 'use_camera', 'turn_mode', 'variable_speed', 'pivot_margin', 'arc_check', 'gap_aim_max_deg', 'age_correct', 'memory', 'memory_age_s', 'memory_range', 'commit_s', 'measured_pose',
         'wedge_deg', 'reverse_enabled', 'reverse_speed', 'reverse_s', 'reverse_turn_rate', 'reverse_block_s', 'back_tol', 'enabled', 'port', 'baud', 'bucket_wait_s'}
-STEP_NAMES = {'s': 'time', 'x': 'ahead', 'y': 'left', 'do': 'there', 'hz': 'shakes per s', 'see': 'sees with', 'mode': 'AUTO does', 'move_deg_s': 'move speed', 'zero_raw': 'lift zero (encoder)', 'steps': '', 'poses': 'pose', 'points': 'point',
+STEP_NAMES = {'s': 'time', 'x': 'ahead', 'y': 'left', 'do': 'there', 'hz': 'shakes per s', 'see': 'sees with', 'mode': 'AUTO does', 'move_deg_s': 'move speed', 'lift_zero': 'lift 0 at encoder', 'lift_min': 'lift lower end', 'lift_max': 'lift upper end', 'lift_free': 'CH3 without ends', 'steps': '', 'poses': 'pose', 'points': 'point',
               'sequences': '', 'run': '', 'set': '', 'dig': 'digging uses', 'dump': 'dumping uses',
               'tx': 'transmitter', 'ch': 'channel', 'rev': 'reversed', 'low': 'switch low', 'mid': 'switch middle', 'high': 'switch high', 'gyro': 'gyro reset'}
 
@@ -301,7 +302,7 @@ def store(data, changed):
 
 # ---------------------------------------------------------------- dig and dump
 def aim(data, step, k):
-    """Tilt (us) or lift (deg) a step goes to, None = stays."""
+    """Tilt (us) or lift (encoder value) a step goes to, None = stays."""
     v = step[k]
     return None if v == '' else next((p[k] for p in data['poses'] if p['name'] == v), v)
 
@@ -313,7 +314,7 @@ def segments(data, steps):
     for s in steps:
         t1, l1 = (old if (new := aim(data, s, k)) is None else new for k, old in (('tilt', t), ('lift', l)))
         ms = round(s['s'] * 1000) if (s['s'] or 0) > 0 else 0
-        ms = ms or max(50, int(max(abs(t1 - t), 2 * abs(l1 - l)) * 1000 / (pace(data) * 2000 / 270)))
+        ms = ms or max(50, int(max(abs(t1 - t), abs(l1 - l) / 5.69) * 1000 / (pace(data) * 2000 / 270)))
         out.append([at, ms / 1000, t, t1, l, l1, s['drive'], s['shake']])
         t, l, at = t1, l1, at + ms / 1000
     return out
@@ -335,9 +336,8 @@ def used(data, what):
 
 
 def travel(data):
-    """Lowest and highest lift the rover goes to, deg from the dig start: below 0 when the arms go up against the encoder's count."""
-    lifts = [0, round(data['poses'][0]['lift']), *(round(aim(data, s, 'lift') or 0) for w in ('dig', 'dump') for s in used(data, w))]
-    return min(lifts), max(lifts)
+    """The fixed ends of the lift, by hand and in AUTO (operator 2026-12-30): the encoder's value from the zero."""
+    return round(data['lift_min']), round(data['lift_max'])
 
 
 POWERS = 'stm.pivot_us', 'stm.max_drive_us', 'fa.min_us', 'fa.cap_us', 'fa.stuck_max_us'
@@ -359,28 +359,31 @@ def header(data, changed={}):
     now = values(data, on_disk) | {k: (v, '') for k, v in changed.items()}
     f, idle, tx, fw = lambda v: f'{float(v)!r}f', data['poses'][0], data['tx'], lambda k: now['fw.' + k][0]
     low, top = travel(data)
+    lift = lambda v: min(max(round(v), low), top)
     ends = [round(fw('TILT_FROM')), round(fw('TILT_TO'))][::-1 if tx['tilt'].get('rev') else 1]
 
     def table(what):
-        rows = [[*('STAY' if (v := aim(data, s, k)) is None else str(round(v)) for k in ('tilt', 'lift')), str(round(s['drive'])), str(max(0, round((s['s'] or 0) * 1000))), f(s['shake']), f(s['hz'])] for s in used(data, what)]
+        rows = [[*('STAY' if (v := aim(data, s, k)) is None else str(lift(v) if k == 'lift' else round(v)) for k in ('tilt', 'lift')), str(round(s['drive'])), str(max(0, round((s['s'] or 0) * 1000))), f(s['shake']), f(s['hz'])] for s in used(data, what)]
         return '\n'.join(f"  {{{', '.join(r)}}},".ljust(44) + '// ' + re.sub(r'[^\w .,:+-]', ' ', s['what']).strip() for r, s in zip(rows, used(data, what)))
     return f"""// Made by bench/dashboard.py out of bench/dashboard.json: change it in the dashboard, not here.
 #pragma once
-#define LIFT_TOP {top}          // deg from the dig start: the highest and the lowest place it goes to, never driven further
+#define LIFT_TOP ({top})        // the lift's encoder value, counted on past 0 and 4095: its fixed ends, by hand and in AUTO
 #define LIFT_LOW ({low})
-#define LIFT_ZERO_RAW {round(data['zero_raw']) % 4096}    // what the encoder reads at lift 0 = dig start
+#define LIFT_ZERO {round(data['lift_zero']) % 4096}        // what the encoder itself says where the lift is 0
+#define LIFT_DIR ({-1 if data['lift_dir'] < 0 else 1})         // -1: counts the other way round than the encoder, so that arm up = more
 #define ESC_MAX {most_drive(data, now)}           // us: never more drive power
-static const float LIFT_JUMP = {f(fw('JUMP_DEG'))};               // deg between two readings of the lift's encoder: more is a jump, no signal to the motor
+static const float LIFT_JUMP = {f(fw('JUMP'))}, LIFT_DEADBAND = {f(fw('DEADBAND'))};      // counts: more between two readings is a jump, no signal to the motor; this near to its goal it stands
 // transmitter: which channel does what, 0 = CH1, -1 = none; a sign of -1 turns it round; the tilt servo's pulse at the ends of its stick
 static const int {', '.join(f"{c} = {(tx[k].get('ch') or 0) - 1}" for k, c in KEYS.items())};
 static const int STEER_SIGN = {-1 if tx['steer'].get('rev') else 1}, THROTTLE_SIGN = {-1 if tx['drive'].get('rev') else 1}, LIFT_SIGN = {-1 if tx['lift'].get('rev') else 1}, TILT_FROM = {ends[0]}, TILT_TO = {ends[1]};
 static const int STICK_DEADZONE = {round(fw('STICK_DEAD'))}, LIFT_DEADZONE = {round(fw('LIFT_DEAD'))};                // us round the middle
+static const bool LIFT_FREE = {'true' if data.get('lift_free') else 'false'};           // by hand without ends, to set the mechanism again; AUTO keeps them
 static const char MODE_LOW = '{tx['low']}', MODE_MID = '{tx['mid']}', MODE_HIGH = '{tx['high']}';     // O off, M by hand, A autonomy
-static const int IDLE_TILT = {round(idle['tilt'])}, IDLE_LIFT = {round(idle['lift'])};   // us, deg
+static const int IDLE_TILT = {round(idle['tilt'])}, IDLE_LIFT = {lift(idle['lift'])};   // us, encoder value
 static const float MOVE_DEG_S = {f(pace(data))};             // steps without a time: degrees of the tilt servo per second
 static const float TURN_LEAD_S = {f(fw('TURN_LEAD_S'))}, MANUAL_SCALE = {f(fw('MANUAL_SCALE'))}, MANUAL_W_MAX = {f(fw('MANUAL_W_MAX'))}, LIFT_SHARE = {f(fw('LIFT_SHARE'))};
-struct Step {{ int tilt, lift, drive, ms; float shake_deg, shake_hz; }};   // us, deg, us (+ forward), ms (0 = as long as the move needs)
-static const int STAY = -9999, MAX_STEPS = {max(24, *(len(used(data, w)) for w in ('dig', 'dump')))};
+struct Step {{ int tilt, lift, drive, ms; float shake_deg, shake_hz; }};   // us, encoder value, us (+ forward), ms (0 = as long as the move needs)
+static const int STAY = -999999, MAX_STEPS = {max(24, *(len(used(data, w)) for w in ('dig', 'dump')))};
 static const Step DIG[] = {{
 {table('dig')}
 }};
@@ -421,6 +424,8 @@ def test_args(data):
 def check(data, changed):
     """(what cannot be understood and stops it, what looks odd). Any number is allowed (operator 2026-12-29)."""
     bad, odd = [], []
+    if 'zero_raw' in data or 'lift_max' not in data:
+        return ['This page is from before the lift went by the encoder value: reload it'], odd
 
     def num(v, what, lo=-math.inf, hi=math.inf, note=''):
         if not isinstance(v, (int, float)) or isinstance(v, bool) or not abs(v) <= 1e6:
@@ -449,8 +454,10 @@ def check(data, changed):
     servo = 500, 2500, 'the servo ends at 500 and 2500 and stays there'
     for p in data['poses']:
         num(p['tilt'], f"Pose {p['name']}, tilt", *servo)
-        num(p['lift'], f"Pose {p['name']}, lift")
-    num(data['zero_raw'], 'Lift zero')
+        num(p['lift'], f"Pose {p['name']}, lift", *travel(data), 'the lift stops at its ends')
+    num(data['lift_zero'], 'Lift zero')
+    if data['lift_min'] >= data['lift_max']:
+        bad.append('The lower end of the lift must be below the upper one')
     num(data['move_deg_s'], 'Move speed', 0.001, note='it takes 60')
     names = [q['name'] for q in data['sequences']]
     if len(set(names)) < len(names) or '' in names:
@@ -495,8 +502,8 @@ def check(data, changed):
             odd.append(f"{q['name']} does not end in the idle pose: it drives on with the bucket like that")
         for i, (_, secs, t0, t1, l0, l1, drive, shake) in enumerate(seg):
             at = f"{q['name']}, step {i + 1}"
-            if abs(l1 - l0) / secs > 500:
-                odd.append(f'{at}: the lift cannot do {abs(l1 - l0):.0f} deg in {secs:g} s, it comes later')
+            if abs(l1 - l0) / secs > 5700:
+                odd.append(f'{at}: the lift cannot do {abs(l1 - l0):.0f} counts in {secs:g} s, it comes later')
             if shake and not (500 <= min(t0, t1) - abs(shake) * 2000 / 270 and max(t0, t1) + abs(shake) * 2000 / 270 <= 2500):
                 odd.append(f'{at}: the shaking is cut off where the servo ends, 500 and 2500')
             if shake and not q['steps'][i]['hz']:
@@ -506,8 +513,12 @@ def check(data, changed):
             elif 300 < abs(drive) <= 500:
                 odd.append(f'{at}: drive {drive:g} is more than it was ever driven with (300)')
     low, top = travel(data)
-    if top - low > 345:
-        odd.append(f'The lift goes over {top - low} deg. The encoder shows one turn only: switch the STM32 on near lift {(top + low) / 2:.0f}, else it can count a whole turn wrong')
+    for q in data['sequences']:
+        for i, s in enumerate(q['steps']):
+            if isinstance(s['lift'], (int, float)) and not low <= s['lift'] <= top:
+                odd.append(f"{q['name']}, step {i + 1}: lift {s['lift']:g}: the lift stops at its ends, {low} and {top}")
+    if top - low > 3925:
+        odd.append(f'The lift goes over {top - low} counts. The encoder shows one turn only, 4096: switch the STM32 on near lift {(top + low) / 2:.0f}, else it can count a whole turn wrong')
     run = data['run']
     if run['mode'] not in ('spot', 'once', 'route', 'free') or run['see'] not in ('all', 'low', 'lidar', 'camera'):
         bad.append('What AUTO does: not known')
@@ -925,17 +936,20 @@ def live(a):
 
 
 def stands(data):
-    """{tilt, lift, raw, gain, mode}: where the mechanism stands by the last lines, lift counted from the zero of these data."""
+    """{tilt, lift, raw, gain, mode}: where the mechanism stands by the last lines; lift: the encoder's value counted on past 0 and 4095.
+    None too when the two do not belong together: the program before 2026-12-30 counted degrees, or the encoder has just jumped."""
     m, l = NOW['last'].get('M'), NOW['last'].get('L')
     if not m or not l or len(l) < 9 or int(l[1]) < 0:
         return None
-    return dict(tilt=int(m[6]), lift=lift_of(int(l[1]), int(l[8]), data), raw=int(l[1]), gain=int(l[3]), mode=m[1])
-
-
-def lift_of(raw, count, data):
-    """deg from the zero of these data. The STM32 counts from the zero of the program that runs now, any whole turns are kept."""
-    flashed = raw * 360 / 4096 - count
-    return round(count + (flashed - (data['zero_raw'] or 0) * 360 / 4096 + 180) % 360 - 180)
+    # the STM32 counts from the zero and in the direction it was flashed with, the page by its own: new ones count at once, before flashing
+    said = dict(x.split('=', 1) for x in NOW['last'].get('S', []) if '=' in x)
+    if not said:
+        return None
+    ours = lambda v: data['lift_dir'] * (int(said.get('zero', 0)) + int(said.get('dir', 1)) * int(v) - round(data['lift_zero']))
+    lift, raw = ours(l[8]), ours(l[1]) % 4096
+    if (round(data['lift_zero']) % 4096, data['lift_dir']) != (int(said.get('zero', 0)), int(said.get('dir', 1))):      # as the STM32 will say it after flashing
+        lift -= 4096 * round((lift - sum(travel(data)) / 2) / 4096)
+    return dict(tilt=int(m[6]), lift=lift, raw=raw, gain=int(l[3]), mode=m[1]) if abs((lift - raw + 2048) % 4096 - 2048) <= 60 else None
 
 
 GYRO = r'''

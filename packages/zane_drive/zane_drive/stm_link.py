@@ -42,9 +42,9 @@ def bucket(seq, bucket_id, routine):
     return frame(f'X,{int(seq)},{int(bucket_id)},{routine}')
 
 
-def servos(seq, tilt_us, lift_us):
+def servos(seq, tilt_us, lift):
     """Servo pulses in us (500..2500), 0 = release (no pulses)."""
-    return frame(f'V,{int(seq)},{int(tilt_us)},{int(lift_us)}')
+    return frame(f'V,{int(seq)},{int(tilt_us)},{int(lift)}')
 
 
 def reset_gyro(seq):
@@ -56,7 +56,7 @@ def gains(seq, kp_head, kff, kp, ki, i_max, w_max):
     return frame(f'K,{int(seq)},' + ','.join(f'{float(v):.4g}' for v in (kp_head, kff, kp, ki, i_max, w_max)))
 
 
-STATUS_FIELDS = ('ms', 'mode', 'rx', 'failsafe', 'right_us', 'left_us', 'tilt_us', 'lift_us', 'yaw', 'flags')
+STATUS_FIELDS = ('ms', 'mode', 'rx', 'failsafe', 'right_us', 'left_us', 'tilt_us', 'lift', 'yaw', 'flags')
 
 
 def parse(line):
@@ -64,7 +64,7 @@ def parse(line):
     '#R,ms,ch1..ch14*XX' -> ('R', {'ms', 'ch': [14 x us], 0 = receiver lost}) ;
     '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ;
     '#D,id,result,turned_mrad*XX' -> ('D', {'id', 'result' OK|TIMEOUT|ABORT, 'turned' rad}) ;
-    '#X,id,result,tilt_us,lift_us*XX' -> ('X', {'id', 'result' OK|ABORT|JUMP, 'tilt_us', 'lift_us'}) ;
+    '#X,id,result,tilt_us,lift*XX' -> ('X', {'id', 'result' OK|ABORT|JUMP, 'tilt_us', 'lift' encoder value}) ;
     '#S,ms=..,mode=..,...*XX' -> ('S', 'ms=..,mode=..,...'): once a second everything the board measures ; else None."""
     if isinstance(line, bytes):
         line = line.decode('ascii', 'replace')
@@ -81,7 +81,7 @@ def parse(line):
         if f[0] == 'D' and len(f) == 4:
             return 'D', {'id': int(f[1]), 'result': f[2], 'turned': int(f[3]) / 1000.0}
         if f[0] == 'X' and len(f) == 5:
-            return 'X', {'id': int(f[1]), 'result': f[2], 'tilt_us': int(f[3]), 'lift_us': int(f[4])}
+            return 'X', {'id': int(f[1]), 'result': f[2], 'tilt_us': int(f[3]), 'lift': int(f[4])}
         if f[0] == 'E' and len(f) == 3 and f[2] in ('O', 'M', 'A'):
             return 'E', {'ms': int(f[1]), 'mode': f[2]}
         if f[0] == 'S' and len(f) > 2:

@@ -18,7 +18,7 @@
 //   i-BUS in PA3 (USART2 RX) | Pi: PA9 TX -> Pi GPIO15 RX, PA10 RX <- Pi GPIO14 TX (USART1, 115200)
 //   MPU6050 I2C1 PB6 SCL / PB7 SDA (0x68) | ESC left PB9 (TIM4 CH4; PB0 died 2026-12-25), right PB1 (TIM3 CH4)
 //   lift encoder AS5600 on the same I2C1 (0x36, operator 2026-12-25; the lift's servo board is gone); the lift motor's
-//   signal on PB5 runs until the encoder shows the wanted angle (lift.h) in AUTO: the bucket routines and $V. MANUAL: as long as CH3 is out of its middle.
+//   signal on PB5 runs until the encoder shows the wanted value (lift.h) in AUTO: the bucket routines and $V. MANUAL: as long as CH3 is out of its middle.
 //   tilt servo PB4 (TIM3 CH1), lift PB5 (TIM3 CH2) (swapped by the operator 2026-12-25). ESC forward = above 1500 us (2026-12-26).
 //
 // Pi -> STM32 (ASCII line, '*XX' = XOR of the chars between '$' and '*'):
@@ -26,7 +26,7 @@
 //                                           0 = hold the heading it had when the rate went to 0) | B same backward
 //                                           (operator 2026-12-17 test sequence) | P pivot at
 //                                           effort_us, direction sign(arg). Send >= 10 Hz (keep-alive).
-//   $V,<seq>,<tilt_us>,<lift_us>*XX        servos: 500..2500 us, 0 = release (no pulses)
+//   $V,<seq>,<tilt_us>,<lift>*XX           tilt 500..2500 us, lift: raw encoder value, counted on past 0 and 4095 (lift.h); 0 = release (no pulses)
 //   $K,<seq>,<kp_head>,<kff>,<kp>,<ki>,<i_max>,<w_max>*XX   yaw PID gains (us per rad/s; w_max rad/s)
 //   $Z,<seq>*XX                            gyro reset (operator 2026-12-29), in every mode: the direction counts from 0 again in #S and the bias is measured
 //                                           anew at the next 1 s standing still. BUSY while the Pi drives. The yaw in #M counts on: the Pi goes by it
@@ -41,13 +41,14 @@
 //   #D,<id>,<result>,<turned_mrad>*XX       turn finished: OK (reached; measured 0.3 s after stopping, so the coast is
 //                                           included) | TIMEOUT (did not get there: stuck) | ABORT (cancelled, mode
 //                                           change or Pi silent). Sent 3 times.
-//   #X,<id>,<result>,<tilt_us>,<lift_us>*XX bucket routine finished: OK | ABORT (cancelled, mode change or Pi silent) | JUMP (finished without
+//   #X,<id>,<result>,<tilt_us>,<lift>*XX    bucket routine finished: OK | ABORT (cancelled, mode change or Pi silent) | JUMP (finished without
 //                                           the lift: its encoder jumped and stayed wrong); the servos are held at the pulses given. Sent 3 times.
-//   #M,<ms>,<mode>,<rx>,<fs>,<right_us>,<left_us>,<tilt_us>,<lift_us>,<yaw_mrad>,<flags>*XX   10 Hz + on mode change
+//   #M,<ms>,<mode>,<rx>,<fs>,<right_us>,<left_us>,<tilt_us>,<lift>,<yaw_mrad>,<flags>*XX   10 Hz + on mode change
 //   #R,<ms>,<ch1>,...,<ch14>*XX            10 Hz: receiver channels in us (0 = receiver lost), for checking the transmitter
-//   #L,<ms>,<raw>,<status>,<agc>,<enc_errors>,<mpu_errors>,<lift_pulse>,<lift_stuck>,<lift_deg>*XX   10 Hz: lift encoder AS5600: raw angle 0..4095 (-1 = no
+//   #L,<ms>,<raw>,<status>,<agc>,<enc_errors>,<mpu_errors>,<lift_pulse>,<lift_stuck>,<lift>*XX   10 Hz: lift encoder AS5600: raw value 0..4095 (-1 = no
 //                                           answer), status 32 magnet seen | 16 too weak | 8 too strong, agc gain, failed
-//                                           reads of the encoder and of the MPU since start (same I2C bus); lift_stuck 1 did not move, 2 the reading jumped
+//                                           reads of the encoder and of the MPU since start (same I2C bus); lift_stuck 1 did not move, 2 the reading jumped;
+//                                           lift: the raw value counted on past 0 and 4095
 //   #S,ms=..,mode=..,yaw=..,...*XX          once a second everything measured, in words (operator 2026-12-29): say() below. For the dashboard and the recording
 //   #E,<ms>,<mode>*XX                       on every mode change, sent 3 times (O off, M manual, A auto: Pi takes over)
 //        mode O/M/A, rx 1 = receiver frames ok, fs 1 = Pi link failsafe, flags: 1 gyro calibrated, 2 I2C error,
@@ -115,8 +116,8 @@ void finish_turn(const char *result);
 // on sand 2026-12-09) with the v2 poses the operator set by transmitter 2026-12-22. Pulses in us; drive offsets + forward.
 static const float B_US_PER_DEG = 2000.0f / 270.0f;   // the v1 degree values: 270 deg servo over 500..2500 us
 // poses, steps, speeds and times: sequences.h, made by bench/dashboard.py (operator 2026-12-29)
-static const int B_IDLE_T = IDLE_TILT, B_IDLE_L = 900 + 2 * (IDLE_LIFT - LIFT_LOW);   // idle / carry pose, lift 2 us per degree above the lowest
-static const float B_MOVE_US_S = MOVE_DEG_S * B_US_PER_DEG;   // moves without a time of their own
+static const int B_IDLE_T = IDLE_TILT, B_IDLE_L = IDLE_LIFT ? IDLE_LIFT : 1;   // idle / carry pose
+static const float B_MOVE_US_S = MOVE_DEG_S * B_US_PER_DEG, B_MOVE_RAW_S = B_MOVE_US_S * 5.69f;   // moves without a time of their own: tilt us/s, lift counts/s
 struct BSeg { uint32_t ms; int t0, l0, t1, l1, drive; float shake_us, shake_hz; };
 BSeg bseg[MAX_STEPS];
 int bseg_n = 0, bseg_i = 0;
@@ -140,9 +141,8 @@ bool holding = false, calibrated = false, i2c_error = false, saturated = false;
 uint32_t moving_ms = 0;
 
 Lift lift_ctl;
-// LIFT_ZERO_RAW (sequences.h): what the encoder reads at lift 0 = excavate. Read that pose again in the dashboard whenever the pulley or the magnet is
-// changed. Up = the encoder's number rises, the motor's pulse above 1500 (cable wound anew 2026-12-28)
-static const float LIFT_ZERO = LIFT_ZERO_RAW * 360.0f / 4096;
+// Take every pose again in the dashboard whenever the pulley or the magnet is changed. A pulse above 1500 = the chip's number rises (measured again
+// 2026-12-30); with LIFT_DIR -1 ours falls then: arm up = more (operator 2026-12-30).
 int lift_sig = 0;                              // pulse on PB5, 0 = none
 bool lift_free = false;                        // MANUAL: CH3 has been in its middle, from now on it moves the lift
 extern int enc_raw, enc_status;
@@ -159,17 +159,24 @@ void write_esc(float right_off, float left_off) {   // forward offsets in us (+ 
   set_channel(4, out_right);                   // 2026-12-26: turning was right while forward was reversed, so the ESC on PB1
   set_channel(3, out_left);                    // drives the right side and the one on PB9 the left
 }
-void write_servos(int tilt, int lift, int lift_run = 0) {   // lift: where to; or lift_run: the motor's pulse itself, no end stop
+void write_servos(int tilt, int lift, int lift_run = 0) {   // lift: where to; or lift_run: the motor's pulse itself, between the same ends
   out_tilt = tilt ? constrain(tilt, SERVO_MIN, SERVO_MAX) : 0;
   out_lift = lift;                              // lift.h keeps it between LIFT_LOW and LIFT_TOP
-  lift_sig = lift_ctl.step(out_lift, fmodf(enc_raw * (360.0f / 4096) + 360.0f - LIFT_ZERO, 360.0f), enc_raw >= 0 && (enc_status & 32), millis());
+  lift_sig = lift_ctl.step(out_lift, enc_raw, enc_raw >= 0 && (enc_status & 32), millis());
+  if (LIFT_DIR < 0 && lift_sig) lift_sig = 2 * NEUTRAL - lift_sig;      // counted the other way round than the chip, so the motor too
   if (mode != M_AUTO && !out_lift) lift_ctl.trust();   // nothing goes by it now
-  if (lift_run) lift_sig = lift_run;
+  if (lift_run) {                               // by hand: slower near LIFT_LOW and LIFT_TOP and no further (operator 2026-12-30); without the encoder it stands. LIFT_FREE: no ends, to set the mechanism again
+    int up = (lift_run - NEUTRAL) * LIFT_DIR;
+    float left = up > 0 ? lift_ctl.top - lift_ctl.pos : lift_ctl.pos - lift_ctl.low;
+    int most = LIFT_FREE ? 500 : left <= 0 || enc_raw < 0 || !(enc_status & 32) ? 0 : (int)max(0.0f, Lift::KP * left + Lift::START - Lift::KD * fabsf(lift_ctl.vel));
+    lift_sig = lift_run = NEUTRAL + constrain(lift_run - NEUTRAL, -most, most);
+  }
   if (lift_run && lift_run != NEUTRAL) lift_ctl.ran = millis();      // it moves: a bigger step is no jump yet
   set_channel(2, lift_sig);
   set_channel(1, out_tilt);
 }
-int lift_now_us() { return max(900, 900 + (int)lroundf((lift_ctl.pos - lift_ctl.low) * 2)); }   // the command that is where the lift stands
+int lift_cmd(float raw) { int v = (int)lroundf(raw); return v ? v : 1; }   // 0 means no signal, so a goal of 0 is 1
+int lift_now() { return lift_cmd(lift_ctl.pos); }   // the command that is where the lift stands
 void all_safe() { write_esc(0, 0); write_servos(0, 0); }
 
 // ---------------- MPU6050 ----------------
@@ -243,7 +250,7 @@ void enc_read(uint32_t now) {                  // 100 Hz; a missing encoder is a
   if ((int32_t)(now - enc_next_ms) < 0) return;
   uint8_t b[3], g;
   bool ok = enc_read_regs(0x0B, b, 3) && enc_read_regs(0x1A, &g, 1);   // status, raw angle high / low; gain
-  if (ok) { enc_status = b[0] & 0x38; enc_raw = ((b[1] & 0x0F) << 8) | b[2]; enc_agc = g; }
+  if (ok) { enc_status = b[0] & 0x38; enc_raw = (LIFT_DIR * ((((b[1] & 0x0F) << 8) | b[2]) - LIFT_ZERO)) & 4095; enc_agc = g; }       // LIFT_ZERO: what the chip says where the operator wants 0
   else { enc_raw = -1; enc_status = enc_agc = 0; enc_errors++; }
   enc_next_ms = now + (ok ? 10 : 200);
 }
@@ -420,7 +427,7 @@ void handle_pi(char *s, uint8_t n) {
     }
     case 'V': {
       long t, li;
-      if (!next_long(p, t) || !next_long(p, li) || *p || t < 0 || t > SERVO_MAX || li < 0) {
+      if (!next_long(p, t) || !next_long(p, li) || *p || t < 0 || t > SERVO_MAX || labs(li) > 99999) {
         ack(seq, "BAD"); return;
       }
       if (mode != M_AUTO) { ack(seq, "NOTAUTO"); return; }
@@ -532,9 +539,9 @@ void run_manual(float dt) {
   float room = HAND_MAX - fabsf(steer);
   fwd = constrain(fwd, -room, room);
   write_esc(fwd + steer, fwd - steer);         // + steer = left turn: right side faster
-  // CH_LIFT above its middle: the arms go up, below: down (operator 2026-12-29), as long as the stick is there, faster further out, no end stop. Only once the
+  // CH_LIFT above its middle: the arms go up, below: down (operator 2026-12-29), as long as the stick is there, faster further out, up to the ends. Only once the
   // stick has been in the middle in this MANUAL: the transmitter is switched on with it down
-  write_servos(hand_tilt(), 0, NEUTRAL + lift_by_stick(stick(CH_LIFT, LIFT_SIGN), lift_free, LIFT_DEADZONE, LIFT_SHARE));      // the angle is counted on, past the ends too: AUTO goes by it
+  write_servos(hand_tilt(), 0, NEUTRAL + lift_by_stick(stick(CH_LIFT, LIFT_SIGN), lift_free, LIFT_DEADZONE, LIFT_SHARE));
 }
 
 void finish_turn(const char *result) {
@@ -562,13 +569,13 @@ void run_turn(uint32_t now) {
 }
 
 void start_bucket(long id, char routine) {
-  int t = out_tilt ? out_tilt : B_IDLE_T, l = out_lift ? out_lift : lift_now_us();   // shortcut: released tilt = assume idle
+  int t = out_tilt ? out_tilt : B_IDLE_T, l = out_lift ? out_lift : lift_now();   // shortcut: released tilt = assume idle
   const Step *s = routine == 'E' ? DIG : DUMP;
   bseg_n = routine == 'E' ? sizeof DIG / sizeof *DIG : sizeof DUMP / sizeof *DUMP;
   for (int i = 0; i < bseg_n; i++, s++) {
-    int t1 = s->tilt == STAY ? t : s->tilt, l1 = s->lift == STAY ? l : 900 + 2 * (s->lift - LIFT_LOW);
-    int span = max(abs(t1 - t), abs(l1 - l));     // no time given: both arrive together at the move speed (v1 _move)
-    bseg[i] = {s->ms ? (uint32_t)s->ms : max((uint32_t)50, (uint32_t)(span * 1000.0f / B_MOVE_US_S)), t, l, t1, l1, s->drive, s->shake_deg * B_US_PER_DEG, s->shake_hz};
+    int t1 = s->tilt == STAY ? t : s->tilt, l1 = s->lift == STAY ? l : lift_cmd(s->lift);
+    float secs = max(abs(t1 - t) / B_MOVE_US_S, abs(l1 - l) / B_MOVE_RAW_S);     // no time given: both arrive together at the move speed (v1 _move)
+    bseg[i] = {s->ms ? (uint32_t)s->ms : max((uint32_t)50, (uint32_t)(secs * 1000)), t, l, t1, l1, s->drive, s->shake_deg * B_US_PER_DEG, s->shake_hz};
     t = t1; l = l1;
   }
   bucket_id = id; bucket_active = true; bucket_last[0] = '\0';
@@ -597,7 +604,7 @@ void run_bucket(float dt, uint32_t now) {
   float t = s.t0 + (s.t1 - s.t0) * f, l = s.l0 + (s.l1 - s.l0) * f;
   t += s.shake_us * sinf(6.2831853f * s.shake_hz * el * 0.001f);
   pi_tilt = constrain((int)lroundf(t), SERVO_MIN, SERVO_MAX);
-  pi_lift = (int)lroundf(l);
+  pi_lift = lift_cmd(l);
   if (s.drive) {                               // straight, holding the heading like D / B
     float steer = steer_pid(0.0f, true, (float)abs(s.drive), dt);
     write_esc(s.drive + steer, s.drive - steer);
@@ -648,7 +655,7 @@ void update_mode(uint32_t now) {
     if (turn_active) finish_turn("ABORT");
     if (bucket_active) finish_bucket("ABORT");
     pi_failsafe = true; pi_drive = 'S';         // entering/leaving AUTO: wait for a fresh stop from the Pi
-    if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = lift_ctl.seen ? lift_now_us() : 0; }   // hold them where they are
+    if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = lift_ctl.seen ? lift_now() : 0; }   // hold them where they are
     else { pi_tilt = pi_lift = 0; }
     hand_key = 0;
     if (mode == M_AUTO) reset_gyro();           // operator 2026-12-29: every autonomy starts from 0
@@ -680,13 +687,13 @@ const char *dec(char *b, float v, int n = 10) {  // one digit after the point, o
 void say(uint32_t now) {                       // once a second everything this board measures or commands (operator 2026-12-29): serial monitor, recording
   const float D = 57.29578f;
   char b[310], f[6][12], goal[12] = "-";
-  if (out_lift) snprintf(goal, sizeof goal, "%ld", lroundf(constrain(LIFT_LOW + (out_lift - 900) * 0.5f, (float)LIFT_LOW, (float)LIFT_TOP)));
+  if (out_lift) snprintf(goal, sizeof goal, "%d", constrain(out_lift, LIFT_LOW, LIFT_TOP));
   // yaw since the last reset, + left; tilt: the servo's pulse and its angle as commanded (it reports none); motor: the lift motor's pulse, 0 = no signal
-  snprintf(b, sizeof b, "S,ms=%lu,mode=%c,yaw=%s,turn=%s,nose=%s,side=%s,tilt=%d,tiltdeg=%d,lift=%s,goal=%s,raw=%d,magnet=%d,motor=%d,jumps=%d,stuck=%d,right=%d,left=%d,"
-           "rx=%d,pi=%d,enc_err=%lu,mpu_err=%lu,resets=%d,bias=%s", (unsigned long)now, mode, dec(f[0], (yaw - yaw_zero) * D), dec(f[1], gz * D), dec(f[2], nose_up() * D),
-           dec(f[3], left_up() * D), out_tilt, out_tilt ? (int)lroundf((out_tilt - SERVO_MIN) / B_US_PER_DEG) : 0, dec(f[4], lift_ctl.pos), goal, enc_raw, enc_agc, lift_sig,
+  snprintf(b, sizeof b, "S,ms=%lu,mode=%c,yaw=%s,turn=%s,nose=%s,side=%s,tilt=%d,tiltdeg=%d,lift=%ld,goal=%s,raw=%d,magnet=%d,motor=%d,jumps=%d,stuck=%d,right=%d,left=%d,"
+           "rx=%d,pi=%d,enc_err=%lu,mpu_err=%lu,resets=%d,bias=%s,zero=%d,dir=%d", (unsigned long)now, mode, dec(f[0], (yaw - yaw_zero) * D), dec(f[1], gz * D), dec(f[2], nose_up() * D),
+           dec(f[3], left_up() * D), out_tilt, out_tilt ? (int)lroundf((out_tilt - SERVO_MIN) / B_US_PER_DEG) : 0, lroundf(lift_ctl.pos), goal, enc_raw, enc_agc, lift_sig,
            lift_ctl.jumps, lift_ctl.jumped ? 2 : lift_ctl.fault ? 1 : 0, out_right, out_left, rx_ok ? 1 : 0, mode == M_AUTO && !pi_failsafe ? 1 : 0,
-           (unsigned long)enc_errors, (unsigned long)mpu_errors, resets, dec(f[5], bias[2] * D, 100));
+           (unsigned long)enc_errors, (unsigned long)mpu_errors, resets, dec(f[5], bias[2] * D, 100), LIFT_ZERO, LIFT_DIR);
   send(b);
 }
 
@@ -715,7 +722,7 @@ void setup() {
                                                       // first 1 s standing still instead of running uncalibrated
   for (int i = 0; i < 14; i++) ch[i] = 1500;
   if (CH_MODE >= 0) ch[CH_MODE] = 1000;
-  lift_ctl.jump = LIFT_JUMP;
+  lift_ctl.jump = LIFT_JUMP; lift_ctl.dead = LIFT_DEADBAND;
   while (rx.available()) rx.read();            // stick positions from before the calibration are old
   next_loop = micros();
 }

@@ -4,7 +4,7 @@ The transmitter's CH6 sets the mode on the STM32 (~1000 OFF, ~1500 MANUAL, ~2000
 sends an event at once; on AUTO the Pi takes over. This node only matters in AUTO:
   /cmd_vel (planner Twist) -> drive frames at send_hz (also the keep-alive; the STM32 stops 300 ms after the last).
      straight (w == 0): the STM32 holds its heading; curving: yaw rate; v == 0, w != 0: pivot at pivot_us; never back.
-  /servo_cmd (Int32MultiArray [tilt_us, lift_us], 0 = release) -> servo frames (on change and every second).
+  /servo_cmd (Int32MultiArray [tilt us, lift encoder value], 0 = release) -> servo frames (on change and every second).
   /turn_cmd (Float32, rad, + left) -> turn-by-angle on the STM32 (operator 2026-12-19): it turns that angle with its
      gyro at pivot_us and reports done; /turn_done (Float32MultiArray [asked, turned, ok 1/0]) is published then.
      While a turn runs, /cmd_vel is ignored (the turn's own frame is the keep-alive).
@@ -213,8 +213,8 @@ class StmBridge(Node):
                 with self.lock:
                     if self.bucket is not None and d['id'] == self.bucket['id']:
                         self.get_logger().info(f"bucket {d['id']} {self.bucket['routine']} {d['result']}: servos held "
-                                               f"at tilt {d['tilt_us']} / lift {d['lift_us']} us")
-                        self.servo = (d['tilt_us'], d['lift_us'])   # keep the bucket where the routine left it
+                                               f"at tilt {d['tilt_us']} us / lift {d['lift']}")
+                        self.servo = (d['tilt_us'], d['lift'])   # keep the bucket where the routine left it
                         self._bucket_over(d['result'])
                 continue
             if kind == 'E':

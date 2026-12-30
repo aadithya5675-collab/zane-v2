@@ -237,19 +237,21 @@ function take(o, keys, name) {                            // the mechanism's pla
 }
 function here(tilt) {                                     // null and why, if there is nothing to take
   const p = fresh() ? live.pose : null
-  taken = !p ? 'Nothing taken: no values from the rover' : tilt && !p.tilt ? 'Nothing taken: in OFF the tilt servo has no position, switch to MANUAL' : ''
+  taken = !p ? fresh() ? 'Nothing taken: the STM32 still has the program from before the encoder values. Press Set values first' : 'Nothing taken: no values from the rover' : tilt && !p.tilt ? 'Nothing taken: in OFF the tilt servo has no position, switch to MANUAL' : ''
   return taken ? null : p
 }
-function zero() {                                         // the others stay where they are, so their numbers change
+function atDig() {                                        // the poses keep their numbers, the zero moves so that dig start is where the arm stands
   const p = here(false)
   if (p) {
-    for (const o of [...data.poses, ...steps()]) if (typeof o.lift === 'number') o.lift -= p.lift
-    data.zero_raw = p.raw; taken = p.lift ? `This is lift 0 now. The other lifts were changed by ${-p.lift}° to stay where they are` : 'This is lift 0 now'
+    data.lift_zero = ((data.lift_zero + data.lift_dir * (p.lift - data.poses[1].lift)) % 4096 + 4096) % 4096; data.lift_free = false
+    taken = `Mapped: the arm is at dig start, lift ${data.poses[1].lift}. All poses follow it and CH3 has its ends again. Now press Set values`
   }
   again()
 }
-const strip = () => el('section', {}, el('h2', { textContent: 'Where it is now' }), el('p', { id: 'link', className: 'soft dot' }), el('div', { className: 'facts' }, [['tilt', 'tilt, µs'], ['lift', 'lift, °'], ['raw', 'encoder'], ['gain', 'magnet']].map(([k, t]) => el('div', {}, el('b', { id: 'at-' + k, textContent: '–' }), el('span', { textContent: t })))),
-  el('div', { className: 'read', style: 'margin-bottom:0' }, button('Make this lift 0', 'Make this lift 0', zero), el('span', { className: 'soft', textContent: taken })))
+const strip = () => el('section', {}, el('h2', { textContent: 'Where it is now' }), el('p', { id: 'link', className: 'soft dot' }), el('div', { className: 'facts' }, [['tilt', 'tilt, µs'], ['lift', 'lift'], ['raw', 'encoder'], ['gain', 'magnet']].map(([k, t]) => el('div', {}, el('b', { id: 'at-' + k, textContent: '–' }), el('span', { textContent: t })))),
+  el('div', { className: 'read', style: 'margin-bottom:0' }, button('The arm is at dig start', 'Map all poses: the arm is at dig start now', atDig),
+    el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: !data.lift_free, ariaLabel: 'CH3 stops at the ends', onchange: e => { data.lift_free = !e.target.checked; again() } }), 'CH3 stops at the ends'),
+    el('span', { className: 'soft', textContent: taken || (data.lift_free ? 'CH3 has NO ends: watch the arm. ' : '') + `The lift goes from ${data.lift_min} to ${data.lift_max}.` })))
 function place(s, k, i) {
   const own = typeof s[k] === 'number' || s[k] === null, d = data.poses[0][k]
   return el('td', {}, el('div', { className: own ? 'own' : '' }, choose(own ? '#' : s[k] === '' ? '' : '=' + s[k], [['', 'stays'], ...data.poses.map(p => ['=' + p.name, `${p.name}  ${p[k]}`]), ['#', 'own'], ['!', 'take now']], `Step ${i + 1} ${k}`,
@@ -265,7 +267,7 @@ function bucketTab() {
   return [[strip(), el('section', {}, el('h2', { textContent: 'Poses' }), el('p', { className: 'soft', textContent: 'Bring the bucket there by hand (transmitter in MANUAL), then press Take. Or type any number, minus too.' }),
     el('div', { className: 'cards' }, data.poses.map((p, i) => el('div', { className: 'card' }, el('div', { className: 'top' }, i < 2 ? el('b', { textContent: p.name }) : text(p, 'name', 'Name of the pose', (a, b) => steps().forEach(s => { for (const k of ['tilt', 'lift']) if (s[k] === a) s[k] = b })),
       button('Take', `Take "${p.name}" from the rover`, () => take(p, ['tilt', 'lift'], p.name)), i > 1 && quiet('bin', 'Delete ' + p.name, () => { steps().forEach(s => { for (const k of ['tilt', 'lift']) if (s[k] === p.name) s[k] = p[k] }); data.poses.splice(i, 1); again() })),
-      el('div', { className: 'two' }, field(p, 'tilt', 'µs', '7.4 µs of the servo are 1°'), field(p, 'lift', '°', 'Degrees from lift 0'))))),
+      el('div', { className: 'two' }, field(p, 'tilt', 'µs', '7.4 µs of the servo are 1°'), field(p, 'lift', '', 'Encoder value, counted on past 0 and 4095'))))),
     button([icon('plus'), 'Pose'], 'Add a pose', () => { data.poses.push({ ...data.poses[0], name: free('new pose') }); again() }, { style: 'margin-top:12px' }))],
   el('section', {}, el('div', { className: 'head' }, el('div', { className: 'seg' }, data.sequences.map(s => button(s.name, 'Show ' + s.name, () => { show(s.name); draw() }, { ariaPressed: s.name === seq }))),
       button([icon('plus'), 'Sequence'], 'Add a sequence', () => { const name = free('New sequence'); data.sequences.push({ name, steps: [{ what: 'Back to idle', tilt: 'idle', lift: 'idle', drive: 0, s: null, shake: 0, hz: 0 }] }); show(name); again() })),
@@ -273,7 +275,7 @@ function bucketTab() {
       quiet('copy', 'Copy this sequence', () => { const name = free(q.name + ' copy'); data.sequences.splice(n + 1, 0, { ...structuredClone(q), name }); show(name); again() }),
       quiet('bin', used ? 'In use: use another one for this first' : 'Delete this sequence', () => { data.sequences.splice(n, 1); again() }, used)),
     el('div', { id: 'chart' }), el('div', { className: 'read' }, button([icon('play'), 'Play'], 'Play the sequence on the chart', play, { id: 'play' }), el('span', { id: 'at' })),
-    el('div', { className: 'wide' }, el('table', {}, el('thead', {}, el('tr', {}, head('', 30), head('Step'), head('Tilt, µs', 142, 'tilt', '7.4 µs are 1°'), head('Lift, °', 142, 'lift', 'Degrees from lift 0'), head('Drive, µs', 80, 'drive', 'Minus is backward. 95 just moves it, 150 digs'),
+    el('div', { className: 'wide' }, el('table', {}, el('thead', {}, el('tr', {}, head('', 30), head('Step'), head('Tilt, µs', 142, 'tilt', '7.4 µs are 1°'), head('Lift', 142, 'lift', 'Encoder value, counted on past 0 and 4095'), head('Drive, µs', 80, 'drive', 'Minus is backward. 95 just moves it, 150 digs'),
       head('Time, s', 78, '', 'Empty or 0: as long as the move needs'), head('Shake, °', 66, '', 'To both sides'), head('per s', 54), head('', 118))),
       el('tbody', {}, q.steps.map((s, i) => { const at = `${seq}, step ${i + 1}, `, t = num(s, 's', at + 'time', { step: .5 }); t.dataset.auto = i
         return row(el('tr', {}, el('td', { textContent: i + 1 }), el('td', {}, text(s, 'what', `Step ${i + 1} name`)), place(s, 'tilt', i), place(s, 'lift', i), el('td', {}, num(s, 'drive', at + 'drive', { none: 0, step: 5 })), el('td', {}, t),
@@ -300,7 +302,7 @@ function chart(box, seg, names) {                             // what tilt, lift
   box.show = t => {
     const i = Math.max(0, seg.findLastIndex(s => t >= s[0])), s = seg[i], f = Math.min(1, (t - s[0]) / s[1]), v = (a, b) => Math.round(s[a] + (s[b] - s[a]) * f)
     $('#now').setAttribute('d', `M${x(t)} 6V${bottom}`)
-    out.replaceChildren(...[[`${t.toFixed(1)} s`, 46], [`${i + 1}  ${names[i]}`, 190], [`Tilt ${v(2, 3)}${s[7] ? ` ± ${Math.round(s[7] * 2000 / 270)}` : ''} µs`, 128], [`Lift ${v(4, 5)}°`, 66], [s[6] ? `Drives ${s[6] < 0 ? 'backward' : 'forward'}, ${Math.abs(s[6])} µs` : 'Stands', 60]].map(([t, w], k) => el(k ? 'span' : 'b', { textContent: t, style: `min-width:${w}px` })))
+    out.replaceChildren(...[[`${t.toFixed(1)} s`, 46], [`${i + 1}  ${names[i]}`, 190], [`Tilt ${v(2, 3)}${s[7] ? ` ± ${Math.round(s[7] * 2000 / 270)}` : ''} µs`, 128], [`Lift ${v(4, 5)}`, 78], [s[6] ? `Drives ${s[6] < 0 ? 'backward' : 'forward'}, ${Math.abs(s[6])} µs` : 'Stands', 60]].map(([t, w], k) => el(k ? 'span' : 'b', { textContent: t, style: `min-width:${w}px` })))
     return i
   }
   box.T = T; box.rest = rest; rest()
@@ -372,7 +374,7 @@ let live = { age: null, note: '', s: {}, ch: [], lines: [] }, seenLine = 0, said
 const fresh = () => live.age !== null && live.age < 2, MODE = { O: 'OFF', M: 'by hand', A: 'AUTO' }
 async function listen() {
   if (['bucket', 'live', 'tx'].includes(tab) && !document.hidden && data) {
-    const r = await post('/api/live', { data: { pi: data.pi, zero_raw: data.zero_raw }, n: seenLine }).catch(() => null)
+    const r = await post('/api/live', { data: { pi: data.pi, lift_zero: data.lift_zero, lift_dir: data.lift_dir, lift_min: data.lift_min, lift_max: data.lift_max }, n: seenLine }).catch(() => null)
     if (r?.error) live = { ...live, age: null, note: r.error }
     else if (r) { live = r; seenLine = r.n; if (!held) said = [...said, ...r.lines].slice(-800) }
     heard()
@@ -396,8 +398,8 @@ function heard() {
 }
 function says(k, s) {
   const v = s[k]
-  return k === 'mode' ? MODE[v] ?? v : k === 'goal' ? v === '-' ? 'none' : v + '°' : k === 'motor' ? +v ? v + ' µs' : 'no signal' : k === 'stuck' ? ['no', 'it does not move', 'encoder jumped: no signal'][v] ?? v : k === 'tilt' ? +v ? `${v} µs, ${s.tiltdeg}°` : 'off' : k === 'rx' ? +v ? 'yes' : 'no' : k === 'pi' ? +v ? 'yes' : 'no'
-    : k === 'magnet' ? `${v}${v >= 40 && v <= 90 ? ', good' : ', should be 40 to 90'}` : k === 'ms' ? min(v / 1000) : ['yaw', 'nose', 'side', 'lift'].includes(k) ? v + '°' : ['turn', 'bias'].includes(k) ? v + ' °/s' : ['right', 'left'].includes(k) ? v + ' µs' : v
+  return k === 'mode' ? MODE[v] ?? v : k === 'goal' ? v === '-' ? 'none' : v : k === 'motor' ? +v ? v + ' µs' : 'no signal' : k === 'stuck' ? ['no', 'it does not move', 'encoder jumped: no signal'][v] ?? v : k === 'tilt' ? +v ? `${v} µs, ${s.tiltdeg}°` : 'off' : k === 'rx' ? +v ? 'yes' : 'no' : k === 'pi' ? +v ? 'yes' : 'no'
+    : k === 'magnet' ? `${v}${v >= 40 && v <= 90 ? ', good' : ', should be 40 to 90'}` : k === 'ms' ? min(v / 1000) : ['yaw', 'nose', 'side'].includes(k) ? v + '°' : ['turn', 'bias'].includes(k) ? v + ' °/s' : ['right', 'left'].includes(k) ? v + ' µs' : v
 }
 const channels = () => el('section', {}, el('h2', { textContent: 'Transmitter channels' }), Array.from({ length: 14 }, (_, i) => { const d = el('div', { className: 'meter off' }, el('i')), t = el('span', { textContent: '–' }); d.dataset.ch = t.dataset.us = i + 1; return el('div', { className: 'chan' }, el('span', { textContent: 'CH' + (i + 1) }), d, t) }))
 const said1 = (k, t) => { const v = el('td', { textContent: '–' }); v.dataset.say = k; return el('tr', {}, el('td', { textContent: t, style: 'font-weight:400' }), v) }
