@@ -198,10 +198,10 @@ class StmBridge(Node):
                 self.get_logger().error(f'serial read: {e}', throttle_duration_sec=2.0)
                 time.sleep(0.1)
                 continue
+            stm_link.show(line)          # all of them: parse() leaves out the lift encoder's
             msg = stm_link.parse(line) if line else None
             if msg is None:
                 continue
-            stm_link.show(line)
             kind, d = msg
             if kind == 'D':
                 with self.lock:

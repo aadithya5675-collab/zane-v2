@@ -53,9 +53,8 @@ def wait_for_auto():
             with serial.Serial(PORT, 115200, timeout=0.2) as ser:
                 while True:
                     line = ser.readline()
+                    stm_link.show(line)          # all of them: parse() leaves out the lift encoder's
                     msg = stm_link.parse(line)
-                    if msg is not None:
-                        stm_link.show(line)
                     if msg is None or msg[0] not in ('M', 'E'):
                         continue
                     if msg[1]['mode'] == 'A':

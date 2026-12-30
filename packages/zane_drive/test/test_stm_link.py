@@ -89,3 +89,23 @@ def test_reset_and_the_serial_monitor(tmp_path, monkeypatch):
     assert len(left) < 301_000 and left.endswith(b'last\n') and b'\0' not in left
     monkeypatch.setattr(stm_link, 'SHOWN', str(tmp_path / 'no' / 'folder'))
     stm_link.show(b'lost\n', [])                                 # never in the way
+
+
+def test_the_waiting_program_shows_the_lift_encoder_too(monkeypatch):
+    """2026-12-30: only the lines parse() knows were shown, so the dashboard could not take a pose."""
+    import sys
+    import types
+    from zane_drive import auto_launcher
+    frame = lambda body: b'#%s*%02X\n' % (body, stm_link.checksum(body.decode()))
+    lines, shown = [frame(b'L,5,3827,32,15,0,0,0,0,-472'), frame(b'E,6,A')], []
+
+    class Port:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def readline(self): return lines.pop(0) if len(lines) > 1 else lines[0]
+    monkeypatch.setitem(sys.modules, 'serial', types.SimpleNamespace(Serial=Port))
+    monkeypatch.setattr(auto_launcher, 'AUTO_CONFIRM_S', 0.0)
+    monkeypatch.setattr(stm_link, 'show', shown.append)
+    auto_launcher.wait_for_auto()
+    assert shown[0].startswith(b'#L,5,3827')

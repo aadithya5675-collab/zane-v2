@@ -135,4 +135,19 @@ with tempfile.TemporaryDirectory() as tmp:
     D.fetch('1.2.3.4')
     assert got == ['tar cz -C ~/bags --exclude=camera run_20260101_120000', 'read run_20260101_120000', 'tar c -C ~/bags run_20260101_120000/camera'], got
     assert (D.BAGS / 'run_20260101_120000/camera').is_dir() and not (D.BAGS / '.new').exists() and D.JOB['steps'][-1]['ok']
+# Set values itself, up to the rover: it saves and hands over (2026-12-30: it crashed on every press)
+import tempfile
+from pathlib import Path
+sent, kept = [], (D.DATA, D.HEADER, D.LOG, D.push, D.store)
+with tempfile.TemporaryDirectory() as t:
+    D.DATA, D.HEADER, D.LOG, D.push, D.store = Path(t, 'd.json'), Path(t, 'h.h'), Path(t, 'l.log'), lambda *a: sent.append(a), lambda *a: None
+    D.DATA.write_text(json.dumps(data), encoding='utf-8')
+    d = copy(pi='192.168.137.2')
+    d['poses'][0]['lift'] += 1
+    assert D.set_values({'data': d, 'changed': {}}) == {'ok': True}
+    D.time.sleep(0.2)
+    assert sent and sent[0][1:] == ('192.168.137.2', True) and json.loads(D.DATA.read_text(encoding='utf-8')) == d and D.HEADER.read_text(encoding='utf-8') == D.header(d)
+D.DATA, D.HEADER, D.LOG, D.push, D.store = kept
+D.JOB['running'] = False
+
 print('dashboard ok')

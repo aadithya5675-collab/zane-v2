@@ -1055,6 +1055,10 @@ class Page(http.server.BaseHTTPRequestHandler):
             self.answer({'error': str(e)})
         except (KeyError, TypeError, ValueError, StopIteration, AttributeError) as e:
             self.answer({'error': f'Not understood: {type(e).__name__} {e}'}, code=400)
+        except Exception as e:                                    # a fault in here: the page must say so, not that the dashboard is off
+            log(f'FAILED {self.path[5:]}: {type(e).__name__}: {e}')
+            self.answer({'error': f'A fault in the dashboard itself: {type(e).__name__}: {e}'})
+            raise
 
 
 def address(a):
@@ -1080,9 +1084,9 @@ def set_values(a):
     with LOCK:
         if JOB['running']:
             must(JOB['waiting'], 'Still at work on the last values.')
-            waits, limit = JOB['proc'], time.time() + 20          # it only waits for BOOT0: these values replace the last ones
+            flashing, limit = JOB['proc'], time.time() + 20          # it only waits for BOOT0: these values replace the last ones
             pi(ip, 'pkill -f "[s]tm_flash.py"', secs=15)          # ends it on the Pi; a cut connection alone leaves it waiting there
-            waits.kill()
+            flashing.kill()
             while JOB['running']:
                 must(time.time() < limit, 'The last flashing could not be stopped. Restart the dashboard.')
                 time.sleep(0.05)
