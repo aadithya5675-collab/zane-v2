@@ -55,13 +55,13 @@ def test_lines_and_a_missing_xiao(monkeypatch):
     assert luna.good(55, 1830) and not luna.good(55, 80) and not luna.good(0, 500) and not luna.good(300, 65535)
     said, got = [], []
     r = luna.Reader(lambda *a: got.append(a), said.append)
-    monkeypatch.setattr(luna.time, 'sleep', lambda s: (_ for _ in ()).throw(SystemExit))         # one round only
-    monkeypatch.setitem(__import__('sys').modules, 'serial', None)
-    try:
-        r.run()
-    except SystemExit:
-        pass
-    assert len(said) == 1 and said[0].startswith('luna: '), said
+    r.check()
+    assert not said
+    r.heard -= 4.0
+    r.check(), r.check()
+    assert len(said) == 1 and said[0].startswith('luna: no distances')
+    r.feed('L,10,-3.0,55,1830\nL,20,x,5\nS,c=1500\nL,30,1.0,56,1700\n')
+    assert [g[1:] for g in got] == [(-3.0, 55, 1830), (1.0, 56, 1700)] and abs(got[1][0] - got[0][0] - 0.02) < 0.01 and len(said) == 2
     r.late = None                                                   # its clock: the fastest reading counts, a restart of the XIAO starts anew
     now = [100.0]
     monkeypatch.setattr(luna.time, 'time', lambda: now[0])

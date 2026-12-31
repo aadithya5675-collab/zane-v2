@@ -1,6 +1,7 @@
 // TF-Luna on a servo: a Seeed XIAO ESP32 (C3, S3 or C6) sweeps it and sends every distance with the angle it was measured at. No library needed.
 // Wiring: TF-Luna 1 -> 5V, 3 (TXD) -> D7, 4 -> GND, 2, 5 and 6 open. Servo signal -> D3, its power from a 5 V supply of its own, all GND together.
-// Sends over USB, 100 a second:  L,<ms>,<degrees, left +>,<cm>,<strength>
+// Data logger: its Nano's TX (D1) -> 1 k -> D10, and 2 k from D10 to GND: 5 V would kill the XIAO, this makes 3.3 V. Its GND -> GND.
+// Sends over USB, 100 a second:  L,<ms>,<degrees, left +>,<cm>,<strength>, and every line of the data logger as it comes (operator 2026-12-31: one cable to the Pi)
 // Keys (then Enter), kept when the power goes:  c1500 middle in us | k111 us per 10 degrees, minus if it turns the wrong way | a30 degrees to each side, 0 = stand still
 //                                               t600 ms to and fro | d60 ms the servo is behind (bench/scan_check.py delay finds it)
 #include <Arduino.h>
@@ -45,11 +46,20 @@ void key(const char *s) {
   Serial.printf("S,c=%d,k=%d,a=%d,t=%d,d=%d\n", v[0], v[1], v[2], v[3], v[4]);
 }
 
+void pass(char c) {                                         // the data logger's lines, whole ones only: a loose wire gives rubbish
+  static char s[100];
+  static uint8_t n = 0;
+  if (c == '\n') { s[n] = 0; if (n) Serial.printf("%s\n", s); n = 0; }
+  else if (c < ' ' || c > '~' || n >= sizeof(s) - 1) { if (c != '\r') n = 0; }
+  else s[n++] = c;
+}
+
 void setup() {
   Serial.begin(115200);
 #if ARDUINO_USB_CDC_ON_BOOT
   Serial.setTxTimeoutMs(0);                                 // nobody listening: do not wait
 #endif
+  Serial0.begin(115200, SERIAL_8N1, D10, -1);               // before Serial1: this port's own pins are D7 and D6
   Serial1.begin(115200, SERIAL_8N1, D7, D6);
   kept.begin("scan");
   for (int i = 0; i < 5; i++) { char name[2] = {KEY[i], 0}; v[i] = kept.getInt(name, v[i]); }
@@ -72,6 +82,7 @@ void loop() {
   }
   while (Serial1.available())
     if (frame(Serial1.read())) Serial.printf("L,%lu,%.1f,%u,%u\n", ms, angleAt(ms - v[4]), cm, strength);
+  while (Serial0.available()) pass(Serial0.read());
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') { line[n] = 0; if (n) key(line); n = 0; }

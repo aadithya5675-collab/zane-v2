@@ -1,4 +1,5 @@
-// Data logger of the rover: Arduino Nano + INA226 + OLED, also read by the Pi over USB (packages/zane_drive/zane_drive/battery.py).
+// Data logger of the rover: Arduino Nano + INA226 + OLED, read by the Pi (packages/zane_drive/zane_drive/battery.py) through the XIAO of the TF-Luna:
+// TX (D1) -> 1 k -> XIAO D10, 2 k from there to GND, GND -> GND (operator 2026-12-31). Straight over USB works too, when no XIAO is there.
 // Wiring: docs/STM32_WIRING.md, "Data logger". Arduino IDE: board Nano, library U8g2.
 #include <Arduino.h>
 #include <Wire.h>
@@ -28,7 +29,7 @@ uint16_t mfgId     = 0;
 uint16_t dieId     = 0;
 bool     inaOk     = false;
 bool     oledFound = false;
-bool     csvMode   = false;
+bool     csvMode   = true;       // what the Pi reads; key c: lines for people
 
 // Live electrical & energy telemetry
 float busVolts    = 0.0f;

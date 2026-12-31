@@ -1,10 +1,18 @@
-"""The TF-Luna on a servo at the front, read over USB (operator 2026-12-31). A XIAO ESP32 (firmware/tf_scan) swings it to and fro and sends every distance with its angle.
-A thread of camera_hazards, run.launch.py luna:=true; what is done with it: hazard_map.Swept. Without the XIAO the run goes on with the camera alone.
-Test it alone: bench/scan_check.py"""
-import threading
+"""The TF-Luna on a servo at the front (operator 2026-12-31). A XIAO ESP32 (firmware/tf_scan) swings it to and fro and sends every distance with its angle over USB. That port belongs to
+battery.py, as the data logger's lines come through it too; stm_bridge hands the distances on (/luna_raw) to camera_hazards, run.launch.py luna:=true; what is done with them:
+hazard_map.Swept. Without the XIAO the run goes on with the camera alone. Test it alone: bench/scan_check.py"""
+import os
 import time
 
+HOLD = '/dev/shm/zane_xiao_test'                # bench/scan_check.py is at the port: battery.py lets go of it
 USB = 0x303A                                    # the maker of the XIAO's USB port
+
+
+def held():
+    try:
+        return time.time() - os.path.getmtime(HOLD) < 5.0
+    except OSError:
+        return False
 
 
 def parse(line):
@@ -21,11 +29,10 @@ def good(cm, strength):
     return cm >= 20 and 100 <= strength < 65535
 
 
-class Reader(threading.Thread):
+class Reader:
     """on(time, degrees left, cm, strength) for every reading; say(text) once for each thing that is wrong"""
     def __init__(self, on, say):
-        super().__init__(daemon=True)
-        self.on, self.say, self.said, self.late = on, say, None, None
+        self.on, self.say, self.said, self.late, self.heard = on, say, None, None, time.monotonic()
 
     def tell(self, text):
         if text != self.said:
@@ -38,27 +45,16 @@ class Reader(threading.Thread):
         self.late = late if self.late is None or abs(late - self.late) > 1.0 else min(late, self.late + 1e-5)      # its clock may be 0.1 % slow
         return self.late + ms / 1000
 
-    def listen(self, port):
-        heard = time.monotonic()
-        while time.monotonic() - heard < 3.0:
-            got = parse(port.readline().decode('ascii', 'replace'))
-            if got:
-                heard = time.monotonic()
-                self.tell('the TF-Luna answers')
-                self.on(self.at(got[0]), *got[1:])
-        self.tell('the XIAO sends no distances: TF-Luna pin 3 on D7, pin 1 on 5V, pin 4 on GND?')
+    def feed(self, text):
+        """The XIAO's lines, some at a time"""
+        rows = [got for got in map(parse, text.splitlines()) if got]
+        if rows:
+            self.at(rows[-1][0])                        # the newest came through fastest
+        for got in rows:
+            self.heard = time.monotonic()
+            self.tell('the TF-Luna answers')
+            self.on(self.at(got[0]), *got[1:])
 
-    def run(self):
-        while True:
-            try:
-                import serial
-                from serial.tools import list_ports
-                port = next((p.device for p in list_ports.comports() if p.vid == USB), None)
-                if port:
-                    with serial.Serial(port, 115200, timeout=0.5) as s:
-                        self.listen(s)
-                else:
-                    self.tell('no XIAO on USB')
-            except Exception as e:              # noqa: BLE001  (unplugged, no library: never the end of the run)
-                self.tell(f'{type(e).__name__} {e}')
-            time.sleep(3.0)
+    def check(self):
+        if time.monotonic() - self.heard > 3.0:
+            self.tell('no distances: is the XIAO on USB? TF-Luna pin 3 on D7, pin 1 on 5V, pin 4 on GND?')

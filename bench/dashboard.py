@@ -978,7 +978,7 @@ def wall(a):
 SENSORS = r'''
 import os, subprocess, sys
 if subprocess.run(['pgrep', '-f', 'zane_drive/camera_hazards'], stdout=subprocess.DEVNULL).returncode == 0: sys.exit(print('A run is on: switch AUTO off first.'))
-r = subprocess.run(['timeout', '7', sys.executable, '-u', os.path.expanduser('~/zane-v2/bench/scan_check.py')], capture_output=True, text=True)
+r = subprocess.run(['timeout', '9', sys.executable, '-u', os.path.expanduser('~/zane-v2/bench/scan_check.py')], capture_output=True, text=True)
 print('\n'.join((r.stdout.strip() or r.stderr.strip() or 'No answer.').splitlines()[-9:]))
 '''
 

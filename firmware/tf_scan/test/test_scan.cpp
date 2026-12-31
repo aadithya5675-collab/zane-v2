@@ -20,6 +20,11 @@ int main() {
   board.ms += 77; loop(); check(fabs(pulse() - 1500) < 2);                                     // stands still in the middle
   v[2] = 30; setup(); check(v[2] == 0);                                                        // kept
   type("k-111\na30\nt800\n"); loop(); board.ms = 8000 + 200; loop(); check(fabs(pulse() - (1500 - 333)) < 3);      // a servo that turns the other way
+  auto logger = [](const char *s) { for (; *s; s++) Serial0.in.push_back(*s); };                // its lines go on whole, between the distances
+  Serial.out = ""; logger("40000,38,12.000,2.000,24."); send(55, 1830); loop(); logger("00,0.2587,21.56,1.500,100A\r\n\r\n12\x01" "3,4\n"); loop();
+  check(Serial.out.substr(0, 2) == "L," && Serial.out.find("1830\n40000,38,12.000,2.000,24.00,0.2587,21.56,1.500,100A\n") != std::string::npos);
+  Serial.out = ""; logger((std::string(250, '7') + "\n40200,38,12.000,2.000,24.00,0.2587,21.56,1.500,100A\n").c_str()); loop();
+  check(Serial.out.size() < 200 && Serial.out.find("\n40200,") != std::string::npos);        // rubbish without an end does not run over
   puts(bad ? "scan: FAILED" : "scan: ok");
   return bad != 0;
 }

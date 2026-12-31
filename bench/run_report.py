@@ -340,7 +340,7 @@ def check_luna(b, x, add):
     v, said = [m.data for t, m in b.get('/luna', []) if x.t0 <= t <= x.off], x.find(r'luna: (.*)', 'camera_hazards')
     if not v:
         if said:
-            add('look', said[-1][0], 'The TF-Luna sent nothing.', said[-1][1][1].strip()[:120], 'Check the USB cable of the XIAO, then page Sensors and values, Test the TF-Luna.')
+            add('look', said[-1][0], 'The TF-Luna sent nothing.', said[-1][1][1].strip()[:120], 'Check the USB cable of the XIAO and that it is a data cable, then page Sensors and values, Test the TF-Luna.')
         return
     r = np.concatenate([np.array(d) for d in v]).reshape(-1, 4)
     weak = 100 * np.mean((r[:, 2] < 20) | (r[:, 3] < 100))

@@ -1,4 +1,4 @@
-"""The TF-Luna on the servo (firmware/tf_scan), at the laptop or on the Pi. Rover still, the XIAO on USB, no other program on its port.
+"""The TF-Luna on the servo (firmware/tf_scan), at the laptop or on the Pi. Rover still, the XIAO on USB. On the Pi the waiting rover program lets go of its port meanwhile.
     python bench/scan_check.py          the ground in front of it once a second, left to right: cm above (+) or below (-) the rest, and the hole it sees
     python bench/scan_check.py delay    with a box 40 to 60 cm ahead on flat ground: finds how far the servo is behind and stores it in the XIAO
     python bench/scan_check.py k-111    sends a key to the XIAO first (list: firmware/tf_scan/tf_scan.ino)"""
@@ -57,6 +57,10 @@ def main():
     port = next((p.device for p in list_ports.comports() if p.vid == luna.USB), None)
     if not port:
         sys.exit('No XIAO found on USB. A cable that only charges does not work.')
+    hold = Path(luna.HOLD)
+    if hold.parent.is_dir():                                    # on the Pi
+        hold.touch()
+        time.sleep(1.2)
     with serial.Serial(port, 115200, timeout=1) as s:
         for k in [''] + [k for k in sys.argv[1:] if k != 'delay'] + ['d']:                 # d without a number: it only says its settings
             s.write(f'{k}\n'.encode())
@@ -70,6 +74,8 @@ def main():
                 rows.append(parse(line))
             if time.time() < end:
                 continue
+            if hold.parent.is_dir():
+                hold.touch()
             if len(rows) < 20:
                 print('No distances: check TF-Luna pin 3 on D7, pin 1 on 5V, pin 4 on GND.')
             elif 'delay' in sys.argv:

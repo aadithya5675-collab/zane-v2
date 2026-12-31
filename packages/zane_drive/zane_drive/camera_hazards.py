@@ -194,7 +194,9 @@ class CameraHazards(state.Steady, Node):
         if c['luna'] and self.map is not None:
             self.swept, self.luna_pub = hazard_map.Swept(c['luna_deep_cm'] / 100), self.create_publisher(Float32MultiArray, 'luna', 10)
             self.flat_pub = self.create_publisher(Float32MultiArray, 'camera/flat', 10)          # to forward_avoid: forget these too
-            luna.Reader(self._on_luna, self.get_logger().warn).start()
+            reader = luna.Reader(self._on_luna, self.get_logger().warn)
+            self.create_subscription(String, 'luna_raw', lambda m: reader.feed(m.data), 20)     # from stm_bridge, which has the XIAO's port
+            self.create_timer(1.0, reader.check)
         if c['overlay_port']:
             threading.Thread(target=self._serve, daemon=True).start()
         self.get_logger().info(f"camera_hazards: {os.path.basename(c['model'])} {c['width']}x{c['height']}, "
@@ -216,7 +218,7 @@ class CameraHazards(state.Steady, Node):
         self.nose = time.time(), m.data[0]
 
     def _on_luna(self, t, deg, cm, strength):
-        """Every reading of the TF-Luna on its servo (luna.py's thread)."""
+        """Every reading of the TF-Luna on its servo (luna.py)."""
         self.raw += [t % 1000.0, deg, cm, strength]
         if len(self.raw) >= 40:
             self.luna_pub.publish(Float32MultiArray(data=[float(v) for v in self.raw]))

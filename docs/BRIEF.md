@@ -20,14 +20,14 @@ transmitter ─┐                                         ┌─ lidar (tall th
 | What is in the way | Lidar: tall things. Camera with a depth network: craters and low rocks on a map | `world_memory.py`, `camera_hazards.py`, `hazard_map.py` |
 | Planner | Route, dig and dump points, way round everything, fence at the glass, what to do when stuck | `forward_avoid.py`, `goal.py`, `escape.py`, `speed_plan.py` |
 | Emergency brake | Stops before contact, whatever the planner wants | `collision_monitor_simple.yaml` |
-| Battery | Reads the data logger | `battery.py`, `firmware/nano_logger` |
+| Battery | Reads the XIAO's USB cable: the data logger's values, and the TF-Luna's distances for the camera program | `battery.py`, `firmware/nano_logger` |
 | Laptop | Page to set everything, run report | `bench/dashboard.py`, `bench/run_report.py` |
 
 The dashboard page **Logic** has 13 switches, only for what is new or still being tried. The logic that is tested and works is always on.
 
 ## 2. Map of what is not used
 
-Nothing here was deleted. Lines are counted, comments included.
+Only replaced drawings were deleted (31 December, still in git). Lines are counted, comments included.
 
 | What | Lines | Where | State |
 |---|---|---|---|
@@ -43,7 +43,6 @@ Nothing here was deleted. Lines are counted, comments included.
 | Dig and dump on the spot | 28 | `_sequence` in `forward_avoid.py` | only for the bucket test |
 | Settings nothing reads | 3 | `pivot_margin`, `arc_check`, `gap_aim_max_deg` | in the settings files |
 | Tools nobody calls | 243 | `bench/bucket_run.py`, `stm_monitor.py`, `turn_centre.py`, `lift_pose.py` | by hand only |
-| Drawings replaced by newer ones | 378 | `cad/pulley_support.py`, `shaft_lift.py`, `tof_mount.py`, `tof_luna_holder.py` | |
 
 How this was found: 12 simulated 10-minute runs with a record of every line that ran, and a search for functions that nothing calls (there are none). Of the planner's 1175 lines 891 ran. The rest is
 mostly for faults: restarts, a silent camera, a lost lidar. Keep that part.
@@ -56,17 +55,19 @@ switched off together was not tried.
 
 ## 3. TF-Luna on the servo
 
-![The mount](../cad/luna_servo_mount.png)
-
 **Idea (yours):** the camera finds a crater. The TF-Luna confirms it, or takes it away when it saw flat sand there. It never makes a crater by itself. No gyro needed: each spot is compared with the sand
 beside it in the same swing.
 
 **Place:** below the camera, in the two holes of the camera mount. Lens 18.6 cm high, 20° down, 30° to each side, 0.3 s a swing. It meets flat sand about 43 cm before the bumper. Its top is 7 cm under the lidar's
 beam and 5° below the camera's picture, so it is in the way of neither.
 
-**Parts:** bracket, head, clamp; an SG90; six M3 × 3 brass inserts; 2 screws M3 × 16, 4 screws M3 × 10, 2 washers. Measure your servo first: case at most 23.5 × 12.9 mm.
+**Parts:** bracket, head, clamp; an SG90 with its straight two-armed horn; the XIAO without header pins; six M3 × 3 brass inserts; screws 2 × M3 × 16, 2 × M3 × 12, 2 × M3 × 10; 2 cable ties. Measure your servo first: case at most 23.5 × 12.9 mm.
 
-**Wires:** TF-Luna 1 → XIAO 5V, 3 → D7, 4 → GND, the others open. Servo signal → D3, servo plus → its own 5 V (2 A), minus → GND of both. XIAO by USB to the Pi. Full sheet: `docs/SENSOR_WIRING.pdf`.
+![The XIAO behind the TF-Luna, with its wires](../cad/luna_xiao.png)
+
+**Wire lengths:** TF-Luna to XIAO 120 mm: 60 mm loose from its plug to the cable tie (the swing needs at most 42), the rest behind the wall. Servo signal and the GND wire 120 mm.
+
+**Wires:** TF-Luna 1 → XIAO 5V, 3 → D7, 4 → GND, the others open. Servo signal → D3, servo plus → its own 5 V (2 A), minus → GND of both. Data logger: Nano TX → 1 kΩ → XIAO D10, 2 kΩ from D10 to GND, GND → GND. XIAO by USB to the Pi: one cable for both. Full sheet: `docs/SENSOR_WIRING.pdf`.
 
 **Program:** `firmware/tf_scan` (XIAO), `luna.py` (reads it), `Swept` in `hazard_map.py` (the rule), two switches on the dashboard page Logic: *read and recorded*, and *checks the camera's craters*. Both are off.
 

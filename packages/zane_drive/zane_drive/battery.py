@@ -1,10 +1,11 @@
-"""The data logger (firmware/nano_logger: Arduino Nano with an INA226) on a USB port of the Pi: battery voltage, current and energy, five times a second. A thread of the
+"""The data logger (firmware/nano_logger: Arduino Nano with an INA226): battery voltage, current and energy, five times a second. Its lines come through the XIAO of the TF-Luna
+(firmware/tf_scan), on one USB cable with the distances, so whoever reads this port hands those on (operator 2026-12-31); without a XIAO, from the Nano's own USB. A thread of the
 program that has the STM32's port at the time: auto_launcher while the rover waits, stm_bridge while it drives, else the dashboard's live view (bench/dashboard.py LIVE).
 No logger, or one that says nothing: named once in the log, and the run goes on without it."""
 import threading
 import time
 
-from zane_drive import stm_link
+from zane_drive import luna, stm_link
 
 KEYS = 'ms', 'run_s', 'volts', 'amps', 'watts', 'wh', 'mah', 'shunt_mv', 'shunt'      # a line of the logger's CSV mode
 QUIET_S = 6.0                                   # a port without a reading for this long is let go: another adapter, or the logger hangs (opening it again restarts it)
@@ -38,31 +39,39 @@ def effort_factor(ref, volts):
 
 
 class Reader(threading.Thread):
-    """on(dict) for every reading, say(text) once for each thing that is wrong; end = True lets go of the port."""
-    def __init__(self, on, say):
+    """on(dict) for every reading, distances(text) for the XIAO's other lines, five at a time, say(text) once for each thing that is wrong; end = True lets go of the port."""
+    def __init__(self, on, say, distances=lambda text: None):
         super().__init__(daemon=True)
-        self.on, self.say, self.end, self.said = on, say, False, None
+        self.on, self.say, self.distances, self.end, self.said = on, say, distances, False, None
 
     def _tell(self, t):
         if t != self.said:
             self.said = t
             self.say('battery: ' + t)
 
-    def _listen(self, ser):
-        asked, heard, other = -9.0, time.monotonic(), ''
-        while not self.end and time.monotonic() - heard < QUIET_S:
+    def _listen(self, ser, xiao):
+        asked, heard, other, volts, far = -9.0, time.monotonic(), '', time.monotonic(), []
+        while not self.end and time.monotonic() - heard < QUIET_S and not (xiao and luna.held()):
             line = ser.readline()
             now, d = time.monotonic(), parse(line)
-            if d is not None:
+            if xiao and line.startswith(b'L,'):
                 heard = now
+                far.append(line.decode('ascii', 'replace'))
+                if len(far) > 4:
+                    self.distances(''.join(far))
+                    far = []
+                if now - volts > QUIET_S:
+                    self._tell('the XIAO answers, but nothing comes from the data logger' + (f', it says: {other[:60]}' if other else ': its TX over 1 k on D10, GND on GND?'))
+            elif d is not None:
+                heard = volts = now
                 self._tell(f"data logger on {ser.port}, {d['volts']:.1f} V")
                 self.on(d)
-            elif line.startswith(b'T=') and now - asked > 1.0:       # its lines for people: 'c' switches to the ones with commas
+            elif line.startswith(b'T=') and not xiao and now - asked > 1.0:       # its lines for people: 'c' switches to the ones with commas
                 asked = now
                 ser.write(b'c')
             elif line.strip():
                 other = line.decode('ascii', 'replace').strip()
-        if not self.end:
+        if not self.end and not (xiao and luna.held()):
             self._tell(f'no reading on {ser.port}' + (f', it says: {other[:60]}' if other else ''))
 
     def run(self):
@@ -70,15 +79,16 @@ class Reader(threading.Thread):
             try:
                 import serial
                 from serial.tools import list_ports
-                ports = [p.device for p in list_ports.comports() if p.vid in CHIPS]
+                every = list_ports.comports()
+                ports = [(p.device, True) for p in every if p.vid == luna.USB] + [(p.device, False) for p in every if p.vid in CHIPS]
                 if not ports:
-                    self._tell('no data logger on USB')
-                for port in ports:
-                    if not self.end:
-                        with serial.Serial(port, 115200, timeout=0.5) as ser:     # opening it restarts the Nano: the first reading comes after 3 s
-                            self._listen(ser)
+                    self._tell('no XIAO and no data logger on USB')
+                for port, xiao in ports:
+                    if not self.end and not (xiao and luna.held()):
+                        with serial.Serial(port, 115200, timeout=0.5, exclusive=True) as ser:     # opening it restarts a Nano: its first reading comes after 3 s
+                            self._listen(ser, xiao)
             except Exception as e:              # noqa: BLE001  (unplugged, no library: never the end of the run)
                 self._tell(f'{type(e).__name__} {e}')
-            for _ in range(10):                 # again after 5 s
+            for _ in range(4):                  # again after 2 s
                 if not self.end:
                     time.sleep(0.5)

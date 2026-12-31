@@ -71,7 +71,7 @@ not by STM32 PWM to the IBT-2 + pot.)
 | STM32 5V / GND | 5 V buck OUT+ / OUT- |
 All grounds common. Modes and protocol: docs/STM32_PROTOCOL.md.
 
-## Data logger (2026-12-31, not connected yet; program: `firmware/nano_logger/nano_logger.ino`, read by `battery.py`; printable sheet: `docs/SENSOR_WIRING.pdf`)
+## Data logger (2026-12-31, not connected yet, through the XIAO since that evening: one USB cable to the Pi; program: `firmware/nano_logger/nano_logger.ino`, read by `battery.py`; printable sheet: `docs/SENSOR_WIRING.pdf`)
 Shunt: **100 A / 75 mV** (0.00075 Ω, operator, 31 December), a block of its own in the battery line. The INA226 board only measures the voltage across it. **The small resistor on that board (R100 or R010) has to come off.**
 
 | From | To |
@@ -84,7 +84,9 @@ Shunt: **100 A / 75 mV** (0.00075 Ω, operator, 31 December), a block of its own
 | Battery − | Nano **GND** (thin), and the rover as before |
 | INA226 and OLED: VCC / GND / SDA / SCL | Nano 5V / GND / A4 / A5; A0 and A1 of the INA226 to GND (0x40) |
 | Button (may stay out) | Nano D2 and GND: held 1 s = energy and time to 0 |
-| Nano USB | any USB-A port of the Pi |
+| Nano **TX (D1)** | 1 kΩ, then XIAO **D10**; from D10 2 kΩ to GND. **Never without them: TX has 5 V, the XIAO stands 3.3** |
+| Nano GND | XIAO GND |
+| Nano USB | free on the rover (upload only). Without a XIAO on the Pi: any USB-A port of the Pi, then it is read there |
 
 - It reads up to 109 A in steps of 3 mA; below 33 mA it shows 0.
 - Resistor left on the INA226 board: it draws current through the thin wires, and they lose part of the voltage. With 0.05 Ω of wires and contacts R100 reads a third too low, R010 a sixth of the truth. Nothing burns.
@@ -102,7 +104,8 @@ Shunt: **100 A / 75 mV** (0.00075 Ω, operator, 31 December), a block of its own
 | TF-Luna 1 (+5 V) / 3 (TXD) / 4 (GND) | XIAO 5V / D7 / GND; 2, 5 and 6 open |
 | Servo signal | XIAO D3 |
 | Servo + / - | a 5 V supply of its own, 2 A or more; its - also to XIAO GND |
-| XIAO USB-C | laptop or Pi |
+| Data logger | XIAO D10 and GND, see above |
+| XIAO USB-C | laptop or Pi. On the Pi `battery.py` reads the port and hands the distances on (`/luna_raw`) |
 
 Program `firmware/tf_scan/tf_scan.ino`, test `bench/scan_check.py`. Lens 19 cm above the ground, 20 degrees down, below the camera, 30 degrees to each side.
 

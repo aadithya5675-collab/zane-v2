@@ -15,7 +15,6 @@ model = R.ROOT / 'train/out/depth_opt/da3s_336x182_half_all12_mm.onnx'
 ch = R.stand_ins()
 arena = yaml.safe_load(open(R.ROOT / 'packages/zane_drive/config/forward_avoid_arena.yaml', encoding='utf8'))['camera_hazards']['ros__parameters']
 R.over.update(arena, model=str(model), bench_dir=str(R.ROOT / 'bench'), tune_file='none', overlay_port=0, luna=True, luna_act=True)
-ch.luna.Reader = lambda on, say: type('Quiet', (), dict(start=lambda self: None))()
 n = R.node(ch)
 assert set(arena) <= set(n.cfg), set(arena) - set(n.cfg)                # a setting of the arena file that the program does not know
 R.clock[0] = 1000.0
