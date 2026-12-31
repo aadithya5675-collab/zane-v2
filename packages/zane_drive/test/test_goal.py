@@ -278,3 +278,10 @@ def test_no_turning_between_two_headings_just_as_near_the_goal():
     kind, ang = goal_step((0.0, 0.0, 0.0), goal, pts, dict(SAND, route_plan=False))
     assert kind == 'turn' and ang > math.radians(75)                  # and from there back again: +90, -87, +84 ... (2 min in bench/arena_sim.py)
     assert goal_step((0.0, 0.0, 0.0), goal, pts, SAND) == ('steer', 0.0)
+
+
+def test_it_keeps_to_the_way_of_the_first_round_while_that_is_free():
+    lane = [(x, 0.9 * math.sin(math.pi * x / 5.0)) for x in np.arange(0.0, 5.01, 0.3)]
+    begin = lambda pts, lane=(): math.degrees(plan_grid(pts, START, (5.0, 0.0), dict(CFG, side_margin=0.12), lane=lane)[0])
+    assert abs(begin(NONE)) < 3 and 10 < begin(NONE, lane) < 45
+    assert begin(rock(1.6, 0.8), lane) < 10                       # something new stands on it: past that on the free side

@@ -36,91 +36,55 @@ RUN = re.compile(r'run_\d{8}_\d{6}')
 TESTED = '765af37'                                             # the values of the sand runs of 28 December: a later commit may hold untried ones
 SSH = ['ssh', '-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes', '-o', 'HostKeyAlias=192.168.137.111']
 
+# What still needs tuning or measuring (operator 2026-12-31: the settled ones only make the page complicated). Every other value stays in its config file; a line here brings it onto the page.
 # where key | name | unit | usual range | note.  The range is for the slider and a hint, any number can be set. fa: forward_avoid (its arena file), stm: stm_bridge, cm: collision monitor, cam: camera_hazards,
 # det: the camera's limits (~/.zane/cam_tune.json), fw: STM32 program (needs flashing), arg: run.launch.py
 VALUES = """
 # Speed
-fa camera_max_speed | Top speed with the camera on | m/s | 0.25 0.6 | Counted as on a floor: 0.355 is 180 us of power, about 0.28 m/s on sand. At 0.42 craters are seen in time less often.
+fa camera_max_speed | Top speed with the camera on | m/s | 0.25 0.6 | Counted as on a floor: 0.355 is 180 us of power, about 0.28 m/s on sand. Simulated at 0.42: 15 % more rounds, but 25 instead of 14 craters and low stones driven into in 12 runs.
 fa min_us | Least drive power | us | 90 290 | On sand it needs 180. Below that it often stood still.
-fa cap_us | Most drive power, lidar only | us | 90 300 | With the camera on, the top speed above counts.
-fa ramp_up_us_per_s | Gets faster by | us per s | 1 100 | While the way ahead is free.
-fa slow_distance | Slows down from | m | 0.3 3 | Distance from the front of the rover to the thing ahead.
-fa free_distance | The way is free when nothing is nearer than | m | 0.5 3 |
 stm pivot_us | Power for turning on the spot | us | 150 300 |
-fa escape_speed | Speed when it frees itself | m/s | 0.1 0.25 | 0.18 is 214 us.
-stm max_drive_us | Never more drive power than | us | 150 300 |
-fa brake_decel | Brakes before a point with | m/s2 | 0.1 2 | Smaller: it slows down earlier.
 
-# Room round obstacles
-fa stop_distance | Stops and turns at | m | 0.2 1.5 | From the front of the rover.
-fa steer_distance | Steers away this much earlier | m | 0 1.5 |
-fa side_margin | Room on each side while driving | m | 0 0.3 |
-fa body_margin | Room all round while turning | m | 0 0.3 |
-fa route_narrow_m | Least room in a narrow gap | m | 0 0.2 | Only where there is no wider way, and slowly.
-fa camera_grow_m | Extra room round what the camera saw | m | 0 0.15 | 0.15 boxed the rover in.
-fa clear_margin | A turn ends when it is clear this much further | m | 0 0.5 |
-cm time_before_collision | Emergency brake: time before contact | s | 0.3 3 |
-
-# Turning and steering
-fa goal_turn_deg | Turns on the spot when the point is off by more than | deg | 5 90 |
-fa goal_comp_deg | Takes this off every turn | deg | 0 10 | A floor needed 3.4, sand 0.
-fa goal_align_deg | Back at the start: straightens up if off by more than | deg | 2 45 |
-fa max_turn_deg | Looks for a gap to each side up to | deg | 45 180 |
-fa turn_still_s | Stands still before a turn | s | 0 2 |
-fa turn_wait_s | Waits for the end of a turn | s | 3 30 |
-fa corner_pass_deg | Does not stop at corners up to | deg | 0 45 |
-fa corner_blend_deg | Takes a curve at corners up to | deg | 0 90 |
-fa blend_v | Speed in that curve | m/s | 0.2 0.5 |
-fa blend_w | Turn rate in that curve | rad/s | 0.1 1 |
-fa goal_corr_on_deg | Corrects its heading when off by more than | deg | 1 20 |
-fa goal_corr_w | Turn rate of that correction | rad/s | 0.1 1 |
+# Digging, dumping, turning
+fa dump_behind_m | The sand lands behind the middle of the rover by | m | 0 1 | The dump point of the route is where the sand is to land. Measure one real heap. 0 = the point is where the rover stands.
+fa back_out_m | Backs out at most | m | 0.1 0.6 | When a crater or a rock leaves no room to turn. It tries 20, 40 and 70 % of this first, and takes the shortest that opens a way.
 fw TURN_LEAD_S | Ends a turn early by | s | 0 0.3 | Times the turn rate, because the rover coasts. Needs flashing.
+stm kff_rate | Power per turn rate | us per rad/s | 0 200 |
 
-# Reaching a point
-fa goal_pass_m | A point counts as reached when it passes within | m | 0.05 1.5 |
-fa goal_tol | Stops at a point within | m | 0.02 0.5 |
-fa goal_near_m | No corrections any more within | m | 0.2 2 |
-fa goal_give_m | Gives a blocked point up when this near | m | 0 2 | Never a dig or dump point.
-
-# When it gets stuck
-fa stuck_window_s | Stuck after standing for | s | 0.1 5 |
-fa stuck_travel_m | Less way than this is standing | m | 0.01 0.2 |
-fa stuck_steps | Pushes | times | 0 6 |
-fa stuck_step_us | Each push stronger by | us | 10 120 |
-fa stuck_max_us | Strongest push | us | 150 300 |
-fa push_keep_m | Keeps a push that works for | m | 0 2 |
-fa push_lockout | No push with something nearer than | m | 0.2 1.5 |
-fa give_up_s | Waits after giving up | s | 0 10 |
-fa bump_keep_s | Remembers the place where it got stuck for | s | 0 600 |
-
-# What it remembers
-fa wm_keep_s | Keeps what the lidar saw for | s | 5 600 |
-cam map_ttl | Keeps what the camera saw for | s | 5 600 | Craters and low rocks.
-fa wm_range | Remembers lidar things up to | m | 1 3 |
-fa wm_confirm_s | A thing counts after | s | 0.2 3 |
-fa wm_close_m | Counts at once when nearer than | m | 0 1 |
-fa wm_moved_m | Far things count when seen from two places this far apart | m | 0 1 |
-fa wm_warmup_s | Looks round before it drives off | s | 0 5 |
-
-# Camera
-det pitch_deg | The camera looks down by | deg | 0 30 | Measured against a wall on 28 December: 9.6.
-det h | Height of the lens | m | 0.15 0.35 | 1 cm wrong makes distances about 4 % wrong.
-det rock_h | Lowest rock that counts | m | 0.02 0.2 |
+# Camera: what counts as a crater or a rock
 det pit_deep | A crater is at least this deep in the picture | m | 0.01 0.1 | The network shows about a third of the true depth.
 det pit_width | A crater is at least this wide | m | 0.05 0.5 |
 det pit_area | A crater is at least this big | m2 | 0.002 0.1 |
 cam pit_sure | Deeper than this counts from the first picture | m | 0.01 0.2 | Else a second picture must show it too.
-cam act_near_m | Nearer than this everything counts at once | m | 0.3 1.5 |
-cam max_latency_s | Drops pictures older than | s | 0.8 4 |
-fa camera_stale_s | Stands still without a good picture for | s | 1 10 |
+cam act_near_m | Nearer than this everything counts at once | m | 0.3 1.5 | From the rover's middle, the bumper is at 0.32. Farther: craters are known earlier, a few more false ones.
+fa camera_grow_m | Extra room round what the camera saw | m | 0 0.15 | 0.15 boxed the rover in.
+det rock_h | Lowest rock that counts | m | 0.02 0.2 |
+det pitch_deg | The camera looks down by | deg | 0 30 | Measured against a wall on 28 December: 9.6.
+det h | Height of the lens | m | 0.15 0.35 | 1 cm wrong makes distances about 4 % wrong.
 
-# Steering control on the STM32
-stm kp_head | Heading error to turn rate | 1/s | 0 10 |
-stm kff_rate | Power per turn rate | us per rad/s | 0 200 |
-stm kp_rate | Power per turn rate error | us per rad/s | 0 200 |
-stm ki_rate | Power per lasting error | us per rad | 0 200 |
-stm i_max | Most power for the lasting error | us | 0 200 |
-stm w_max | Fastest turn rate while driving | rad/s | 0.2 3 |
+# TF-Luna on the servo
+cam luna_deep_cm | A hole: deeper than the sand beside it by | cm | 3 12 | The sensor itself is up to 6 cm off. In simulated drives 4 found more craters, but ten times as many false ones.
+
+# Arena
+fa arena_back | Start: rover's middle to the wall behind it | m | 0.3 8 |
+fa arena_left | Start: rover's middle to the wall at its left | m | 0.3 4.7 |
+fa arena_long | Length of the arena | m | 4 15 |
+fa arena_wide | Width of the arena | m | 2 10 |
+fa fence_m | The fence is inside the walls by | m | 0.1 0.6 | Not at the far wall behind the excavation zone: there it stops 60 cm short.
+fa fence_stop_m | Its front stops short of the fence by | m | 0.1 0.6 | More moves the dump point away from the wall: at 0.60 by 32 cm.
+
+# White boards
+fa board_back_1 | Along the wall behind: corner to the middle of board 1 | m | 0 5 | The corner behind the rover on the left. 0 = no board.
+fa board_back_2 | Along the wall behind: corner to the middle of board 2 | m | 0 5 | 0 = no board.
+fa board_back_off | Boards behind: how far in front of that wall | m | 0 2 |
+fa board_left_1 | Along the left wall: corner to the middle of board 1 | m | 0 5 | 0 = no board.
+fa board_left_2 | Along the left wall: corner to the middle of board 2 | m | 0 5 | 0 = no board.
+fa board_left_off | Boards at the left: how far in front of that wall | m | 0 2 |
+
+# Lidar
+arg lidar_yaw | Direction of the lidar | rad | -3.2 3.2 | From the wall test of 28 December: -1.971. The wall test on this page measures it.
+arg lidar_x | Lidar ahead of the rover's middle by | m | -0.2 0.2 |
+arg lidar_y | Lidar left of the rover's middle by | m | -0.2 0.2 |
 
 # Driving by hand
 fw MANUAL_SCALE | Full stick gives this share of 500 us | | 0.1 1 | Needs flashing.
@@ -130,48 +94,33 @@ fw LIFT_DEAD | The lift stays off this near the middle | us | 0 300 | Needs flas
 fw LIFT_SHARE | Full lift stick gives this share of the lift motor's speed | | 0.1 1 | Needs flashing.
 fw TILT_FROM | Tilt with its stick all the way down | us | 500 2500 | Needs flashing.
 fw TILT_TO | Tilt with its stick all the way up | us | 500 2500 | Needs flashing.
-
-# Lift encoder
-fw DEADBAND | The lift is there when the encoder is this near | counts | 5 200 | 4096 counts are one turn. Needs flashing.
-fw JUMP | Stops the lift motor when the reading jumps by more than | counts | 110 700 | Between two readings, 10 ms apart; while the lift stands, 0.4 of it. The motor gets no signal until the reading is back; the dig or dump goes on without the lift, and so does the route. Needs flashing.
-
-# Size of the rover and sensors
-fa front_x | Front of the tyres ahead of the middle | m | 0.2 0.5 |
-fa back_x | Back of the bucket behind the middle | m | -0.9 -0.3 |
-fa half_width | Half width over the tyres | m | 0.15 0.4 |
-fa pivot_x | Turns round a point ahead of the middle by | m | -0.4 0.4 |
-
-# Lidar
-arg lidar_yaw | Direction of the lidar | rad | -3.2 3.2 | From the wall test of 28 December: -1.971. The page Sensors measures it.
-arg lidar_x | Lidar ahead of the rover's middle by | m | -0.2 0.2 |
-arg lidar_y | Lidar left of the rover's middle by | m | -0.2 0.2 |
-
-# Distance sensors
-arg tof | The two VL53L0X look for craters | | | Only with the camera on. A crater they find gets the size the camera sees there, else 40 cm. Never tried on sand or in the sun: test them there first.
-arg luna | The TF-Luna looks for craters | | | As above.
-cam tof_drop_cm | VL53L0X: a crater reads further than flat sand by | cm | 3 20 | Flat sand is what they read while the rover stands at the start, about 21 cm.
-cam luna_drop_cm | TF-Luna: a crater reads further than flat sand by | cm | 5 40 | Flat sand reads about 45 cm. In simulated drives 15 gave a false crater every 10 m, 20 one every 100 m.
-
-# Arena
-fa fence | Fence inside the glass walls | | | Only with a route, and best with the white boards: alone, 5 of 16 simulated runs still hit a wall 3 times. Moves points that are too near a wall.
-fa fence_m | The fence is inside the walls by | m | 0.1 0.6 | Not at the far wall behind the excavation zone: there it stops 60 cm short.
-fa board_fix | Corrects its position by the four white boards | | | Flat, 25 x 25 cm, their middle 27 cm above the sand. Measure them in below. Without the fence it still hits walls.
-fa dig_pick | Picks another dig point when there is no room | | | Your dig point is used as long as it is free. Needs the length, width and start distances below.
-fa arena_back | Start: rover's middle to the wall behind it | m | 0.3 8 |
-fa arena_left | Start: rover's middle to the wall at its left | m | 0.3 4.7 |
-fa arena_long | Length of the arena | m | 4 15 |
-fa arena_wide | Width of the arena | m | 2 10 |
-fa board_back_1 | Wall behind: corner to the middle of board 1 | m | 0.1 2 | The corner behind the rover on the left.
-fa board_back_2 | Wall behind: corner to the middle of board 2 | m | 0.1 2 |
-fa board_left_1 | Left wall: corner to the middle of board 1 | m | 0.1 2 |
-fa board_left_2 | Left wall: corner to the middle of board 2 | m | 0.1 2 |
 """
-# not offered: set by the run part, for modes the arena does not use, never read by the program, or not allowed (snap uses the walls)
-SKIP = {'speed_file', 'use_camera', 'turn_mode', 'variable_speed', 'pivot_margin', 'arc_check', 'gap_aim_max_deg', 'age_correct', 'memory', 'memory_age_s', 'memory_range', 'commit_s', 'measured_pose',
-        'wedge_deg', 'reverse_enabled', 'reverse_speed', 'reverse_s', 'reverse_turn_rate', 'reverse_block_s', 'back_tol', 'enabled', 'port', 'baud', 'bucket_wait_s'}
-STEP_NAMES = {'s': 'time', 'x': 'ahead', 'y': 'left', 'do': 'there', 'hz': 'shakes per s', 'see': 'sees with', 'mode': 'AUTO does', 'move_deg_s': 'move speed', 'lift_zero': 'lift 0 at encoder', 'lift_min': 'lift lower end', 'lift_max': 'lift upper end', 'lift_free': 'CH3 without ends', 'steps': '', 'poses': 'pose', 'points': 'point',
+STEP_NAMES = {'s': 'time', 'x': 'ahead', 'y': 'left', 'do': 'there', 'hz': 'shakes per s', 'see': 'sees with', 'mode': 'AUTO does', 'move_deg_s': 'move speed', 'dump_rise': 'arm higher per dump', 'lift_zero': 'lift 0 at encoder', 'lift_min': 'lift lower end', 'lift_max': 'lift upper end', 'lift_free': 'CH3 without ends', 'steps': '', 'poses': 'pose', 'points': 'point',
               'sequences': '', 'run': '', 'set': '', 'dig': 'digging uses', 'dump': 'dumping uses',
               'tx': 'transmitter', 'ch': 'channel', 'rev': 'reversed', 'low': 'switch low', 'mid': 'switch middle', 'high': 'switch high', 'gyro': 'gyro reset'}
+
+
+# The page Logic: only what is new or still being tried; what works stays on and has no switch.  where key [number when on] | name | what off means
+LOGIC = """
+# New on 30 and 31 December, not driven yet
+fa start_cross_m 0.3 | Crosses the start zone without stopping | Off: it drives back to the start point and turns to the start direction.
+fa dump_ahead | Dumps turned the way it goes next | Off: it turns by the angle set at the dump point.
+fa first_way | Later rounds follow the way of the first one | Off: every round finds its own way.
+fa dig_step_m 0.5 | Digs beside the last hole every round | Off: always at the same place.
+fa keep_craters | Remembers craters for the whole run | Off: for one minute.
+fa felt_deg 12 | Remembers a crater when a wheel was in it | Off: only those the camera saw.
+fa camera_wait_s 15 | Goes on without a camera that is silent | Off: it stands until the camera is back.
+
+# Boards, fence, dig point
+fa board_fix | Corrects its place by the white boards | Off: the error grows from round to round.
+fa fence | Stays inside the glass walls | Off: the lidar does not see glass, so it can hit a wall.
+fa dig_pick | Picks another dig point when there is no room | Off: it tries only the one you set.
+
+# New sensors
+arg luna | TF-Luna: read and recorded | Off: not used at all.
+cam luna_act | TF-Luna: checks the camera's craters | On: it takes away those it saw flat. No clear gain in simulated runs, so first check it in recordings. Off: only recorded.
+stm battery_ref_v 12 | More power as the battery empties | Needs the data logger. Not tried on sand yet.
+"""
 
 
 # ---------------------------------------------------------------- the config files
@@ -239,6 +188,19 @@ def described():
     return out
 
 
+def logic():
+    """[{group, id, name, off, on (a number, or None: yes or no)}] from LOGIC"""
+    group, out = '', []
+    for line in LOGIC.strip().splitlines():
+        if line.startswith('#'):
+            group = line[2:]
+        elif line.strip():
+            where, name, off = (c.strip() for c in line.split('|'))
+            store, key, *n = where.split()
+            out.append(dict(group=group, id=f'{store}.{key}', name=name, off=off, on=float(n[0]) if n else None))
+    return out
+
+
 def values(data, read):
     """{id: (value, note in the file)} as the next run would get them. read(path) -> text of a file."""
     base, arena = read(BASE), read(ARENA)
@@ -253,7 +215,7 @@ def values(data, read):
 def given():
     """{argument of run.launch.py that can be set here: what it is without}"""
     text = (ROOT / LAUNCH).read_text(encoding='utf-8')
-    return {k: float(re.search(rf"'{k}', default_value='(-?[\d.]+)'", text)[1]) for k in ('lidar_yaw', 'lidar_x', 'lidar_y')} | {'tof': False, 'luna': False}
+    return {k: float(re.search(rf"'{k}', default_value='(-?[\d.]+)'", text)[1]) for k in ('lidar_yaw', 'lidar_x', 'lidar_y')} | {'luna': False}
 
 
 def on_disk(path):
@@ -271,10 +233,9 @@ def listed(data):
         old = values(data, in_git)
     except (subprocess.CalledProcessError, OSError, TypeError):
         old = {}
-    names = {k for _, k, *_ in known}
-    rest = [('Rarely needed', k, k.split('.')[1].replace('_', ' '), '', None, None, '') for k in now if k not in names and k[:3] in ('fa.', 'stm') and k.split('.')[1] not in SKIP]
+    known += [('Logic', q['id'], q['name'], '', None, None, q['off']) for q in logic()]
     return [dict(id=k, group=g, name=n, unit=u, lo=lo, hi=hi, note=note, more=now[k][1], value=now[k][0], tested=old.get(k, now[k])[0], whole=whole(k, now))
-            for g, k, n, u, lo, hi, note in known + rest if k in now]
+            for g, k, n, u, lo, hi, note in known]
 
 
 def whole(k, now):
@@ -372,7 +333,7 @@ def header(data, changed={}):
 #define LIFT_ZERO {round(data['lift_zero']) % 4096}        // what the encoder itself says where the lift is 0
 #define LIFT_DIR ({-1 if data['lift_dir'] < 0 else 1})         // -1: counts the other way round than the encoder, so that arm up = more
 #define ESC_MAX {most_drive(data, now)}           // us: never more drive power
-static const float LIFT_JUMP = {f(fw('JUMP'))}, LIFT_DEADBAND = {f(fw('DEADBAND'))};      // counts: more between two readings is a jump, no signal to the motor; this near to its goal it stands
+static const float LIFT_JUMP = {f(fw('JUMP'))}, LIFT_DEADBAND = {f(fw('DEADBAND'))};      // counts: more between two readings is a jump, only the stop signal to the motor; this near to its goal it stands
 // transmitter: which channel does what, 0 = CH1, -1 = none; a sign of -1 turns it round; the tilt servo's pulse at the ends of its stick
 static const int {', '.join(f"{c} = {(tx[k].get('ch') or 0) - 1}" for k, c in KEYS.items())};
 static const int STEER_SIGN = {-1 if tx['steer'].get('rev') else 1}, THROTTLE_SIGN = {-1 if tx['drive'].get('rev') else 1}, LIFT_SIGN = {-1 if tx['lift'].get('rev') else 1}, TILT_FROM = {ends[0]}, TILT_TO = {ends[1]};
@@ -383,6 +344,7 @@ static const int IDLE_TILT = {round(idle['tilt'])}, IDLE_LIFT = {lift(idle['lift
 static const float MOVE_DEG_S = {f(pace(data))};             // steps without a time: degrees of the tilt servo per second
 static const float TURN_LEAD_S = {f(fw('TURN_LEAD_S'))}, MANUAL_SCALE = {f(fw('MANUAL_SCALE'))}, MANUAL_W_MAX = {f(fw('MANUAL_W_MAX'))}, LIFT_SHARE = {f(fw('LIFT_SHARE'))};
 struct Step {{ int tilt, lift, drive, ms; float shake_deg, shake_hz; }};   // us, encoder value, us (+ forward), ms (0 = as long as the move needs)
+static const int DUMP_RISE = {round(data.get('dump_rise') or 0)};             // counts: every dump of an AUTO run this much higher than the one before, up to LIFT_TOP
 static const int STAY = -999999, MAX_STEPS = {max(24, *(len(used(data, w)) for w in ('dig', 'dump')))};
 static const Step DIG[] = {{
 {table('dig')}
@@ -411,8 +373,10 @@ def way(run):
 
 def test_args(data):
     """Arguments of bench/arena_test.sh"""
-    run, now = data['run'], values(data, on_disk)
-    more = [f"{k}:={'true' if now[f'arg.{k}'][0] is True else plain(now[f'arg.{k}'][0])}" for k, v in given().items() if now[f'arg.{k}'][0] != v]
+    run, now = data['run'], {k[4:]: v for k, (v, _) in values(data, on_disk).items() if k.startswith('arg.')}
+    now['luna'] = now['luna'] or values(data, on_disk)['cam.luna_act'][0]
+    text = lambda v: str(v).lower() if isinstance(v, bool) else plain(v)
+    more = [f'{k}:={text(now[k])}' for k, v in given().items() if now[k] != v]
     if run['mode'] in ('spot', 'once'):
         return ['0', '', *['loop:=true'] * (run['mode'] == 'spot'), *more]
     if run['mode'] == 'free':
@@ -432,7 +396,7 @@ def check(data, changed):
             bad.append(f"{what}: a number, not {'empty' if v is None else v}")
         elif not lo <= v <= hi:
             odd.append(f'{what} {v:g}: {note}')
-    known, now = {k: (n, lo, hi, u) for _, k, n, u, lo, hi, _ in described()}, values(data, on_disk)
+    known, now = {k: (n, lo, hi, u) for _, k, n, u, lo, hi, _ in described()} | {q['id']: (q['name'], None, None, '') for q in logic()}, values(data, on_disk)
     for k, v in changed.items():
         n, lo, hi, u = known.get(k, (k, None, None, ''))
         if k not in now:
@@ -459,6 +423,7 @@ def check(data, changed):
     if data['lift_min'] >= data['lift_max']:
         bad.append('The lower end of the lift must be below the upper one')
     num(data['move_deg_s'], 'Move speed', 0.001, note='it takes 60')
+    num(data.get('dump_rise', 0), 'Arm higher per dump')
     names = [q['name'] for q in data['sequences']]
     if len(set(names)) < len(names) or '' in names:
         bad.append('Every sequence needs its own name')
@@ -537,8 +502,10 @@ def check(data, changed):
             odd.append('The whole run without the lidar has never been driven: tall things are seen by the camera only')
     if run['mode'] == 'free' and run['see'] not in ('lidar', 'camera'):
         odd.append('Forward without a goal has only lidar alone or camera alone: it takes the lidar')
-    if (get('arg.tof') or get('arg.luna')) and run['mode'] in ('route', 'free') and run['see'] not in ('all', 'low', 'camera')[run['mode'] == 'free' and 2:]:
-        odd.append('The distance sensors only work with the camera on: they do nothing in this run')
+    if (get('arg.luna') or get('cam.luna_act')) and run['mode'] in ('route', 'free') and run['see'] not in ('all', 'low', 'camera')[run['mode'] == 'free' and 2:]:
+        odd.append('The TF-Luna only works with the camera on: it does nothing in this run')
+    if get('fa.fence') and not get('fa.board_fix'):
+        odd.append('The fence without the correction by the boards: in simulated runs it still hit the glass')
     return bad, odd
 
 
@@ -671,7 +638,7 @@ source /opt/ros/jazzy/setup.bash; cd ~/zane-v2
 check() { ( source install/setup.bash && python3 - <<'E'
 import os, zane_drive
 from ament_index_python.packages import get_package_share_directory as share
-from zane_drive import arena, auto_launcher, camera_hazards, forward_avoid, gyro_odom, stm_bridge, tof
+from zane_drive import arena, auto_launcher, battery, camera_hazards, forward_avoid, gyro_odom, luna, stm_bridge, tof
 for a, b in ((zane_drive.__file__, 'zane_drive/zane_drive/__init__.py'), (forward_avoid.__file__, 'zane_drive/zane_drive/forward_avoid.py'), (share('zane_drive') + '/config/forward_avoid_arena.yaml', 'zane_drive/config/forward_avoid_arena.yaml'),
              (share('zane_bringup') + '/launch/run.launch.py', 'zane_bringup/launch/run.launch.py')):
     assert open(a).read() == open('packages/' + b).read(), a + ' is an old copy'
@@ -851,10 +818,7 @@ def bash(ip, script, secs, *args):
     return out.replace('\r', '')
 
 
-# TF-Luna and VL53L0X: bench/tof_check.py. (wire, pin of the Pi, what it is)
-PINS = [['TF-Luna', [['1, +5V', '2', '5 V'], ['2, RXD', '7', 'GPIO4, sends'], ['3, TXD', '29', 'GPIO5, listens'], ['4, GND', '30', 'ground'], ['5 and 6', '–', 'leave open']]],
-        ['Both VL53L0X', [['VIN', '1', '3.3 V, never 5 V'], ['GND', '9', 'ground'], ['SDA', '3', 'GPIO2'], ['SCL', '5', 'GPIO3'], ['XSHUT of the left one', '11', 'GPIO17'], ['XSHUT of the right one', '13', 'GPIO27'], ['GPIO1', '–', 'leave open']]],
-        ['Taken by the STM32', [['its RX', '8', 'GPIO14'], ['its TX', '10', 'GPIO15'], ['its GND', '6', 'ground']]]]
+# (wire, pin of the board that the title names, what it is). The XIAO: firmware/tf_scan
 
 
 # ---------------------------------------------------------------- live: what the STM32 says
@@ -869,6 +833,11 @@ if mine:
 else:
     import serial
     f = serial.Serial('/dev/ttyAMA0', 115200, timeout=0.2)
+    sys.path.append(os.path.expanduser('~/zane-v2/packages/zane_drive'))
+    try:
+        from zane_drive import battery
+        battery.Reader(lambda d: sys.stdout.buffer.write(battery.frame(d)), lambda s: None).start()
+    except ImportError: pass            # the program from before the data logger
 rest = b''
 while True:
     if mine and os.fstat(f.fileno()).st_size < f.tell(): f.seek(0)
@@ -881,7 +850,7 @@ while True:
         asked = time.time()
         if up() != mine: break
 '''
-NOW, FOLLOW = {'asked': 0.0, 'ip': '', 'thread': None, 'lines': collections.deque(maxlen=900), 'n': 0, 'last': {}, 'at': 0.0, 'note': ''}, threading.Lock()
+NOW, FOLLOW = {'asked': 0.0, 'ip': '', 'thread': None, 'lines': collections.deque(maxlen=900), 'n': 0, 'last': {}, 'at': 0.0, 'volts_at': 0.0, 'note': ''}, threading.Lock()
 
 
 def frame(text):
@@ -900,7 +869,10 @@ def heard(line):
         NOW['n'] += 1
         NOW['lines'].append((NOW['n'], line.strip()))
         NOW['last'][f[0]] = f[1:]
-        NOW['at'], NOW['note'] = time.time(), ''
+        if f[0] == 'V':                                           # the data logger's, not the STM32's
+            NOW['volts_at'] = time.time()
+        else:
+            NOW['at'], NOW['note'] = time.time(), ''
 
 
 def follow(ip):
@@ -923,16 +895,16 @@ def live(a):
     ip = address(a)
     if JOB['running'] and JOB['what'] == 'Set values':            # flashing needs the STM32's port for itself
         NOW['ip'] = ''
-        return {'age': None, 'note': 'Comes back when the values are set.', 'n': NOW['n'], 's': {}, 'pose': None, 'ch': [], 'lines': []}
+        return {'age': None, 'note': 'Comes back when the values are set.', 'n': NOW['n'], 's': {}, 'battery': None, 'pose': None, 'ch': [], 'lines': []}
     with FOLLOW:
         NOW['asked'] = time.time()
         if NOW['ip'] != ip or not NOW['thread'] or not NOW['thread'].is_alive():
-            NOW.update(ip=ip, last={}, at=0.0, note='', thread=threading.Thread(target=follow, args=(ip,), daemon=True))
+            NOW.update(ip=ip, last={}, at=0.0, volts_at=0.0, note='', thread=threading.Thread(target=follow, args=(ip,), daemon=True))
             NOW['lines'].clear()
             NOW['thread'].start()
-    said = dict(x.split('=', 1) for x in NOW['last'].get('S', []) if '=' in x)
+    said, volts = (dict(x.split('=', 1) for x in NOW['last'].get(k, []) if '=' in x) for k in 'SV')
     age = time.time() - NOW['at'] if NOW['at'] else None
-    return {'age': age, 'note': NOW['note'], 'n': NOW['n'], 's': said, 'pose': stands(a['data']), 'ch': [int(v) for v in NOW['last'].get('R', [])[1:]], 'lines': [q for q in list(NOW['lines']) if q[0] > a.get('n', 0)]}
+    return {'age': age, 'note': NOW['note'], 'n': NOW['n'], 's': said, 'battery': volts if time.time() - NOW['volts_at'] < 3.0 else None, 'pose': stands(a['data']), 'ch': [int(v) for v in NOW['last'].get('R', [])[1:]], 'lines': [q for q in list(NOW['lines']) if q[0] > a.get('n', 0)]}
 
 
 def stands(data):
@@ -958,6 +930,17 @@ body, x = b'Z,901', 0
 for c in body: x ^= c
 serial.Serial('/dev/ttyAMA0', 115200).write(b'$%s*%02X\n' % (body, x))       # only writes: the answer comes by the live view
 '''
+
+
+def power_off(a):
+    """Shuts the Pi down the clean way; the STM32 and the transmitter go on without it."""
+    ip = address(a)
+    must(not JOB['running'], f"Still busy: {JOB['what']}. Wait for it, then switch off.")
+    code, out = pi(ip, 'sync; sudo -n shutdown -h now; echo "sent $?"', secs=20)
+    must('sent' in out or code != 255, f'The Pi at {ip} does not answer: is it off already?')
+    must('sent 0' in out, 'The Pi did not switch off: ' + tail(out))
+    log(f'ok The Pi at {ip} switches off')
+    return {'ok': 'The Pi switches off. Wait about 10 s until its green light stays dark, then take the power away.'}
 
 
 def reset_gyro(a):
@@ -993,34 +976,16 @@ def wall(a):
 
 
 SENSORS = r'''
-import importlib.util, os, subprocess, sys, time
-CONF, what = '/boot/firmware/config.txt', sys.argv[1]
-def lines(): return [x.strip() for x in open(CONF)]
-def missing(): return [n for m, n in (('adafruit_vl53l0x', 'adafruit-circuitpython-vl53l0x'), ('adafruit_extended_bus', 'adafruit-extended-bus'), ('lgpio', 'lgpio'), ('serial', 'pyserial')) if importlib.util.find_spec(m) is None]
-want = [x for x in ('dtparam=i2c_arm=on', 'dtoverlay=uart2-pi5') if x not in lines()]
-if what == 'prepare':
-    if want:
-        subprocess.run(['sudo', '-n', 'cp', '-n', CONF, CONF + '.before-tof'], check=True)
-        subprocess.run(['sudo', '-n', 'tee', '-a', CONF], input='\n[all]\n' + '\n'.join(want) + '\n', text=True, stdout=subprocess.DEVNULL, check=True)
-        print('Added to config.txt: ' + ', '.join(want))
-    if missing():
-        r = subprocess.run([sys.executable, '-m', 'pip', 'install', '--user', '--break-system-packages', *missing()], capture_output=True, text=True)
-        importlib.invalidate_caches()
-        print('Installed the libraries' if r.returncode == 0 else 'The libraries could not be installed, is the Pi on the internet? ' + (r.stderr.strip().splitlines() or [''])[-1])
-    want = [x for x in ('dtparam=i2c_arm=on', 'dtoverlay=uart2-pi5') if x not in lines()]
-if want: print('Not switched on in config.txt: ' + ', '.join(want))
-for dev, t in (('/dev/i2c-1', 'the VL53L0X (I2C)'), ('/dev/ttyAMA2', 'the TF-Luna (serial)')): print(f'Port for {t}: ' + ('ready' if os.path.exists(dev) else 'not there' if want else 'not there yet, restart the Pi'))
-print('Libraries: ' + (', '.join(missing()) + ' missing' if missing() else 'ready'))
-if what == 'read':
-    if missing() or not (os.path.exists('/dev/i2c-1') and os.path.exists('/dev/ttyAMA2')): sys.exit()
-    r = subprocess.run([sys.executable, os.path.expanduser('~/zane-v2/bench/tof_check.py'), '2'], capture_output=True, text=True, timeout=30)
-    print('\n'.join(r.stdout.strip().splitlines()[-6:]) or 'No reading: ' + (r.stderr.strip().splitlines() or [''])[-1])
+import os, subprocess, sys
+if subprocess.run(['pgrep', '-f', 'zane_drive/camera_hazards'], stdout=subprocess.DEVNULL).returncode == 0: sys.exit(print('A run is on: switch AUTO off first.'))
+r = subprocess.run(['timeout', '7', sys.executable, '-u', os.path.expanduser('~/zane-v2/bench/scan_check.py')], capture_output=True, text=True)
+print('\n'.join((r.stdout.strip() or r.stderr.strip() or 'No answer.').splitlines()[-9:]))
 '''
 
 
 def sensors(a):
-    must(a['do'] in ('read', 'prepare'), 'Read or prepare?')
-    return {'said': bash(address(a), SENSORS, 200, a['do']).strip().splitlines()}
+    """What the TF-Luna on its servo sees for some seconds (bench/scan_check.py)"""
+    return {'said': bash(address(a), SENSORS, 40).strip().splitlines()}
 
 
 # ---------------------------------------------------------------- the page
@@ -1048,7 +1013,7 @@ class Page(http.server.BaseHTTPRequestHandler):
             return self.answer({k: v for k, v in JOB.items() if k != 'proc'})
         if self.path == '/api/state':
             data = json.loads(DATA.read_text(encoding='utf-8'))
-            return self.answer({'data': data, 'values': listed(data), 'pins': PINS, 'tx': TX})
+            return self.answer({'data': data, 'values': listed(data), 'tx': TX, 'logic': logic()})
         if self.path == '/api/runs':
             return self.answer(runs())
         name = self.path.removeprefix('/api/run/')
@@ -1062,7 +1027,7 @@ class Page(http.server.BaseHTTPRequestHandler):
             return self.answer({'error': 'no'}, code=403)
         try:
             ask = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            self.answer({'/api/check': checked, '/api/set': set_values, '/api/fetch': start_fetch, '/api/live': live, '/api/gyro': reset_gyro,
+            self.answer({'/api/check': checked, '/api/set': set_values, '/api/fetch': start_fetch, '/api/live': live, '/api/gyro': reset_gyro, '/api/off': power_off,
                          '/api/wall': wall, '/api/sensors': sensors}[self.path](ask))
         except Stop as e:
             log(f'FAILED {self.path[5:]}: {e}')
@@ -1084,7 +1049,7 @@ def checked(a):
     data, changed = a['data'], a['changed']
     bad, odd = check(data, changed)
     old = json.loads(DATA.read_text(encoding='utf-8'))
-    names, now = {k: n for _, k, n, *_ in described()}, values(old, on_disk)
+    names, now = {k: n for _, k, n, *_ in described()} | {q['id']: q['name'] for q in logic()}, values(old, on_disk)
     words = list(diff({k: v for k, v in old.items() if k != 'pi'}, {k: v for k, v in data.items() if k != 'pi'})) + [f'{names.get(k, k)}: {now[k][0]} → {v}' for k, v in changed.items() if k in now and now[k][0] != v]
     last = json.loads(STATE.read_text()).get('stm32') if STATE.exists() else None
     return {'bad': bad, 'odd': odd, 'words': words, 'way': '' if bad else way(data['run']), 'flash': not bad and digest(header(data, changed)) != last,

@@ -12,7 +12,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import RT_PREFIX, cfg  # noqa: E402
+from common import AGAIN, RT_PREFIX, cfg  # noqa: E402
 
 
 def generate_launch_description():
@@ -25,7 +25,7 @@ def generate_launch_description():
                               'serial_baudrate': 115200, 'frame_id': 'laser', 'inverted': False,
                               'angle_compensate': True, 'scan_mode': LaunchConfiguration('lidar_mode'),
                               'scan_frequency': 10.0}],
-                 remappings=[('scan', 'scan_raw')], prefix=RT_PREFIX)
+                 remappings=[('scan', 'scan_raw')], prefix=RT_PREFIX, **AGAIN)
     return LaunchDescription([
         DeclareLaunchArgument('imu', default_value='pi'),
         DeclareLaunchArgument('lidar_mode', default_value='Sensitivity'),
@@ -34,7 +34,7 @@ def generate_launch_description():
         Node(package='laser_filters', executable='scan_to_scan_filter_chain',
              parameters=[cfg('laser_filter.yaml'), {'filter1.params.upper_threshold': ParameterValue(
                  PythonExpression(["8.0 if '", LaunchConfiguration('lidar'), "' == 'true' else 0.151"]), value_type=float)}],
-             remappings=[('scan', 'scan_raw'), ('scan_filtered', 'scan')], prefix=RT_PREFIX),
+             remappings=[('scan', 'scan_raw'), ('scan_filtered', 'scan')], prefix=RT_PREFIX, **AGAIN),
         Node(package='ros2_mpu6050', executable='ros2_mpu6050', name='mpu6050_sensor',
              parameters=[cfg('imu.yaml')], prefix=RT_PREFIX, condition=LaunchConfigurationEquals('imu', 'pi')),
         Node(package='imu_complementary_filter', executable='complementary_filter_node',

@@ -5,16 +5,16 @@ correction). Pi side: `packages/zane_drive/zane_drive/stm_bridge.py` + `stm_link
 
 ## Who commands what
 The **transmitter is the commander**: CH6 (3-position switch) on the FlySky receiver picks the mode on the STM32.
-Which channel does what, reversed or not, the dead bands and what each place of the switch means are set in the dashboard, page Transmitter (2026-12-29); the table shows them as set at first.
+Which channel does what, reversed or not, the dead bands and what each place of the switch means are set in the dashboard, page Live (2026-12-29); the table shows them as set at first.
 
 | CH6 | Mode | Drive | Tilt / lift servos | Pi commands |
 |---|---|---|---|---|
 | ~1000 (also failsafe) | OFF | nothing, whatever the other channels say: ESC neutral | released (no pulses) | refused (NOTAUTO) |
-| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt (position); CH3 runs the lift: above the middle arms up, below down, middle stop, **stops at `LIFT_LOW` and `LIFT_TOP`** (2026-12-30), stands without the encoder, works once the stick has been in the middle (2026-12-28); CH4 unused | refused (NOTAUTO) |
+| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt (position); CH3 runs the lift: above the middle arms up, below down, middle = the encoder holds the arm where it stands (2026-12-30), **stops at `LIFT_LOW` and `LIFT_TOP`** (2026-12-30), stands without the encoder, works once the stick has been in the middle (2026-12-28); CH4 unused | refused (NOTAUTO) |
 | ~2000 | AUTO | the STM32 sends `#E,<ms>,A` at once, then the Pi drives, executed with the yaw PID | from the Pi | executed, acked OK |
 
 Receiver frames lost for 100 ms, or CH6 out of range → OFF. OFF is immediate; MANUAL needs the switch steady 25 ms,
-AUTO 50 ms. Entering AUTO: drive waits for a stop frame from the Pi; tilt and lift stay where MANUAL left them (a lift beyond its ends goes back to the nearer one).
+AUTO 50 ms. Entering AUTO: drive waits for a stop frame from the Pi; tilt and lift stay where MANUAL left them, the encoder holds the lift there (from OFF: where it stands) (a lift beyond its ends goes back to the nearer one).
 Pi silent for 300 ms in AUTO → drive neutral (servos held, so a lifted load does not drop) until the Pi sends a stop.
 **Set the transmitter failsafe** (FS-i6: System setup → Failsafe) with CH6 at OFF: the FS-iA6B keeps sending its last
 channels when the transmitter is lost, so only the failsafe makes a lost link read as OFF.
@@ -47,12 +47,13 @@ STM32 → Pi:
 | `#X,<id>,<result>,<tilt_us>,<lift>*XX` | when a bucket routine ends (3 times) | OK, ABORT (cancelled, mode change, Pi silent) or JUMP (finished without the lift: its encoder jumped and was still wrong at the end); servos held there |
 | `#M,<ms>,<mode>,<rx>,<fs>,<right>,<left>,<tilt>,<lift>,<yaw_mrad>,<flags>*XX` | 10 Hz + on mode change | mode O/M/A, rx 1 = receiver ok, fs 1 = Pi failsafe, outputs in µs, lift as in `$V`, flags 1 gyro calibrated, 2 I2C error, 4 steering saturated, 8 last reset by watchdog |
 
+`#T,<ms>,<nose_mrad>,<side_mrad>*XX` 50 Hz: nose up, left side up (on the Pi: `/stm/tilt`, rad; for the distance sensors).
 `#R,<ms>,<ch1..ch14>*XX` 10 Hz: receiver channels (0 = lost). `#E,<ms>,<O|M|A>*XX`: sent 3 times on every mode change.
-`#S,ms=..,mode=..,yaw=..,turn=..,nose=..,side=..,tilt=..,tiltdeg=..,lift=..,goal=..,raw=..,magnet=..,motor=..,jumps=..,stuck=..,right=..,left=..,rx=..,pi=..,enc_err=..,mpu_err=..,resets=..,bias=..,zero=..,dir=..*XX`
+`#S,ms=..,mode=..,yaw=..,turn=..,nose=..,side=..,most=..,tilt=..,tiltdeg=..,lift=..,goal=..,raw=..,magnet=..,motor=..,jumps=..,stuck=..,right=..,left=..,rx=..,pi=..,enc_err=..,mpu_err=..,resets=..,bias=..,zero=..,dir=..*XX`
 once a second (2026-12-29): everything the board measures or commands, in degrees and us, the lift as the encoder's value. `#L` 10 Hz: lift encoder, see the head of `main.cpp`. Corrupt frames are ignored without an ack.
 Every line goes to the dashboard's page Live (`/dev/shm/zane_stm.log` on the Pi, kept in memory only) and, while a run is on, into its bag (`/stm/serial`, `/stm/channels`).
 
-**Encoder jump** (2026-12-29, `src/lift.h`): two readings 10 ms apart that differ by more than 228 counts (91 while the lift stands; `JUMP` in the dashboard) are the encoder, not the lift. The motor gets no signal at once.
+**Encoder jump** (2026-12-29, `src/lift.h`): two readings 10 ms apart that differ by more than 228 counts (91 while the lift stands; `JUMP` in the dashboard) are the encoder, not the lift. The motor gets only the stop signal (1500) at once.
 It goes on when the reading has jumped back for 50 ms. A dig or dump goes on meanwhile: its other steps (tilt, driving) run without the lift, it ends with JUMP, and the route goes on (operator 2026-12-30). In MANUAL the stick still moves the lift.
 
 ## Heading: Madgwick filter (operator 2026-12-17)

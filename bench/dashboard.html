@@ -71,13 +71,16 @@ input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2
 input[type=range]::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--ink); border: 3px solid var(--card); box-shadow: 0 0 0 1px var(--soft) }
 
 #fetch { width: 100%; height: 50px; margin: 12px 0 8px; font-size: 17px; background: var(--cat); border-color: var(--cat); color: #171714 }
+.logic { display: grid; grid-template-columns: minmax(0, 1fr) 96px 56px; gap: 2px 12px; align-items: center; padding: 10px 12px; margin: 0 -12px; border-top: 1px solid var(--line) } h2 + .logic { border-top: 0 } .logic.new { background: var(--mark); border-radius: 11px }
+.logic label { display: grid; grid-template-columns: 46px 1fr; gap: 0 14px; align-items: center; cursor: pointer } .logic b { font-weight: 600 } .logic .soft { display: block }
+input.sw { appearance: none; width: 46px; height: 26px; border-radius: 13px; background: var(--edge); position: relative; cursor: pointer } .sw::after { content: ''; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0005 }
+.sw:checked { background: var(--ok) } .sw:checked::after { left: 23px } @media (prefers-reduced-motion: no-preference) { .sw, .sw::after { transition: left .12s, background .12s } }
 .steps { list-style: none; padding: 0; margin: 10px 0 0 } .steps li { margin: 4px 0; overflow-wrap: anywhere } .steps .soft::before { content: '' }
 .fault b { font-weight: 600 } .fault p { margin-top: 2px } .info { --c: var(--edge) }
 .mini { height: 22px; padding: 0 7px; font-size: 12px; font-weight: 400; border-radius: 6px } .f .mini { float: right; margin-top: -1px }
-.plain td:first-child { text-align: left; color: var(--ink) } .plain td { padding: 6px 4px } .plain th { padding-top: 0 } .pins td, .says td { font-size: 14px } .pins td:nth-child(2) { font-weight: 700 } .says td:nth-child(2) { font-variant-numeric: tabular-nums; font-weight: 600 }
+.plain td:first-child { text-align: left; color: var(--ink) } .plain td { padding: 6px 4px } .plain th { padding-top: 0 } .says td { font-size: 14px } .says td:nth-child(2) { font-variant-numeric: tabular-nums; font-weight: 600 }
 .meter { position: relative; height: 8px; border-radius: 4px; background: var(--line) } .meter i { position: absolute; inset: -3px auto -3px calc(var(--v, .5) * (100% - 8px)); width: 8px; border-radius: 4px; background: var(--blue) } .meter.off i { display: none }
-.chan { display: grid; grid-template-columns: 42px 1fr 42px; gap: 10px; align-items: center; margin: 7px 0; font-variant-numeric: tabular-nums; font-size: 14px } .chan span:last-child { text-align: right }
-#serial { height: max(300px, calc(100vh - 330px)) } .mono { margin: 0; overflow: auto; padding: 12px; background: var(--field); border: 1px solid var(--line); border-radius: 11px; font: 13px/1.5 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
+#serial { height: 300px } .mono { margin: 0; overflow: auto; padding: 12px; background: var(--field); border: 1px solid var(--line); border-radius: 11px; font: 13px/1.5 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
 .dot::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--c, var(--edge)) } .check { display: flex; align-items: center; gap: 9px }
 .brief { margin: 8px 0 0; padding-left: 20px; font-size: 16px } .brief li { margin: 4px 0 } .fault { margin: 10px 0 0; padding: 10px 14px; border-left: 5px solid var(--c); background: var(--field); border-radius: 0 9px 9px 0; color: var(--ink) }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; margin: 14px 0 4px } .facts b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums } .facts span { color: var(--soft); font-size: 13px }
@@ -99,8 +102,9 @@ footer { position: fixed; inset: auto 0 0; z-index: 3; background: var(--card); 
 <body>
 <header>
   <div class="bar"><b id="logo">Zane</b>
-    <nav class="seg" aria-label="Pages"><button type="button" id="t-run">Run</button><button type="button" id="t-bucket">Dig and dump</button><button type="button" id="t-live">Live</button><button type="button" id="t-tx">Transmitter</button><button type="button" id="t-sensors">Sensors</button><button type="button" id="t-values">All values</button><button type="button" id="t-runs">Runs</button></nav>
+    <nav class="seg" aria-label="Pages"><button type="button" id="t-run">Run</button><button type="button" id="t-bucket">Dig and dump</button><button type="button" id="t-logic">Logic</button><button type="button" id="t-live">Live</button><button type="button" id="t-values">Sensors and values</button><button type="button" id="t-runs">Runs</button></nav>
     <label id="pi">Address of the rover <input type="text" id="ip" spellcheck="false"></label>
+    <button type="button" id="off">Power off the Pi</button>
     <button type="button" class="quiet" id="sun" title="Light or dark" aria-label="Light or dark"></button></div>
   <div id="ask" role="alert"></div>
 </header>
@@ -118,7 +122,7 @@ const safe = t => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt()};`)
 const drawn = { up: 'M12 19V6m-5 5 5-5 5 5', down: 'M12 5v13m-5-5 5 5 5-5', copy: 'M9 9h10v10H9zM5 15V5h10', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', plus: 'M12 5v14M5 12h14', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z',
   back: 'M5 5v5h5M5.5 10A7.5 7.5 0 1 1 5 15', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19' }
 const icon = n => { const s = el('span', { className: 'ico', ariaHidden: 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24"><path d="${drawn[n]}"/></svg>`; return s }
-let data, values, pins, txNames, changed = {}, tab = location.hash.slice(1), seq = '', at = -1, group = 'Speed', search = '', note = '', busy = false, open = false
+let data, values, txNames, changed = {}, tab = location.hash.slice(1), seq = '', at = -1, note = '', busy = false, open = false
 let info = { bad: [], odd: [], words: [], times: {} }, job = { steps: [], ask: '', what: '', run: '' }
 
 // ---------- editing
@@ -164,7 +168,10 @@ function select(i) { at = i; for (const e of all('[data-i]')) e.classList.toggle
 // ---------- the run
 function runTab() {
   const r = data.run, route = r.mode === 'route', here = r.mode === 'spot' || r.mode === 'once'
-  const field = (p, i, k, name, unit, step) => el('label', { className: 'f' }, name, el('span', {}, num(p, k, `Point ${i + 1}, ${{ x: 'ahead', y: 'left', turn: 'turn' }[k]}`, { step }), el('i', { textContent: unit })))
+  const at0 = id => now(values.find(v => v.id === id)), off = v => v === null ? null : Math.round(v * 100) / 100
+  const corner = p => ({ get X() { return p.x === null ? null : off(p.x + at0('fa.arena_back')) }, set X(v) { p.x = v === null ? null : off(v - at0('fa.arena_back')) },
+    get Y() { return p.y === null ? null : off(at0('fa.arena_left') - p.y) }, set Y(v) { p.y = v === null ? null : off(at0('fa.arena_left') - v) } })
+  const field = (p, i, k, name, unit, step) => el('label', { className: 'f' }, name, el('span', {}, num(p, k, `Point ${i + 1}, ${{ x: 'ahead', y: 'left', turn: 'turn', X: 'X from the corner', Y: 'Y from the corner' }[k]}`, { step }), el('i', { textContent: unit })))
   return [[
     el('section', {}, el('h2', { textContent: 'When you switch to AUTO' }), el('div', { className: 'pick' }, [['route', 'The whole run', 'Drives the points, digs, dumps, comes back. Again and again, until AUTO is off'], ['spot', 'Dig and dump here', 'Again and again, until AUTO is off'],
       ['once', 'Dig and dump here, once', 'Then it stands still'], ['free', 'Only drive forward', 'No goal, goes round obstacles']].map(([v, t, more]) => el('label', {},
@@ -172,9 +179,11 @@ function runTab() {
     route && el('section', {}, el('h2', { textContent: 'Points' }), el('p', { className: 'soft', textContent: 'Measured from the start. To the right is minus.' }),
       el('div', { className: 'cards' }, r.points.map((p, i) => row(el('div', { className: 'card' }, el('div', { className: 'top' }, el('span', { className: 'no', textContent: i + 1 }),
         choose(p.do, [['', 'drives on'], ['turn', 'turns'], ['dig', 'digs'], ['dump', 'dumps']], `What it does at point ${i + 1}`, v => { p.do = v }), tools(r.points, i, 'point')),
-        el('div', { className: 'two' }, field(p, i, 'x', 'Ahead', 'm', .05), field(p, i, 'y', 'Left', 'm', .05), p.do && field(p, i, 'turn', 'Turns left', '°', 5))), i))),
+        el('div', { className: 'two' }, field(p, i, 'x', 'Ahead', 'm', .05), field(p, i, 'y', 'Left', 'm', .05), p.do && field(p, i, 'turn', 'Turns left', '°', 5)),
+        p.do === 'dump' && el('p', { className: 'soft', textContent: 'The sand lands at this point. The judges measure it from the corner of the start zone:' }),
+        p.do === 'dump' && el('div', { className: 'two', onchange: () => again() }, field(corner(p), i, 'X', 'X ahead', 'm', .05), field(corner(p), i, 'Y', 'Y to the right', 'm', .05))), i))),
       button([icon('plus'), 'Point'], 'Add a point', () => { r.points.push({ x: 1, y: 0, do: '', turn: 0 }); at = r.points.length - 1; again() }, { style: 'margin-top:12px' })),
-  ], el('section', {}, !here && el('div', { className: 'head' }, el('label', {}, 'Sees with', choose(r.see, [['all', 'lidar and camera'], ['low', values.some(v => ['arg.tof', 'arg.luna'].includes(v.id) && now(v)) ? 'lidar and camera, a crater counts when a distance sensor finds it' : 'lidar and camera, craters only recorded'], ['lidar', 'lidar only: tall things'], ['camera', 'camera only']], 'Sees with', v => { r.see = v })),
+  ], el('section', {}, !here && el('div', { className: 'head' }, el('label', {}, 'Sees with', choose(r.see, [['all', 'lidar and camera'], ['low', 'lidar and camera, craters only recorded'], ['lidar', 'lidar only: tall things'], ['camera', 'camera only']], 'Sees with', v => { r.see = v })),
       el('span', { className: 'grow' }), route && el('span', { className: 'soft', textContent: 'No time limit: it starts a new round until you switch AUTO off' })),
     el('div', { id: 'map' }))]
 }
@@ -197,7 +206,7 @@ function map() {
     way += `<path d="M${X(from[0])} ${Y(from[1])}L${X(p.x)} ${Y(p.y)}" stroke="var(--blue)" stroke-width="3" opacity=".75"/><path d="M-7 -7L7 0L-7 7Z" fill="var(--blue)" transform="translate(${(X(from[0]) + X(p.x)) / 2} ${(Y(from[1]) + Y(p.y)) / 2}) rotate(${-drive * 180 / Math.PI})"/>`
     from = [p.x, p.y]
     if (p.do === 'dig') { const [x, y] = back(2.1), [u, v] = back(.55); way += `<path d="M${u} ${v}L${x} ${y}" stroke="var(--drive)" stroke-width="22" opacity=".3"/>` }
-    if (p.do === 'dump') { const [x, y] = back(.55); way += `<circle cx="${x}" cy="${y}" r="20" fill="var(--drive)" opacity=".3"/>` }
+    if (p.do === 'dump') way += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="26" fill="var(--drive)" opacity=".3"/>`
     const low = p.y > .5
     marks += `<g class="pin${i === at ? ' on' : ''}" data-i="${i}"><circle cx="${X(p.x)}" cy="${Y(p.y)}" r="16"/><text x="${X(p.x)}" y="${Y(p.y) + 5}" text-anchor="middle">${i + 1}</text><text class="n" x="${X(p.x)}" y="${Y(p.y) + (low ? 36 : -25)}" text-anchor="middle">${{ dig: 'digs', dump: 'dumps', turn: 'turns' }[p.do] || ''}</text></g>`
   })
@@ -282,7 +291,8 @@ function bucketTab() {
           el('td', {}, num(s, 'shake', at + 'shake', { none: 0, step: 1 })), el('td', {}, num(s, 'hz', at + 'shakes per second', { none: 0, step: .5 })), el('td', {}, tools(q.steps, i, 'step'))), i) })))),
     el('div', { className: 'head', style: 'margin:12px 0 0' }, button([icon('plus'), 'Step'], 'Add a step', () => { q.steps.push({ what: 'New step', tilt: '', lift: '', drive: 0, s: 1, shake: 0, hz: 0 }); at = q.steps.length - 1; again() }),
       button([icon('plus'), 'Step from where it is now'], 'Add a step that goes to where the bucket is now', () => { const p = here(true); if (p) { q.steps.push({ what: 'New step', tilt: p.tilt, lift: p.lift, drive: 0, s: null, shake: 0, hz: 0 }); at = q.steps.length - 1; taken = `Step ${q.steps.length}: tilt ${p.tilt}, lift ${p.lift} taken` } again() }), el('span', { className: 'grow' }),
-      el('label', { className: 'soft' }, 'Steps without a time move at', num(data, 'move_deg_s', 'Move speed', { step: 5 }), '°/s')))]
+      el('label', { className: 'soft' }, 'Steps without a time move at', num(data, 'move_deg_s', 'Move speed', { step: 5 }), '°/s'),
+      seq === data.dump && el('label', { className: 'soft', title: 'In an AUTO run, while the bucket is tipped. The first dump is this much above the lift in the steps, the next one twice, up to the upper end' }, 'Every dump higher by', num(data, 'dump_rise', 'Arm higher per dump', { step: 10 }))))]
 }
 function chart(box, seg, names) {                             // what tilt, lift and drive do over the time: three lanes, one time axis
   const W = 1000, L = 62, R = 4, H = 46, top = 32, gap = 14, T = seg.at(-1)[0] + seg.at(-1)[1], x = t => L + (W - L - R) * t / T, bottom = top + 3 * (H + gap) - 4, tick = [1, 2, 5, 10].find(d => T / d <= 14) || 10
@@ -332,8 +342,8 @@ function drawings() {
   for (const i of all('[data-auto]')) i.placeholder = t?.[i.dataset.auto] ? `auto ${t[i.dataset.auto][1].toFixed(1)}` : 'auto'
 }
 
-// ---------- every value
-const now = v => v.id in changed ? changed[v.id] : v.value, OTHER = 'Different from tested'
+// ---------- a value
+const now = v => v.id in changed ? changed[v.id] : v.value
 function valueRow(v) {
   const e = el('div', { className: 'value' }), back = button([icon('back'), word(v.tested)], `${v.name}: back to the tested value ${word(v.tested)}`, () => put(v.tested), { className: 'quiet' }), yes = typeof v.value === 'boolean'
   const grid = (v.hi - v.lo) / 100, unit = 10 ** Math.floor(Math.log10(grid)), step = v.whole ? 1 : +([1, 2, 5, 10].find(m => m * unit > grid * .999) * unit).toPrecision(1)
@@ -343,7 +353,7 @@ function valueRow(v) {
     if (x === v.value) delete changed[v.id]; else changed[v.id] = x
     if (yes) field.checked = x; else if (from !== field) field.value = x
     if (slider && from !== slider && x !== null) slider.value = x
-    mark(); groups(); edited()
+    mark(); edited()
   }
   function mark() { e.classList.toggle('new', v.id in changed); back.style.visibility = now(v) === v.tested ? 'hidden' : '' }
   field.oninput = () => put(yes ? field.checked : field.value === '' ? null : +field.value, field)
@@ -354,28 +364,32 @@ function valueRow(v) {
   mark()
   return e
 }
-function groups() {
-  const names = [...new Set(values.map(v => v.group))], other = values.filter(v => now(v) !== v.tested).length
-  $('#groups')?.replaceChildren(...[...names, OTHER].map(g => { const n = g === OTHER ? other : values.filter(v => v.group === g && v.id in changed).length
-    return button([g, n > 0 && el('span', { className: 'count', textContent: g === OTHER ? n : n + ' changed' })], g, () => { group = g; search = $('#find').value = ''; groups(); rows() }, { ariaPressed: !search && g === group }) }))
-}
-function rows() {
-  const hit = search ? values.filter(v => (v.name + v.id + v.note + v.more + v.group).toLowerCase().includes(search.toLowerCase())) : values.filter(v => group === OTHER ? now(v) !== v.tested : v.group === group)
-  $('#rows').replaceChildren(...[...new Set(hit.map(v => v.group))].map(g => el('section', {}, el('h2', { textContent: g }), hit.filter(v => v.group === g).map(valueRow))),
-    ...(hit.length ? [] : [el('section', {}, el('p', { className: 'soft', textContent: search ? 'Nothing found.' : 'Every value is the tested one.' }))]))
-}
-function valuesTab() {
-  const find = el('input', { type: 'search', id: 'find', placeholder: 'Find: speed, crater, turn …', value: search, ariaLabel: 'Find a value', oninput: () => { search = find.value.trim(); groups(); rows() } })
-  return [el('section', {}, find, el('div', { id: 'groups', className: 'list', style: 'margin:10px -8px 0' }), el('p', { className: 'soft', style: 'margin-top:12px', textContent: 'Tested value: the one of the sand runs of 28 December. Any number can be typed, minus too.' })), el('div', { id: 'rows' })]
+// ---------- the logic that is still being tried, on or off
+let logic = []
+const before = JSON.parse(localStorage.before || '{}')          // the number a logic had when it was switched off
+function logicTab() {
+  const line = l => {
+    const v = values.find(v => v.id === l.id), number = l.on !== null, x = now(v), on = number ? x !== 0 : x
+    const flip = yes => {
+      if (number && !yes) { before[l.id] = x; localStorage.before = JSON.stringify(before) }
+      set(l.id, !number ? yes : yes ? before[l.id] || v.value || v.tested || l.on : 0); again()
+    }
+    const field = number && on && el('input', { type: 'number', step: 'any', value: x ?? '', ariaLabel: l.name + ', number', onchange: () => { set(l.id, field.value === '' ? null : +field.value); again() } })
+    return el('div', { className: 'logic' + (l.id in changed ? ' new' : '') }, el('label', {}, el('input', { type: 'checkbox', className: 'sw', role: 'switch', checked: on, ariaLabel: l.name, onchange: e => flip(e.target.checked) }), el('span', {}, el('b', { textContent: l.name }), el('span', { className: 'soft', textContent: l.off }))),
+      field || el('span'), el('span', { className: 'soft', textContent: field ? { start_cross_m: 'm', dig_step_m: 'm', felt_deg: '°', camera_wait_s: 's', battery_ref_v: 'V' }[l.id.split('.')[1]] : '' }))
+  }
+  return [el('section', {}, el('h2', { textContent: 'New logic, still being tried' }), el('p', { className: 'soft', textContent: 'Only what is new or needs tuning. Everything that is tested and works is always on.' }),
+      el('p', { className: 'soft', style: 'margin-top:10px', textContent: 'The line below each name says what happens when it is off. Then press Set values.' })),
+    el('div', {}, [...new Set(logic.map(l => l.group))].map(g => el('section', {}, el('h2', { textContent: g }), logic.filter(l => l.group === g).map(line))))]
 }
 
 // ---------- live: what the STM32 says
-let live = { age: null, note: '', s: {}, ch: [], lines: [] }, seenLine = 0, said = [], held = false, everyLine = false, finding = null, answer = ''
+let live = { age: null, note: '', s: {}, battery: null, ch: [], lines: [] }, seenLine = 0, said = [], held = false, everyLine = false, finding = null, answer = ''
 const fresh = () => live.age !== null && live.age < 2, MODE = { O: 'OFF', M: 'by hand', A: 'AUTO' }
 async function listen() {
-  if (['bucket', 'live', 'tx'].includes(tab) && !document.hidden && data) {
+  if (['bucket', 'live'].includes(tab) && !document.hidden && data) {
     const r = await post('/api/live', { data: { pi: data.pi, lift_zero: data.lift_zero, lift_dir: data.lift_dir, lift_min: data.lift_min, lift_max: data.lift_max }, n: seenLine }).catch(() => null)
-    if (r?.error) live = { ...live, age: null, note: r.error }
+    if (r?.error) live = { ...live, age: null, battery: null, note: r.error }
     else if (r) { live = r; seenLine = r.n; if (!held) said = [...said, ...r.lines].slice(-800) }
     heard()
   }
@@ -385,11 +399,15 @@ function heard() {
   const on = fresh(), s = on ? live.s : {}, put = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t }
   put('#link', on ? 'Connected to the STM32' : live.note || 'Connecting…'); if ($('#link')) $('#link').className = 'soft dot ' + (on ? 'ok' : 'odd')
   for (const k of ['tilt', 'lift', 'raw', 'gain']) put('#at-' + k, on && live.pose ? k === 'tilt' && !live.pose.tilt ? 'off' : String(live.pose[k]) : '–')
+  const b = live.battery, full = b ? +b.volts : 0, flows = b && (+b.amps || +b.wh)
+  for (const [k, u] of [['volts', 'V'], ['amps', 'A'], ['watts', 'W'], ['wh', 'Wh'], ['mah', 'mAh']]) put('#b-' + k, b && (flows || k === 'volts') ? `${b[k]} ${u}` : '–')
+  put('#charge', (!b ? 'No reading from the data logger' : full < 6 ? 'The logger runs, but there is no battery voltage' : full < 10.5 ? 'Nearly empty: charge it now' : full < 11.1 ? 'Getting low' : 'Good') + (b && !flows && full >= 6 ? '. Voltage only: no current runs through the logger.' : ''))
+  if ($('#charge')) $('#charge').className = 'soft dot ' + (!b ? '' : full < 10.5 ? 'bad' : full < 11.1 ? 'odd' : 'ok')
   for (const e of all('[data-ch]')) { const v = on ? live.ch[e.dataset.ch - 1] : 0; e.classList.toggle('off', !v); e.style.setProperty('--v', Math.min(1, Math.max(0, (v - 1000) / 1000))) }
   for (const e of all('[data-us]')) { const t = on && live.ch[e.dataset.us - 1] ? String(live.ch[e.dataset.us - 1]) : '–'; if (e.textContent !== t) e.textContent = t }
   for (const e of all('[data-say]')) { const t = s[e.dataset.say] === undefined ? '–' : says(e.dataset.say, s); if (e.textContent !== t) e.textContent = t }
   const box = $('#serial')
-  if (box && !held) { const low = box.scrollHeight - box.scrollTop - box.clientHeight < 40, t = said.filter(([, x]) => everyLine || !/^#[MRLA],/.test(x)).map(([, x]) => x.replace(/^#S,/, '').replace(/\*..$/, '').replace(/,(?=\w+=)/g, '  ')).join('\n'); if (box.textContent !== t) { box.textContent = t || 'Nothing yet. The STM32 writes a line every second.'; if (low) box.scrollTop = box.scrollHeight } }
+  if (box && !held) { const low = box.scrollHeight - box.scrollTop - box.clientHeight < 40, t = said.filter(([, x]) => everyLine || !/^#[MRLAV],/.test(x)).map(([, x]) => x.replace(/^#S,/, '').replace(/\*..$/, '').replace(/,(?=\w+=)/g, '  ')).join('\n'); if (box.textContent !== t) { box.textContent = t || 'Nothing yet. The STM32 writes a line every second.'; if (low) box.scrollTop = box.scrollHeight } }
   if (finding && on) {
     finding.from ??= live.ch
     const i = live.ch.findIndex((v, k) => v && finding.from[k] && Math.abs(v - finding.from[k]) > 250)
@@ -398,58 +416,55 @@ function heard() {
 }
 function says(k, s) {
   const v = s[k]
-  return k === 'mode' ? MODE[v] ?? v : k === 'goal' ? v === '-' ? 'none' : v : k === 'motor' ? +v ? v + ' µs' : 'no signal' : k === 'stuck' ? ['no', 'it does not move', 'encoder jumped: no signal'][v] ?? v : k === 'tilt' ? +v ? `${v} µs, ${s.tiltdeg}°` : 'off' : k === 'rx' ? +v ? 'yes' : 'no' : k === 'pi' ? +v ? 'yes' : 'no'
+  return k === 'mode' ? MODE[v] ?? v : k === 'goal' ? v === '-' ? 'none' : v : k === 'motor' ? +v ? v + ' µs' : 'no signal' : k === 'stuck' ? ['no', 'it does not move', 'encoder jumped: stop signal'][v] ?? v : k === 'tilt' ? +v ? `${v} µs, ${s.tiltdeg}°` : 'off' : k === 'rx' ? +v ? 'yes' : 'no' : k === 'pi' ? +v ? 'yes' : 'no'
     : k === 'magnet' ? `${v}${v >= 40 && v <= 90 ? ', good' : ', should be 40 to 90'}` : k === 'ms' ? min(v / 1000) : ['yaw', 'nose', 'side'].includes(k) ? v + '°' : ['turn', 'bias'].includes(k) ? v + ' °/s' : ['right', 'left'].includes(k) ? v + ' µs' : v
 }
-const channels = () => el('section', {}, el('h2', { textContent: 'Transmitter channels' }), Array.from({ length: 14 }, (_, i) => { const d = el('div', { className: 'meter off' }, el('i')), t = el('span', { textContent: '–' }); d.dataset.ch = t.dataset.us = i + 1; return el('div', { className: 'chan' }, el('span', { textContent: 'CH' + (i + 1) }), d, t) }))
 const said1 = (k, t) => { const v = el('td', { textContent: '–' }); v.dataset.say = k; return el('tr', {}, el('td', { textContent: t, style: 'font-weight:400' }), v) }
 function liveTab() {
   const table = (h, list) => el('section', {}, el('h2', { textContent: h }), el('table', { className: 'plain says' }, el('tbody', {}, list.map(([k, t]) => said1(k, t)))))
   const ask = button('Reset the gyro', 'Reset the gyro', async () => { ask.disabled = true; answer = 'Asking the STM32…'; $('#answer').textContent = answer; const r = await post('/api/gyro', { data }).catch(gone); answer = r?.ok || r?.error || ''; draw() })
   const hold = button(held ? 'Go on' : 'Hold', held ? 'Go on' : 'Hold', () => { held = !held; draw() }), box = el('input', { type: 'checkbox', checked: everyLine, ariaLabel: 'Every line', onchange: () => { everyLine = box.checked; heard() } })
-  return [[el('section', {}, el('p', { id: 'link', className: 'soft dot' }), el('div', { className: 'read', style: 'margin:10px 0 0' }, ask, el('span', { id: 'answer', className: 'soft', textContent: answer || 'It is also reset at every switch to AUTO.' }))),
+  const power = [['volts', 'voltage'], ['amps', 'current'], ['watts', 'power'], ['wh', 'energy used'], ['mah', 'charge used']]
+  return [[el('section', {}, el('h2', { textContent: 'Battery' }), el('div', { className: 'facts' }, power.map(([k, t]) => el('div', {}, el('b', { id: 'b-' + k, textContent: '–' }), el('span', { textContent: t })))), el('p', { id: 'charge', className: 'soft dot' })),
+    el('section', {}, el('p', { id: 'link', className: 'soft dot' }), el('div', { className: 'read', style: 'margin:10px 0 0' }, ask, el('span', { id: 'answer', className: 'soft', textContent: answer || 'It is also reset at every switch to AUTO.' }))),
     table('Gyro', [['yaw', 'direction since the reset'], ['turn', 'turns with'], ['nose', 'nose up'], ['side', 'left side up'], ['bias', 'its own drift'], ['resets', 'resets']]),
     table('Bucket', [['tilt', 'tilt servo'], ['lift', 'lift'], ['goal', 'lift goes to'], ['raw', 'encoder'], ['magnet', 'magnet'], ['motor', 'lift motor'], ['jumps', 'encoder jumps'], ['stuck', 'lift stopped']]),
-    table('Board', [['mode', 'mode'], ['right', 'right motor'], ['left', 'left motor'], ['rx', 'receiver heard'], ['pi', 'the Pi drives'], ['enc_err', 'encoder faults'], ['mpu_err', 'gyro faults'], ['ms', 'on for']]), channels()],
-    el('section', {}, el('div', { className: 'head' }, el('h2', { textContent: 'Serial monitor' }), el('span', { className: 'grow' }), el('label', { className: 'check' }, box, 'Every line'), hold), el('pre', { id: 'serial', className: 'mono' }), el('p', { className: 'soft', style: 'margin-top:10px', textContent: 'One line a second with everything the STM32 measures. The same lines are recorded in every run. The tilt servo reports no angle back: what stands here is what it is told.' }))]
+    table('Board', [['mode', 'mode'], ['right', 'right motor'], ['left', 'left motor'], ['rx', 'receiver heard'], ['pi', 'the Pi drives'], ['enc_err', 'encoder faults'], ['mpu_err', 'gyro faults'], ['ms', 'on for']])],
+    el('div', {}, el('section', {}, el('div', { className: 'head' }, el('h2', { textContent: 'Serial monitor' }), el('span', { className: 'grow' }), el('label', { className: 'check' }, box, 'Every line'), hold), el('pre', { id: 'serial', className: 'mono' }), el('p', { className: 'soft', style: 'margin-top:10px', textContent: 'One line a second with everything the STM32 measures. The same lines are recorded in every run. The tilt servo reports no angle back: what stands here is what it is told.' })), transmitter())]
 }
-
-// ---------- the transmitter
-function txTab() {
+function transmitter() {
   const t = data.tx, list = [[0, 'none'], ...Array.from({ length: 14 }, (_, i) => [i + 1, 'CH' + (i + 1)])], tip = { dig: 'In MANUAL: digs while the key is up, stops when it is down', dump: 'In MANUAL: dumps while the key is up, stops when it is down', gyro: 'Each time the key goes up', mode: 'What its places do: below' }
   const line = k => {
-    const m = el('div', { className: 'meter off' }, el('i')); m.dataset.ch = t[k].ch
+    const m = el('div', { className: 'meter off' }, el('i')), us = el('span', { className: 'soft', textContent: '–' }); m.dataset.ch = us.dataset.us = t[k].ch
     const rev = 'rev' in t[k] && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: t[k].rev, ariaLabel: `${txNames[k]}, reversed`, onchange: e => { t[k].rev = e.target.checked; edited() } }), 'reversed')
-    return el('tr', {}, el('td', {}, txNames[k], tip[k] && el('p', { className: 'soft', style: 'font-weight:400', textContent: tip[k] })), el('td', {}, choose(t[k].ch, list, `${txNames[k]}, channel`, v => { t[k].ch = +v })), el('td', {}, rev || ''), el('td', {}, m),
+    return el('tr', {}, el('td', {}, txNames[k], tip[k] && el('p', { className: 'soft', style: 'font-weight:400', textContent: tip[k] })), el('td', {}, choose(t[k].ch, list, `${txNames[k]}, channel`, v => { t[k].ch = +v })), el('td', {}, rev || ''), el('td', {}, m), el('td', {}, us),
       el('td', {}, button(finding?.k === k ? 'Move it now' : 'Find', `Find the channel of ${txNames[k]}: press, then move that stick or switch`, () => { finding = { k, end: Date.now() + 12000 }; draw() })))
   }
   const place = (k, name) => el('label', { className: 'f' }, name, choose(t[k], [['O', 'OFF: nothing moves'], ['M', 'MANUAL: by hand'], ['A', 'AUTO: autonomy']], `Mode switch ${name}`, v => { t[k] = v }))
-  return [[el('section', {}, el('p', { id: 'link', className: 'soft dot' }), el('p', { className: 'soft', style: 'margin-top:8px', textContent: 'Changes work after Set values and flashing. Without a receiver signal the rover is always OFF, whatever is set here.' })), channels()],
-    el('div', {}, el('section', {}, el('h2', { textContent: 'What each stick and switch does' }), el('p', { className: 'soft', textContent: 'Find: press it, then move that stick or switch.' }), el('div', { className: 'wide' }, el('table', { className: 'plain', style: 'min-width:640px;margin-top:10px' }, el('colgroup', {}, ['34%', '110px', '110px', '', '120px'].map(w => el('col', { style: w && 'width:' + w }))), el('tbody', {}, Object.keys(txNames).map(line))))),
+  return [el('section', {}, el('h2', { textContent: 'Transmitter: what each stick and switch does' }), el('p', { className: 'soft', textContent: 'Find: press it, then move that stick or switch. Changes work after Set values and flashing. Without a receiver signal the rover is always OFF.' }), el('div', { className: 'wide' }, el('table', { className: 'plain', style: 'min-width:640px;margin-top:10px' }, el('colgroup', {}, ['32%', '110px', '110px', '', '56px', '120px'].map(w => el('col', { style: w && 'width:' + w }))), el('tbody', {}, Object.keys(txNames).map(line))))),
       el('section', {}, el('h2', { textContent: 'Places of the mode switch' }), el('div', { className: 'two', style: 'margin-top:8px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))' }, place('low', 'low, under 1250'), place('mid', 'middle'), place('high', 'high, over 1750'))),
-      el('section', {}, el('h2', { textContent: 'Driving by hand' }), values.filter(v => v.group === 'Driving by hand').map(valueRow)))]
+      el('section', {}, el('h2', { textContent: 'Driving by hand' }), values.filter(v => v.group === 'Driving by hand').map(valueRow))]
 }
 
-// ---------- the lidar's place, the distance sensors
+// ---------- the sensors and the values that need tuning
 let walls = {}, sideNote = '', sensorSaid = [], working = ''
 const set = (id, x) => { const v = values.find(v => v.id === id); if (x === v.value) delete changed[id]; else changed[id] = x }
 const mid = list => list.reduce((a, b) => a + b, 0) / list.length
 async function ask(what, path, body) { working = what; draw(); const r = await post(path, { data, changed, ...body }).catch(gone); working = ''; return r ?? {} }
-function sensorsTab() {
+function valuesTab() {
   const F = { front: 'Front', left: 'Left side', right: 'Right side', back: 'Back' }, got = Object.values(walls), yaw = got.length && Math.atan2(mid(got.map(w => Math.sin(w.yaw * Math.PI / 180))), mid(got.map(w => Math.cos(w.yaw * Math.PI / 180)))), deg = yaw * 180 / Math.PI
   const cm = (a, b) => { const l = [walls[a]?.off, walls[b] && -walls[b].off].filter(v => v !== undefined); return l.length ? +mid(l).toFixed(3) : null }, x = cm('front', 'back'), y = cm('left', 'right'), nowYaw = now(values.find(v => v.id === 'arg.lidar_yaw')) * 180 / Math.PI
   const face = f => button(working === f ? 'Measuring…' : F[f], `${F[f]} faces the wall: measure`, async () => { const r = await ask(f, '/api/wall', { face: f }); if (r.face) walls[f] = r; sideNote = r.error || ''; draw() }, { disabled: !!working })
-  const sensor = (t, d) => button(working === d ? 'Working…' : t, t, async () => { const r = await ask(d, '/api/sensors', { do: d }); sensorSaid = r.said || [r.error || 'No answer']; draw() }, { disabled: !!working })
-  const group = g => values.filter(v => v.group === g).map(valueRow)
-  return [el('section', {}, el('h2', { textContent: 'Where the wires go' }), el('p', { className: 'soft', textContent: 'Pin numbers of the 40-pin header of the Pi. Rover switched off while you connect.' }), pins.map(([name, list]) => [el('h2', { textContent: name, style: 'margin-top:16px;font-size:15px' }), el('table', { className: 'plain pins' }, el('colgroup', {}, el('col'), el('col', { style: 'width:52px' }), el('col', { style: 'width:120px' })),
-      el('thead', {}, el('tr', {}, el('th', { textContent: 'Wire' }), el('th', { textContent: 'Pin' }), el('th'))), el('tbody', {}, list.map(r => el('tr', {}, r.map((c, i) => el('td', { textContent: c, className: i === 2 ? 'soft' : '', style: i ? '' : 'font-weight:400' }))))))])),
-    el('div', {}, el('section', {}, el('h2', { textContent: 'Lidar: where it points' }), el('p', { className: 'soft', textContent: 'AUTO off. Put one side of the rover flat against a straight wall or board, not glass, and press that side. Only the lidar turns, about 10 s. Two sides or more are better.' }),
+  const sensor = (t, d) => button(working === d ? 'Working…' : t, t, async () => { const r = await ask(d, '/api/sensors', { do: d }); sensorSaid = r.said?.length ? r.said : [r.error || 'No answer']; draw() }, { disabled: !!working })
+  const groups = [...new Set(values.map(v => v.group))].filter(g => !['Driving by hand', 'Logic'].includes(g))        // those have their own pages
+  return [[el('section', {}, el('h2', { textContent: 'Lidar: where it points' }), el('p', { className: 'soft', textContent: 'AUTO off. Put one side of the rover flat against a straight wall or board, not glass, and press that side. Only the lidar turns, about 10 s. Two sides or more are better.' }),
         el('div', { className: 'read' }, Object.keys(F).map(face), sideNote && el('span', { className: 'odd', textContent: sideNote })),
         got.length > 0 && el('table', { className: 'plain', style: 'margin-bottom:12px' }, el('tbody', {}, got.map(w => el('tr', {}, el('td', { textContent: F[w.face], style: 'font-weight:400' }), el('td', { textContent: `points ${w.yaw}°` }), el('td', { textContent: `wall ${(100 * w.far).toFixed(1)} cm from the lidar` }), el('td', { className: 'soft', textContent: got.length > 1 ? `${((w.yaw - deg + 540) % 360 - 180).toFixed(1)}° from the middle of all` : '' }))))),
         got.length > 0 && el('div', { className: 'read' }, el('b', { textContent: `Direction ${deg.toFixed(1)}°, set now ${nowYaw.toFixed(1)}°` }), button('Use it', 'Use this direction', () => { set('arg.lidar_yaw', +yaw.toFixed(3)); again() }),
-          button(`Use the place too: ${[x !== null && `${(100 * x).toFixed(1)} cm ahead`, y !== null && `${(100 * y).toFixed(1)} cm left`].filter(Boolean).join(', ')}`, 'Only when the tyres or the bucket touched the wall', () => { if (x !== null) set('arg.lidar_x', x); if (y !== null) set('arg.lidar_y', y); again() })), group('Lidar')),
-      el('section', {}, el('h2', { textContent: 'Distance sensors for craters' }), group('Distance sensors'),
-        el('div', { className: 'read', style: 'margin-top:12px' }, sensor('Test the sensors', 'read'), sensor('Prepare the Pi', 'prepare'), el('span', { className: 'soft', textContent: 'Prepare: once. It switches the two ports on in the Pi\'s config.txt (a copy stays) and installs missing libraries; then restart the Pi.' })), sensorSaid.length > 0 && el('pre', { className: 'mono', textContent: sensorSaid.join('\n') })))]
+          button(`Use the place too: ${[x !== null && `${(100 * x).toFixed(1)} cm ahead`, y !== null && `${(100 * y).toFixed(1)} cm left`].filter(Boolean).join(', ')}`, 'Only when the tyres or the bucket touched the wall', () => { if (x !== null) set('arg.lidar_x', x); if (y !== null) set('arg.lidar_y', y); again() }))),
+      el('section', {}, el('h2', { textContent: 'TF-Luna: test' }),
+        el('div', { className: 'read' }, sensor('Test the TF-Luna', 'read'), el('span', { className: 'soft', textContent: 'AUTO off, rover still. It shows the ground from left to right, in cm above (+) or below (-) the rest, and a hole if it sees one.' })), sensorSaid.length > 0 && el('pre', { className: 'mono', textContent: sensorSaid.join('\n') }))],
+    el('div', {}, groups.map(g => el('section', {}, el('h2', { textContent: g }), values.filter(v => v.group === g).map(valueRow))))]
 }
 
 // ---------- the recorded runs
@@ -541,22 +556,28 @@ async function poll() {
 }
 
 // ---------- start
-const PAGES = { bucket: bucketTab, live: liveTab, tx: txTab, sensors: sensorsTab, values: valuesTab, runs: runsTab }
+const PAGES = { bucket: bucketTab, logic: logicTab, live: liveTab, values: valuesTab, runs: runsTab }
 function draw() {
   const had = document.activeElement?.ariaLabel, [left, main] = PAGES[tab]?.() ?? runTab()
   for (const b of all('nav button')) b.ariaCurrent = b.id === 't-' + (tab in PAGES ? tab : 'run') ? 'page' : null
   $('#left').replaceChildren(...[left].flat().filter(Boolean)); $('#main').replaceChildren(main)
-  if (tab === 'values') { groups(); rows() }
   drag(); drawings(); wayMap(); heard()
   if (had) $(`[aria-label="${CSS.escape(had)}"]`)?.focus({ preventScroll: true })
 }
 async function load() {
   const r = await fetch('/api/state').then(r => r.json()).catch(gone)
   if (!r) return
-  data = r.data; values = r.values; pins = r.pins; txNames = r.tx; changed = {}; $('#ip').value = data.pi
+  data = r.data; values = r.values; txNames = r.tx; logic = r.logic; changed = {}; $('#ip').value = data.pi
   again()
 }
 for (const b of all('nav button')) b.onclick = () => { tab = b.id.slice(2); history.replaceState(null, '', '#' + tab); at = -1; draw(); scrollTo(0, 0) }
+$('#off').onclick = async () => {
+  if (!confirm(`Power off the Pi at ${data.pi}?`)) return
+  $('#off').disabled = true; $('#off').textContent = 'Switching off…'
+  const r = await post('/api/off', { data }).catch(gone)
+  $('#off').disabled = false; $('#off').textContent = 'Power off the Pi'
+  if (r) alert(r.ok || r.error)
+}
 $('#ip').oninput = () => { data.pi = $('#ip').value.trim() }
 const paint = dark => { document.documentElement.classList.toggle('dark', dark); localStorage.dark = dark ? 1 : '' }          // light first: it is read in the sun
 $('#sun').append(icon('sun')); $('#sun').onclick = () => paint(!localStorage.dark); paint(!!localStorage.dark)

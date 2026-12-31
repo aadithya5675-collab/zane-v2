@@ -1,7 +1,7 @@
 {
- "pi": "192.168.137.194",
+ "pi": "192.168.137.228",
  "run": {
-  "mode": "spot",
+  "mode": "route",
   "see": "all",
   "points": [
    {
@@ -11,8 +11,8 @@
     "turn": 90
    },
    {
-    "x": 0.1,
-    "y": -2.6,
+    "x": -0.4,
+    "y": -3.4,
     "do": "dump",
     "turn": -112
    },
@@ -27,29 +27,29 @@
  "poses": [
   {
    "name": "idle",
-   "tilt": 2006,
-   "lift": 3000
+   "tilt": 2100,
+   "lift": 2847
   },
   {
    "name": "dig start",
    "tilt": 1847,
-   "lift": 101
+   "lift": 100
   },
   {
    "name": "dump end",
    "tilt": 901,
-   "lift": 2290
+   "lift": 2847
   },
   {
    "name": "dump start",
    "tilt": 1090,
-   "lift": 2886
+   "lift": 2847
   }
  ],
- "lift_zero": 1877,
+ "lift_zero": 1127,
  "lift_dir": -1,
- "lift_min": 50,
- "lift_max": 3000,
+ "lift_min": 0,
+ "lift_max": 3200,
  "lift_free": false,
  "move_deg_s": 60,
  "dig": "Dig",
@@ -91,12 +91,12 @@
      "lift": "",
      "drive": -180,
      "s": 8,
-     "shake": 15,
-     "hz": 4
+     "shake": 50,
+     "hz": 2
     },
     {
      "what": "Back to idle",
-     "tilt": "idle",
+     "tilt": 2100,
      "lift": "",
      "drive": 0,
      "s": 4,
@@ -105,7 +105,7 @@
     },
     {
      "what": "back to idle",
-     "tilt": "",
+     "tilt": "idle",
      "lift": "idle",
      "drive": 0,
      "s": 3,
@@ -145,11 +145,11 @@
      "hz": 3
     },
     {
-     "what": "Forward, still tipped",
+     "what": "Drive away, still tipped",
      "tilt": "dump end",
      "lift": "dump end",
-     "drive": 95,
-     "s": 2,
+     "drive": 180,
+     "s": 1.5,
      "shake": 5,
      "hz": 3
     },
@@ -210,6 +210,8 @@
   "fw.TILT_FROM": 1000,
   "fw.TILT_TO": 2000,
   "fw.JUMP": 228,
-  "fw.DEADBAND": 20
- }
+  "fw.DEADBAND": 20,
+  "det.pit_deep": 0.025
+ },
+ "dump_rise": 50
 }

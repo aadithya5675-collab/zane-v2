@@ -55,20 +55,20 @@ class WorldMemory:
         return d @ np.array([[c, -s], [s, c]])
 
     def known(self, pose, body):
-        """Everything it holds for real, rover frame (N, 2), but nothing under the rover (as in update)."""
-        d = (np.array([k for k, e in self.cells.items() if self.confirmed(e)], float).reshape(-1, 2) + 0.5) * self.cell - pose[:2]
+        """Everything it holds for real, rover frame (N, 2), but nothing under the rover and nothing seen from one place only (as in update)."""
+        d = (np.array([k for k, e in self.cells.items() if self.confirmed(e) and e[5] is None], float).reshape(-1, 2) + 0.5) * self.cell - pose[:2]
         c, s = math.cos(pose[2]), math.sin(pose[2])
         p, (back_x, front_x, half_w, m) = d @ np.array([[c, -s], [s, c]]), body
         return p[(p[:, 0] <= back_x - m) | (p[:, 0] >= front_x + m) | (np.abs(p[:, 1]) >= half_w + m)]
 
-    def update(self, t, pose, pts, body):
+    def update(self, t, pose, pts, body, real=True):
         """t s, pose (x, y, yaw) in the odometry frame, pts (N, 2) this scan in the rover frame, body (back_x, front_x,
-        half_width, margin). Returns remembered static obstacles that this scan does not show, rover frame (M, 2)."""
+        half_width, margin), real: which of them are echoes, not the fence. Returns remembered static obstacles that this scan does not show, rover frame (M, 2)."""
         pts = np.asarray(pts, float).reshape(-1, 2)
         x, y, th = pose
         c, s = math.cos(th), math.sin(th)
         rng = np.hypot(pts[:, 0], pts[:, 1])
-        near = rng <= self.max_range
+        near = (rng <= self.max_range) & real
         wx = x + c * pts[near, 0] - s * pts[near, 1]
         wy = y + s * pts[near, 0] + c * pts[near, 1]
         back_x, front_x, half_w, m = body

@@ -15,7 +15,9 @@ points are only ADDED to the lidar points before its unchanged decide().
   map       only with the network fine-tuned for it (train/ft_craters.py, 2026-12-23; its file says so): zane_drive/hazard_map.py reads
             the craters off the depth, lays them on the ground and votes over the frames. The list of craters and rocks goes to
             /camera/map (String, JSON) and with a picture into the run's folder (map.json, map.png)
-  tof       tof.py (tof:=true, luna:=true): a hole one of the distance sensors looks into goes on that map too, sized by the camera if it sees a crater there, and
+  luna      the TF-Luna on a servo (luna.py, luna:=true): it confirms the camera's craters; with luna_act it takes away those it saw flat
+            (hazard_map.Swept); without it that is only recorded. Its readings go to /luna: time (s, without the thousands), degrees left, cm, strength, ...
+  tof       two fixed VL53L0X, not fitted (tof.py, tof:=true; beam_act): a hole one of the distance sensors looks into goes on that map too, sized by the camera if it sees a crater there, and
             counts whatever crater_act says. With crater_act false only those do: the ToF decides, the camera gives the size (as in zane v1)
   memory    hazard points moved into the yalio odometry frame with the pose AT CAPTURE TIME (a 1 s old frame is 0.35 m
             behind at cruise), kept rock_ttl / crater_ttl s, and while within keep_near_m of the rover
@@ -23,6 +25,7 @@ Publishes at 10 Hz:
   /camera/hazards (Float32MultiArray [x0, y0, x1, y1, ...], odom frame): rocks, and craters while crater_act is true,
   both only after two frames in a row saw them (cam_detect.remember), and rocks forgotten when the
   camera sees flat ground there twice (forget_flat); /camera/craters: the crater points alone, also while crater_act is false; and
+  /camera/dips (x, y, height, ...): every hollow it sees, craters too, for comparing with the distance sensors (tof.py); and
   /camera/status (String 'ok|invalid|nodata <s since last valid frame> <reason>'). forward_avoid turns them into rover-frame points.
 Every processed frame (camera picture + overlay) is saved under ~/bags/<session>/camera/ for tuning between runs;
 the live overlay is on http://<pi>:8080/ (overlay_port 0 = off).
@@ -47,7 +50,8 @@ from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from std_msgs.msg import Float32, Float32MultiArray, Float64MultiArray, Int32MultiArray, String  # noqa: E402
 
-from zane_drive import cam_detect, hazard_map, parallax, tof  # noqa: E402
+from zane_drive import cam_detect, hazard_map, luna, parallax, state, tof  # noqa: E402
+from zane_drive.goal import to_odom  # noqa: E402
 from zane_drive.cam_odom import CamOdom, half  # noqa: E402
 from zane_drive.gyro_odom import add_yaw, heading_at  # noqa: E402
 
@@ -84,18 +88,21 @@ def cap20_tuning(path, ground=False, ms=20.0):
     return path
 
 
-class CameraHazards(Node):
+class CameraHazards(state.Steady, Node):
     def __init__(self):
         super().__init__('camera_hazards')
         p = {'model': os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx'), 'width': 448, 'height': 252,
              'threads': 2, 'pitch_deg': 10.0, 'cam_h': 0.225, 'cam_x': 0.2225,        # the mount of 2026-12-28 (cad/cam_mount.py); measure the tilt after every rebuild
               'latency_s': 0.08,
-             'tuning_file': os.path.expanduser('~/.zane/imx708_wide_noir_cap20.json'), 'meter_ground': False, 'shutter_ms': 20.0,       # others: not tried on the Pi yet
+             'tuning_file': '/dev/shm/imx708_wide_noir_cap20.json', 'meter_ground': False,       # in the memory: with a full card there would be no camera
+             'shutter_ms': 20.0,                               # others: not tried on the Pi yet
+             'silent_s': 6.0,                                  # no picture this long: the camera's program is ended and started again
              'bench_dir': os.path.expanduser('~/zane-v2/bench'), 'session': '', 'overlay_port': 8080,
              'tune_file': os.path.expanduser('~/.zane/cam_tune.json'),
              'rock_ttl': 6.0, 'crater_ttl': 10.0, 'keep_near_m': 0.9, 'max_latency_s': 1.8, 'front_ttl': 1.5, 'blocked_max_s': 3.0,
              'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True,
-             'tof': False, 'luna': False, 'tof_drop_cm': 7.0, 'luna_drop_cm': 20.0,        # the distance sensors at the front; so much longer than flat sand is a hole
+             'tof': False, 'luna': False, 'beam_act': False, 'beam_dip_cm': 4.0, 'beam_hole_cm': 8.0,        # the distance sensors at the front (tof.py): off, they are only recorded
+             'luna_act': False, 'luna_deep_cm': 6.0,
              'fusion': False,                                  # measure the way driven too (cam_odom.py), for gyro_odom
              'own_tilt': False, 'map_ttl': 60.0,              # only with the fine-tuned model and a level camera: tilt read from every picture (at 13 deg down a wall 1.1 m ahead came out at 3 m); s a crater or rock stays
              'pair_m': 0.22, 'bare_votes': [0.3, 0.25, 0.15, 0.05, 0.0], 'bare_side': 0.62, 'pit_sure': 0.035}          # what bare ground takes off the map, by distance (hazard_map.BARE) and to the side
@@ -145,11 +152,16 @@ class CameraHazards(Node):
         self.last_valid, self.state, self.reason = None, 'nodata', 'no frame yet'
         self.overlay_jpg = None
         self.save_dir = os.path.expanduser(f"~/bags/{c['session']}/camera") if c['session'] else None
-        if self.save_dir:
-            os.makedirs(self.save_dir, exist_ok=True)
+        try:
+            if self.save_dir:
+                os.makedirs(self.save_dir, exist_ok=True)
+        except OSError as e:
+            self.get_logger().error(f'no pictures are kept: {e}')
+            self.save_dir = None
         self.create_subscription(Odometry, 'odom_yalio', self._on_odom, 20)
         self.pub = self.create_publisher(Float32MultiArray, 'camera/hazards', 10)
         self.crater_pub = self.create_publisher(Float32MultiArray, 'camera/craters', 10)
+        self.dip_pub, self.dips = self.create_publisher(Float32MultiArray, 'camera/dips', 10), collections.deque(maxlen=60)      # (t, x, y) of every dip, odometry frame
         self.status_pub = self.create_publisher(String, 'camera/status', 10)
         self.map_pub = self.create_publisher(String, 'camera/map', 10)
         self.track = []
@@ -160,23 +172,29 @@ class CameraHazards(Node):
                '--framerate', '5', '--exposure', 'sport', '--autofocus-mode', 'manual', '--lens-position', '12',
                '--flush', '--tuning-file', cap20_tuning(c['tuning_file'], c['meter_ground'], c['shutter_ms']), '-o', '-']
         self.cam_err = open('/tmp/camera_hazards_rpicam.log', 'w+')
-        self.cam = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.cam_err)
-        threading.Thread(target=self._read_camera, daemon=True).start()
-        threading.Thread(target=self._work, daemon=True).start()
-        threading.Thread(target=self._save, daemon=True).start()
+        self.cam, self.cam_t = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.cam_err), time.monotonic()         # when it last gave anything
+        for loop in (self._read_camera, self._work, self._save):
+            threading.Thread(target=state.again, args=(self, loop), daemon=True).start()
         if c['fusion']:
             self.yaw = collections.deque(maxlen=40)              # (t, unwrapped yaw)
             self.create_subscription(Float32, 'stm/yaw', lambda m: add_yaw(self.yaw, time.time(), float(m.data)), 20)
             self.motion_pub = self.create_publisher(Float64MultiArray, 'camera/motion', 10)
-            threading.Thread(target=self._measure, daemon=True).start()
-        names = ['left', 'right'] * c['tof'] + ['luna'] * c['luna']
+            threading.Thread(target=state.again, args=(self, self._measure), daemon=True).start()
+        names = ['left', 'right'] * c['tof']
         self.drive, self.tof = (0.0, 0, 0), None                 # when they changed to this, how much forward right and left, us
         if names and self.map is not None:
-            self.beams = {n: tof.Beam(tof.BEAMS[n][2], c['luna_drop_cm' if n == 'luna' else 'tof_drop_cm']) for n in names}
+            self.beams, self.nose = {n: tof.Beam(n, c['beam_dip_cm'], c['beam_hole_cm']) for n in names}, (0.0, 0.0)
+            self.create_subscription(Float32MultiArray, 'stm/tilt', self._on_tilt, 20)
             self.create_subscription(Int32MultiArray, 'esc/pulse_us', self._on_pulses, 10)
             self.tof_pub = self.create_publisher(Float32MultiArray, 'tof', 10)
-            self.tof = tof.Reader(names, self._on_tof, self.get_logger().warn)
+            self.tof = tof.Reader(names, self._on_tof, self.get_logger().warn,
+                                  lambda: self.tof_pub.publish(Float32MultiArray(data=[self.tof.now[n] for n in tof.BEAMS])))         # left, right, luna in cm; 0 switched off, -1 no echo, -2 does not answer
             self.tof.start()
+        self.swept, self.raw = None, []
+        if c['luna'] and self.map is not None:
+            self.swept, self.luna_pub = hazard_map.Swept(c['luna_deep_cm'] / 100), self.create_publisher(Float32MultiArray, 'luna', 10)
+            self.flat_pub = self.create_publisher(Float32MultiArray, 'camera/flat', 10)          # to forward_avoid: forget these too
+            luna.Reader(self._on_luna, self.get_logger().warn).start()
         if c['overlay_port']:
             threading.Thread(target=self._serve, daemon=True).start()
         self.get_logger().info(f"camera_hazards: {os.path.basename(c['model'])} {c['width']}x{c['height']}, "
@@ -194,15 +212,43 @@ class CameraHazards(Node):
         if now != self.drive[1:]:
             self.drive = (time.time(), *now)
 
+    def _on_tilt(self, m):
+        self.nose = time.time(), m.data[0]
+
+    def _on_luna(self, t, deg, cm, strength):
+        """Every reading of the TF-Luna on its servo (luna.py's thread)."""
+        self.raw += [t % 1000.0, deg, cm, strength]
+        if len(self.raw) >= 40:
+            self.luna_pub.publish(Float32MultiArray(data=[float(v) for v in self.raw]))
+            self.raw = []
+        rows = self.swept.add(t, deg, cm / 100) if luna.good(cm, strength) else None
+        if not rows:
+            return
+        with self.lock:
+            if len(self.odom) > 1:
+                for x, y, deep in self.swept.look(rows, self.odom, self.map):
+                    self._say_luna(f'the crater at ({x:.1f}, {y:.1f}) is one, {100 * deep:.0f} cm deep')
+
+    def _say_luna(self, text):
+        self.get_logger().info(f"luna: {text}{'' if self.cfg['luna_act'] else ' (only recorded)'}", throttle_duration_sec=2.0)
+
     def _on_tof(self, name, cm):
         """Every reading of a distance sensor (tof.py's thread)."""
-        since, right, left = self.drive
-        beam, pose = self.beams[name], self._pose_at(time.time())
-        if beam.add(cm, min(right, left) > 20, right == left == 0 and time.time() - since > 0.5) and pose is not None:
-            with self.lock:
-                sized = self.map.hole(time.time(), pose, tof.BEAMS[name][:2])
-            self.get_logger().warn(f"tof: hole ahead: {name} reads {'no echo' if cm is None else f'{cm:.0f} cm'}, flat sand {beam.flat:.0f} cm; "
-                                   + ('as big as the camera sees it' if sized else '40 cm assumed'))
+        now, (_, right, left) = time.time(), self.drive
+        said = self.beams[name].add(cm, self.nose[1] if now - self.nose[0] < 0.1 else None, min(right, left) > 20)
+        pose = said and (self._pose_at(now) or self.odom and self.odom[-1][1:])         # the odometry a little late: 5 cm off is better than a hole not said, it is said only once
+        if not pose:
+            return
+        (x, y, _), other = tof.BEAMS[name], self.beams.get({'left': 'right', 'right': 'left'}.get(name))
+        if other is not None and other.deep < self.cfg['beam_dip_cm']:
+            y *= 3.4                            # the other side reads sand, only this one looks into it: it lies on this side, and a small turn is enough (operator 2026-12-31)
+        with self.lock:
+            seen = any(now - t < 10.0 and math.dist(to_odom(pose, (x, y)), q) < 0.35 for t, *q in self.dips)
+            crater = said == 2 or seen
+            if crater and self.cfg['beam_act']:
+                self.map.hole(now, pose, (x, y))
+        self.get_logger().info(f"tof: {name} looks into a {'hole' if said == 2 else 'dip'} {self.beams[name].deep:.0f} cm deep, the camera sees {'a' if seen else 'no'} dip there: "
+                               + ('crater' if crater else 'nothing') + ('' if self.cfg['beam_act'] else ' (only recorded)'))
 
     def _pose_at(self, t):
         """Odometry pose interpolated at time t (yaw unwrapped between the two samples); None if not covered."""
@@ -250,7 +296,9 @@ class CameraHazards(Node):
                 time.sleep(2.0)                               # then start it again: without the camera the rover stands still to the end of the run
                 if rclpy.ok():
                     self.cam, self.cam_dead, buf = subprocess.Popen(self.cam.args, stdout=subprocess.PIPE, stderr=self.cam_err), False, b''
+                    self.cam_t = time.monotonic()
                 continue
+            self.cam_t = time.monotonic()
             buf += chunk
             while True:
                 a = buf.find(b'\xff\xd8')
@@ -346,7 +394,7 @@ class CameraHazards(Node):
             f = self._ground(raw)
         else:
             f = self.ga.fit(raw, 'metric', 'affine', self.ga_cam, self.rng, -c['pitch_deg'], DAV2_PRIOR)
-        self.fit, Z, cfg, geo, placed = f, None, self.det_cfg, self.geo, None
+        self.fit, Z, cfg, geo, placed, dips = f, None, self.det_cfg, self.geo, None, []
         if f['ok']:
             if self.map is not None and c['own_tilt']:           # the rover rocks and the mount may have moved: the picture knows
                 cfg = dict(cfg, pitch_deg=self.steeper - f['seen'])
@@ -357,8 +405,9 @@ class CameraHazards(Node):
             pts, kinds, st, dbg = cam_detect.detect(Z, small, geo, cfg, f['roll'], True, top and math.ceil(top / rows * c['height']) + 1)
             if self.map is not None and dbg:
                 off = np.array([c['cam_x'], 0.0])
-                found, bare, dbg['pits'] = hazard_map.craters(dbg['Hl'], geo, cfg, dbg['inside'])
+                found, bare, dbg['pits'] = hazard_map.craters(dbg['Hl'], geo, cfg, dbg['inside'], dips)
                 st['craters'] = len(found)
+                dips = [(x + off[0], y, h) for x, y, h in dips + [(*q.mean(0), h) for _, q, h in found]]
                 placed = [(kind, q + off, h) for kind, q, h in found] + [(hazard_map.ROCK, hazard_map.whole(q, c['cam_x']), h) for q, h in dbg['rocks']], bare + off
         else:                                                   # hardly any ground in view: something stands right in front
             self.blocked_since = self.blocked_since or t_cap
@@ -395,6 +444,10 @@ class CameraHazards(Node):
             if placed is not None:
                 with self.lock:
                     self.map.add(t_cap, pose, *placed, c['act_near_m'])
+                    dips = [(*to_odom(pose, q), h) for *q, h in dips]
+                    self.dips.extend((time.time(), x, y) for x, y, _ in dips)
+                if dips:
+                    self.dip_pub.publish(Float32MultiArray(data=[float(v) for q in dips for v in q]))         # x, y, height of each, for the comparison in the run report
             if not getattr(self, 'cam_dead', False):
                 self.last_valid, self.state, self.reason = t_cap, 'ok', ''
             if st.get('rocks') or st.get('craters'):
@@ -437,6 +490,10 @@ class CameraHazards(Node):
     def _publish(self):
         now = time.time()
         c = self.cfg
+        if time.monotonic() - self.cam_t > c['silent_s']:         # _read_camera waits for it and cannot end it itself
+            self.get_logger().error(f"no picture for {c['silent_s']:.0f} s: the camera is started again")
+            self.cam_t = time.monotonic()
+            self.cam.kill()
         with self.lock:
             od = self.odom[-1] if self.odom else None
             keep = {}
@@ -453,12 +510,16 @@ class CameraHazards(Node):
             allp, craters = (np.array(q, np.float64).reshape(-1, 2) * c['cell_m'] for q in (act, sus))
             if self.map is not None:                       # rocks: the memory above shows them sooner, the map longer and whole
                 craters, rocks = (self.map.points(kind, now, c['map_ttl'], od and od[1:3], c['keep_near_m']) for kind in (hazard_map.CRATER, hazard_map.ROCK))
+                if self.swept is not None:
+                    craters, gone = self.swept.keep(self.map, craters, c['luna_act'])
+                    if gone and c['luna_act']:
+                        self.flat_pub.publish(Float32MultiArray(data=[float(v) for q in gone for v in q]))
+                    for x, y in gone:
+                        self._say_luna(f'no crater at ({x:.1f}, {y:.1f}), it is flat there')
                 holes = self.map.points(hazard_map.HOLE, now, c['map_ttl'], od and od[1:3], c['keep_near_m'])
                 allp, craters = np.vstack((allp, rocks, holes, craters) if c['crater_act'] else (allp, rocks, holes)), np.vstack((craters, holes))
         self.crater_pub.publish(Float32MultiArray(data=craters.astype(np.float32).ravel().tolist()))
         self.pub.publish(Float32MultiArray(data=allp.astype(np.float32).ravel().tolist()))
-        if self.tof is not None:
-            self.tof_pub.publish(Float32MultiArray(data=[float(self.tof.now[n]) for n in tof.BEAMS]))        # left, right, luna in cm; 0 switched off, -1 no echo, -2 does not answer
         since = now - self.last_valid if self.last_valid else -1.0
         self.status_pub.publish(String(data=f'{self.state} {since:.2f} {self.reason}'))
 
@@ -472,8 +533,11 @@ class CameraHazards(Node):
         self.map_pub.publish(String(data=s))
         if self.save_dir:
             cv2.imwrite(os.path.join(self.save_dir, 'map.png'), img)
-            with open(os.path.join(self.save_dir, 'map.json'), 'w') as f:
-                f.write(s)
+            try:
+                with open(os.path.join(self.save_dir, 'map.json'), 'w') as f:
+                    f.write(s)
+            except OSError:                                    # a full card
+                pass
 
     def _serve(self):
         node = self

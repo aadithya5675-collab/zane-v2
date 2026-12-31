@@ -62,7 +62,7 @@ STATUS_FIELDS = ('ms', 'mode', 'rx', 'failsafe', 'right_us', 'left_us', 'tilt_us
 def parse(line):
     """'#A,seq,result*XX' -> ('A', {'seq', 'result'}) ; '#M,...*XX' -> ('M', status dict) ;
     '#R,ms,ch1..ch14*XX' -> ('R', {'ms', 'ch': [14 x us], 0 = receiver lost}) ;
-    '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ;
+    '#E,ms,mode*XX' -> ('E', {'ms', 'mode'}) on a mode change ; '#T,ms,nose,side*XX' -> ('T', (nose up, left side up)) rad, 50 Hz ;
     '#D,id,result,turned_mrad*XX' -> ('D', {'id', 'result' OK|TIMEOUT|ABORT, 'turned' rad}) ;
     '#X,id,result,tilt_us,lift*XX' -> ('X', {'id', 'result' OK|ABORT|JUMP, 'tilt_us', 'lift' encoder value}) ;
     '#S,ms=..,mode=..,...*XX' -> ('S', 'ms=..,mode=..,...'): once a second everything the board measures ; else None."""
@@ -82,6 +82,8 @@ def parse(line):
             return 'D', {'id': int(f[1]), 'result': f[2], 'turned': int(f[3]) / 1000.0}
         if f[0] == 'X' and len(f) == 5:
             return 'X', {'id': int(f[1]), 'result': f[2], 'tilt_us': int(f[3]), 'lift': int(f[4])}
+        if f[0] == 'T' and len(f) == 4:
+            return 'T', (int(f[2]) / 1000.0, int(f[3]) / 1000.0)
         if f[0] == 'E' and len(f) == 3 and f[2] in ('O', 'M', 'A'):
             return 'E', {'ms': int(f[1]), 'mode': f[2]}
         if f[0] == 'S' and len(f) > 2:
@@ -110,6 +112,8 @@ SHOWN = '/dev/shm/zane_stm.log'
 def show(line, _file=[]):
     """Every line from the STM32 into SHOWN, in memory only: the dashboard's serial monitor follows it, while the rover waits and while it drives. It starts
     again at 300 kB. Never in the way of the link."""
+    if line.startswith(b'#T,'):                                  # 50 a second: nobody could read the others
+        return
     try:
         if not _file:
             _file.append(open(SHOWN, 'ab', buffering=0))          # append: the launcher and the run's bridge take turns

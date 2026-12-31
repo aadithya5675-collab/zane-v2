@@ -44,23 +44,37 @@ forward_avoid:
     push_keep_m: 0.4          # a push that works is kept this far: soft patches are bigger than the first 5 cm
     # floor figure = 180 us, 0.28 m/s in sand, the slowest that moves reliably. A crater is on the map 20 cm before the bumper in 75-85 % of rendered
     # drives, at 0.42 m/s in 62 % (bench/cam_approach.py). The 0.25 of the floor is 127 us and stands still here
+    camera_wait_s: 15.0       # without the camera it stands this long (its restart takes 10 s), then it goes on without it (operator 2026-12-30: no failure may end the run)
     camera_max_speed: 0.355
     camera_grow_m: 0.05       # kept this much further (5 cm on the 5 cm grid; 8 closed gaps of 70 cm) from what the camera has mapped: the position wanders until it turns
                               # beside it. 0.15 boxed the rover in: 74 of 95 simulated routes arrived instead of 90 of 96
     camera_stale_s: 2.0       # no good picture for so long: stand still. In the camera runs of 2026-12-22 the last one was never more than 1.7 s old
-    # the arena by its known size (arena.py, operator 2026-12-29). All off; simulated only
-    fence: false              # keeps inside the walls the lidar does not see (glass)
-    fence_m: 0.3              # this far inside them (not at the far one): its own position is off by about that much
-    board_fix: false          # corrects its position by four flat white boards in the start zone
+    # the arena by its known size (arena.py, operator 2026-12-29), on since 2026-12-30; simulated only
+    fence: true               # keeps inside the walls the lidar does not see (glass)
+    fence_m: 0.2              # this far inside them (not at the far one), operator 2026-12-30; its own position was off by about 0.3
+    fence_stop_m: 0.25        # straight ahead the bumper comes this near to it, not stop_distance: the dump was moved 32 cm for that. Along it (less than 20 deg) it keeps away as from a thing
+    board_fix: true           # corrects its position by the flat boards in the start zone
     dig_pick: true            # digs where there is room when the given place has none
-    arena_back: 1.0           # m from the middle of the rover at the start to the wall behind it
-    arena_left: 1.0           # m to the wall at its left
+    dig_step_m: 0.5           # and each time this far from where it dug before, on fresh sand (operator 2026-12-30)
+    dig_back_m: 0.7           # it backs up while digging, 0.30 to 0.51 m with the steps of 2026-12-30: that much room behind it
+    first_way: true           # later rounds keep to the way of the first one where it is free (operator 2026-12-30)
+    keep_craters: true        # a crater it saw stays on the map for the whole run, not for a minute: no other round goes over it (operator 2026-12-30)
+    felt_deg: 12.0            # and so does one a wheel was in: it tilted by this much or more (craters 11 to 22 deg, sand up to 6.5); 0 = off
+    back_out_m: 0.5           # the furthest it backs out, only where 0.2, 0.4 and 0.7 of it open no way: 10 or 20 cm were enough for 15 of 19 (2026-12-30), a crater right behind the start needed 50
+    start_cross_m: 0.3        # between two rounds it only crosses the start zone, its middle this far inside, without a stop or a turn to the start heading; 0 = as before (operator 2026-12-30)
+    dump_ahead: true          # dumps on the same place turned the way it goes next, whatever turn the route gives (operator 2026-12-30)
+    dump_behind_m: 0.55       # the dump point of the route is where the sand is to land (the middle of the berm the judges give), so far behind the middle of the
+                              # rover: from the CAD, measure one real heap. 0 = the point is where the rover stands: the sand lay on the edge of what counts (2026-12-30)
+    arena_back: 1.4           # m from the middle of the rover at the start to the wall behind it: 54 cm to board 1, 31 to the bucket, 55 to the lidar (30 December)
+    arena_left: 0.85          # m to the wall at its left: 19 cm to board 2, 42 to the wheel, 24 to the middle
     arena_long: 9.0
     arena_wide: 5.0
-    board_back_1: 0.7         # m from the corner of the start zone to the middle of each board: two on the wall behind,
-    board_back_2: 1.7
-    board_left_1: 0.8         # two on the wall at the left
-    board_left_2: 1.8
+    board_back_1: 0.75        # m from the corner of the start zone, along the wall behind, to the middle of the board there (from the picture, not measured)
+    board_back_2: 0.0         # a second one there; 0 = none
+    board_left_1: 0.94        # along the wall at the left (from the picture, not measured)
+    board_left_2: 0.0
+    board_back_off: 0.54      # m from the wall behind to the board that stands in front of it
+    board_left_off: 0.19      # the same at the left
     slow_distance: 1.6
     ramp_up_us_per_s: 10.0
     free_distance: 2.0
@@ -69,7 +83,10 @@ camera_hazards:
   ros__parameters:
     map_ttl: 60.0             # s a crater or a low rock stays on the map
     pit_sure: 0.035           # m: a crater that reads deeper than this counts from the first picture on
-    act_near_m: 0.75          # nearer than this ahead of base_link everything counts at once
+    act_near_m: 1.2           # nearer than this ahead of base_link everything counts at once; 0.75 knew a quarter of the craters of 30 December only 5 cm before the bumper, 1.2: 26 cm; costs 50 marks instead of 42 in the recordings of 28 and 29 December
     max_latency_s: 1.8        # an older picture is not used
-    tof_drop_cm: 7.0          # tof:=true: a VL53L0X that reads this much more than flat sand looks into a crater (zane v1)
-    luna_drop_cm: 20.0        # luna:=true: the same for the TF-Luna
+    luna_act: false           # luna:=true: true = the TF-Luna on its servo takes away the camera's craters it saw flat; false = only recorded
+    luna_deep_cm: 6.0         # so much deeper than the sand beside it in the same swing is a crater; the sensor itself is up to 6 cm off
+    beam_act: false           # tof:=true, luna:=true: true = the rover avoids what the distance sensors find; false = only recorded. Simulated on: 40 craters driven into instead of 17 (24 runs), 95 rounds instead of 111
+    beam_dip_cm: 4.0          # so much deeper than the sand under the wheels is a dip: a crater where the camera sees one too
+    beam_hole_cm: 8.0         # and this a crater at once

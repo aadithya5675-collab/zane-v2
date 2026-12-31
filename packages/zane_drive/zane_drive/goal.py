@@ -61,11 +61,11 @@ def room_behind(pts, cfg, back):
     return not ((x < cfg['back_x'] + 0.02) & (x > cfg['back_x'] - back) & (np.abs(y) < cfg['half_width'] + cfg['body_margin'])).any()
 
 
-def bucket_turn(pts, cfg, ang, back, ahead):
-    """The turn on the spot nearest to ang (rad, + left), either way round and up to 60 deg off, that touches nothing and leaves `back` m free behind
+def bucket_turn(pts, cfg, ang, back, ahead, most=60.0):
+    """The turn on the spot nearest to ang (rad, + left), either way round and up to `most` deg off, that touches nothing and leaves `back` m free behind
     the bucket and `ahead` m before the bumper: the bucket routine drives there without looking. None: there is no such turn."""
     pts, step = np.asarray(pts, float).reshape(-1, 2), math.radians(cfg['step_deg'])
-    for k in range(int(60.0 / cfg['step_deg']) + 1):
+    for k in range(int(most / cfg['step_deg']) + 1):
         for off in ((0.0,) if k == 0 else (k * step, -k * step)):
             for a in (ang + off, ang + off - math.copysign(2 * math.pi, ang)):
                 if abs(a) < math.pi + 1e-6 and heading_clear(pts, cfg, a, ahead) and room_behind(_rotate(pts, a, cfg.get('pivot_x', 0.0)), cfg, back):
@@ -94,13 +94,14 @@ def best_heading(pts, cfg, e, look):
     return None
 
 
-def plan_grid(pts, pose, g, cfg, last=None, back=(), ring=None, cell=0.1, reach=1.5, far=5.0):
+def plan_grid(pts, pose, g, cfg, last=None, back=(), ring=None, lane=(), cell=0.1, reach=1.5, far=5.0):
     """How to begin the quickest free way to g, or to as near g as is worth the detour when something stands on it, over a grid of everything known.
     Without it the rover looked 1.2 m ahead and turned back to the rock it had just avoided (bench/arena_sim.py: 1190 deg of turns on a route that
     needs 360). pts: rover frame, pose and g: odometry frame (a grid that turned with the rover would give another answer after every
     turn), last: the heading of the plan before this one, kept unless another saves 0.3 m: two ways just as good must not alternate.
     back: how far it may back out first, m, where the ground behind it is free; each metre counts double.
     ring: the points round the camera's things to keep clear of where there is room, but no wall: between two of them it may be the only way.
+    lane: how it went in the first round (rover frame, a point every 0.3 m), known to be free: a metre there costs 0.6, so it keeps to it.
     -> (the turn that begins it or None, whether staying here is as good as any way, how far to back out before that turn)."""
     x, y, th = pose
     c, s, cx, hard, m = math.cos(th), math.sin(th), cfg.get('pivot_x', 0.0), cfg['half_width'] + cfg['side_margin'], cfg.get('pivot_margin', cfg['body_margin'])
@@ -122,6 +123,8 @@ def plan_grid(pts, pose, g, cfg, last=None, back=(), ring=None, cell=0.1, reach=
     # metres of driving a cell costs: twice as much close to something, up to five times where it only just fits through. Five times for every gap under
     # 83 cm sent it round two things it had 12 cm of room between on each side (operator 2026-12-28)
     close = np.where(wide >= hard + cell / 4, np.clip((hard + 0.2 - wide) / 0.2, 0.0, 1.0), 1.0 + 3.0 * np.clip((hard - wide) / max(hard - tight, 1e-6), 0.0, 1.0))
+    if len(lane):
+        close = (1.0 + close) * np.where(room(lane) < 0.25, 0.6, 1.0) - 1.0
     step = np.where(fits >= tight, 1.0 + close, np.inf).astype(np.float32) * cell
     off = np.hypot((np.arange(n[0]) + lo[0] + 0.5)[:, None] * cell - g[0], (np.arange(n[1]) + lo[1] + 0.5) * cell - g[1])
     big = np.full(n + 2, 1e6, np.float32)

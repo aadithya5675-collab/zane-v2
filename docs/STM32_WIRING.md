@@ -71,7 +71,42 @@ not by STM32 PWM to the IBT-2 + pot.)
 | STM32 5V / GND | 5 V buck OUT+ / OUT- |
 All grounds common. Modes and protocol: docs/STM32_PROTOCOL.md.
 
-## Distance sensors on the Pi (2026-12-29, not connected yet; test: `bench/tof_check.py` or the dashboard, page Sensors)
+## Data logger (2026-12-31, not connected yet; program: `firmware/nano_logger/nano_logger.ino`, read by `battery.py`; printable sheet: `docs/SENSOR_WIRING.pdf`)
+Shunt: **100 A / 75 mV** (0.00075 Ω, operator, 31 December), a block of its own in the battery line. The INA226 board only measures the voltage across it. **The small resistor on that board (R100 or R010) has to come off.**
+
+| From | To |
+|---|---|
+| Battery + | one **big bolt** of the shunt (thick), and the Nano's **VIN** (thin, 12.6 V at most) |
+| other **big bolt** of the shunt | E-stop switch, then the rest of the rover (thick) |
+| small screw of the shunt, battery side | INA226 **IN+** (thin, as short as possible) |
+| small screw of the shunt, rover side | INA226 **IN−** (thin, as short as possible) |
+| INA226 **VBUS** (or VBS) | the screw of IN− (thin) |
+| Battery − | Nano **GND** (thin), and the rover as before |
+| INA226 and OLED: VCC / GND / SDA / SCL | Nano 5V / GND / A4 / A5; A0 and A1 of the INA226 to GND (0x40) |
+| Button (may stay out) | Nano D2 and GND: held 1 s = energy and time to 0 |
+| Nano USB | any USB-A port of the Pi |
+
+- It reads up to 109 A in steps of 3 mA; below 33 mA it shows 0.
+- Resistor left on the INA226 board: it draws current through the thin wires, and they lose part of the voltage. With 0.05 Ω of wires and contacts R100 reads a third too low, R010 a sixth of the truth. Nothing burns.
+- **No thick battery wire to IN+ or IN−.**
+- The shunt is one constant, `SHUNT_OHMS`, at the top of the sketch (no button or key changes it).
+- Test: the mAh the charger puts back after a run against the mAh of the logger.
+- Rulebook page 4: a bought ("COTS") logger between the battery and the kill switch (else 30 points less), high up and easy to see, records the energy. This one records energy, but is self-built: ask the judges whether it counts.
+- A Nano with a CP2102 USB chip would take the lidar's name `/dev/rplidar`: use one with a CH340, FT232 or 16U2.
+- Pi off and logger on: the Pi's light must stay dark, else the Nano feeds it through the USB cable.
+- Test on a PC: `g++ -std=c++17 -I firmware/nano_logger/test/stub -o /tmp/nl firmware/nano_logger/test/test_logger.cpp && /tmp/nl`
+
+## TF-Luna on a servo, with a Seeed XIAO ESP32 (2026-12-31, for a first test; the rover does not use it yet)
+| From | To |
+|---|---|
+| TF-Luna 1 (+5 V) / 3 (TXD) / 4 (GND) | XIAO 5V / D7 / GND; 2, 5 and 6 open |
+| Servo signal | XIAO D3 |
+| Servo + / - | a 5 V supply of its own, 2 A or more; its - also to XIAO GND |
+| XIAO USB-C | laptop or Pi |
+
+Program `firmware/tf_scan/tf_scan.ino`, test `bench/scan_check.py`. Lens 19 cm above the ground, 20 degrees down, below the camera, 30 degrees to each side.
+
+## Distance sensors on the Pi (2026-12-29, not connected and not planned any more; test: `bench/tof_check.py`)
 | Sensor, wire | Pi pin |
 |---|---|
 | TF-Luna 1 (+5 V) / 2 (RXD) / 3 (TXD) / 4 (GND) | 2 (5 V) / 7 (GPIO4) / 29 (GPIO5) / 30 (GND); 5 and 6 open; `dtoverlay=uart2-pi5` -> `/dev/ttyAMA2` |

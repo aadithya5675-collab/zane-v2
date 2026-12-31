@@ -37,6 +37,10 @@ r = report('run_20260101_100000', bag(say, way, 95, 100))
 assert (r['rounds'], len(r['path']), r['digs'], r['bad'], r['odd']) == (2, 3, 2, [], []) and 'ended 5 cm from the start' in r['brief'][1], r
 assert 18 < r['metres'] < 20 and [e['at'] for e in r['events'] if e['kind'] == 'dig'] == [[4.0, 0.0]] * 2 and r['plan'][0] == dict(x=4.0, y=0.0, do='dig')
 
+# the second round digs half a metre further: measured from there
+r = report('run_20260101_100000', bag(say + [(50, 'forward_avoid', 'route: digging at (3.60, +0.30) this time')], way, 95, 100))
+assert [e['text'] for e in r['events'] if e['kind'] == 'dig'] == ['Digs, 0 cm from the point', 'Digs, 50 cm from the point'], r['events']
+
 
 # ---- the possible issues: one made-up recording with each problem, and a clean one with none
 S = lambda data: NS(data=data)
@@ -105,6 +109,11 @@ for level, words, kw in (
         ('look', 'left distance sensor never answered', dict(tof=lambda t: [-2.0, 50.0, 0.0])),
         ('look', 'right distance sensor had no echo', dict(tof=lambda t: [50.0, -1.0, 0.0])),
         ('look', 'Distance sensor message 1 time', dict(log=say('tof: left and camera disagree by 40 cm', who='camera_hazards'))),
+        ('look', 'battery went down to 10.1 V', {'/battery': [(t / 5, S(f'volts={12 - t / 500:.2f},amps=2.00,watts=24.0,wh={t / 1000:.3f},mah=1.0,run_s=1,shunt=R010')) for t in range(950)]}),
+        ('info', 'it saw 1 crater of the camera as deep and 2 as flat', {'/luna': [(t, S([t, 0.0, 55.0, 900.0] * 10)) for t in range(10, 100)], 'log': say('luna: the crater at (1.0, 2.0) is one, 9 cm deep (only recorded)', 20, 'camera_hazards')
+                                                                         + say('luna: no crater at (3.0, 2.0), it is flat there (only recorded)', 30, 'camera_hazards') + say('luna: no crater at (4.0, 2.0), it is flat there (only recorded)', 40, 'camera_hazards')}),
+        ('look', 'TF-Luna had no echo', {'/luna': [(t, S([t, 0.0, 0.0, 20.0] * 10)) for t in range(10, 100)]}),
+        ('look', 'TF-Luna sent nothing', dict(log=say('luna: no XIAO on USB', 5, 'camera_hazards'))),
         ('info', 'were not recorded', {'/stm/serial': None}),
         ('info', 'check "serial" could not run', {'/stm/serial': [(1, NS())]}),
         ('bad', 'gyro was not calibrated', dict(log=say('STM32: mode AUTO, receiver ok, pi_failsafe=False, gyro_calibrated=False, i2c_error=False', who='stm_bridge'))),
@@ -124,4 +133,40 @@ for level, words, kw in (
 # an old recording without the new topics: nothing about them; switched off in the middle of a turn: no fault
 assert [i['level'] for i in run(**{'/stm/serial': None, '/tof': None, '/camera/status': [], '/camera/map': []})] == ['info']      # only: the board's values were not recorded
 assert run(log=say('turn done: asked +45 deg, turned +5 deg (not completed)', 189.5)) == []
+# a round through the start zone is a finished one, however far from the start it crossed
+assert run(log=say('route: round 2 begins after 30 s through the start zone at (0.10, -0.85) m from the start, heading +88 deg')) == []
+b = bag([(0, 'forward_avoid', 'route from (0.00, 0.00) heading +57 deg: (4, 0) turn +90 deg, EXCAVATE -> (0, 0)'), (30, 'forward_avoid', 'route: round 2 begins after 30 s through the start zone at (0.10, -0.85) m from the start, heading +88 deg')],
+        [(t, 0.1 * t, 0.0) for t in range(100)], 90, 100)
+b['/battery'] = [(t, S(f'volts={12.4 - t / 100:.2f},amps={2 + (t == 50):.2f},watts=24.0,wh={1 + t / 100:.3f},mah=1.0,run_s=1,shunt=R010')) for t in range(100)]
+words = ' '.join(report('run_20260101_100000', b)['brief'])
+assert 'Finished 1 round, the last one through the start zone' in words and 'Battery 12.4 V at the start, 11.5 V at the end, 11.5 V at the lowest. Used 0.90 Wh, at most 3.0 A.' in words, words
+b['/battery'] = [(t, S('volts=12.00,amps=0.00,watts=0.0,wh=0.000,mah=0.0,run_s=1,shunt=R100')) for t in range(100)]          # the operator's board: voltage only
+words = ' '.join(report('run_20260101_100000', b)['brief'])
+assert '12.0 V at the lowest.' in words and 'Used' not in words, words
 print('run report ok')
+
+# ---- who saw which crater: one 40 cm wide and 10 cm deep at 3 m, a second only 5 cm deep that the camera takes for a small dip, on flat sand with the nose going up and down
+from run_report import saw_lines, tof, who_saw  # noqa: E402
+ts, nose = np.arange(0, 20, .05), lambda t: .07 * math.sin(3 * t)
+ground = lambda x: -sum(d * max(0, 1 - ((x - m) / .2) ** 2) for m, d in ((3.0, .10), (4.5, .06)))
+
+
+def beam(name, x, p):
+    a, up = math.radians(tof.DOWN[name]) - p, max(p, 0)
+    sx, _, flat = tof.BEAMS[name]
+    high, ahead = flat / 100 * math.sin(a + p), sx - flat / 100 * math.cos(a + p) - tof.REAR
+    # the body turns about the rear wheels when the nose goes up, about its middle otherwise: here only up
+    h, at = high * math.cos(up) + ahead * math.sin(up), x + tof.REAR + ahead * math.cos(up) - high * math.sin(up)
+    r = next(r for r in np.arange(.05, 2, .002) if h - r * math.sin(a if p > 0 else a + p) <= ground(at + r * math.cos(a if p > 0 else a + p)))
+    return 100 * r
+
+
+b = {'/tof': [(t, S([beam(n, .3 * t, max(nose(t), 0)) for n in ('left', 'right', 'luna')])) for t in ts], '/stm/tilt': [(t - .01, S([max(nose(t), 0), 0.0])) for t in ts],
+     '/esc/pulse_us': [(0.0, S([1300, 1300]))], '/camera/dips': [(6.0, S([3.05, 0.0, -.03])), (11.5, S([4.45, .1, -.015])), (14.0, S([7.0, 1.0, -.014]))]}
+od = np.column_stack((ts, .3 * ts, 0 * ts, 0 * ts))
+seen = who_saw(b, od, lambda p: p)
+assert [q['crater'] for q in seen] == [True, True, False] and set(seen[0]['by']) == set(seen[1]['by']) == {'camera', 'luna', 'left', 'right'}, seen
+assert seen[0]['by']['camera'][0] > seen[0]['by']['luna'][0] > seen[0]['by']['left'][0] > -20, seen
+assert 'TF-Luna' in saw_lines(seen)[0] and saw_lines(seen)[-1] == 'Small dips that count as nothing: camera 1.', saw_lines(seen)
+assert not who_saw({'/tof': [(t, S([0.0, 0.0, 0.0])) for t in ts]}, od, lambda p: p)
+print('who saw what: ok')

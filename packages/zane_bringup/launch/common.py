@@ -8,6 +8,7 @@ from launch_ros.substitutions import FindPackageShare
 # the map view and the bag run on cores 2-3 (where the depth model will also go).
 RT_PREFIX = 'taskset -c 0,1 chrt -f 40'
 NAV_CPUS = '2,3'
+AGAIN = {'respawn': True, 'respawn_delay': 1.0}      # a program that ends in the middle of a run is started again (operator 2026-12-30)
 
 
 def cfg(name):

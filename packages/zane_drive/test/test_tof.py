@@ -1,45 +1,75 @@
-"""The distance sensors for craters (tof.py, hazard_map.hole): the rule of zane v1, and what the sun or a missing sensor does."""
+"""The distance sensors for craters (tof.py, hazard_map.hole): the rule, and what the sun or a missing sensor does."""
 import math
 import sys
+import threading
+import time
 import types
 
 import numpy as np
+import pytest
 
 from zane_drive import tof
 from zane_drive.hazard_map import CRATER, HOLE, HazardMap
 
 
-def standing(beam, cm=22.0, n=30):
-    for _ in range(n):
-        assert not beam.add(cm, False, True)
-    return beam
+def test_flat_sand_is_level_with_the_nose_up():
+    for name, (x, _, flat) in tof.BEAMS.items():
+        a = math.radians(tof.DOWN[name])
+        high, ahead = flat * math.sin(a), 100 * (x - tof.REAR) - flat * math.cos(a)
+        for up in (0, 2, 5, 8):                                       # the front wheels on a bump: what the beam reads on flat sand then
+            p = math.radians(up)
+            cm = (high * math.cos(p) + ahead * math.sin(p)) / math.sin(a - p)
+            assert abs(tof.deeper(name, cm, p)) < 0.01 and (up < 5 or cm > flat + 7), (name, up, cm)
+        assert tof.deeper(name, flat + 10, 0.0) > 4 and tof.deeper(name, flat - 5, -0.09) < 0
 
 
-def test_a_hole_is_seen_once_and_only_while_driving_forward():
-    b = standing(tof.Beam(21.0, 7.0))
-    assert b.flat == 22.0                                            # learnt while it stood
-    assert not any(b.add(28.5, True, False) for _ in range(30))      # bumps of up to 7 cm
-    assert not any(b.add(None, False, False) for _ in range(10))     # turning or backing: the beam sweeps, that says nothing
-    [b.add(22.0, True, False) for _ in range(24)]
-    assert not any(b.add(cm, True, False) for cm in (None, None, 40.0, 22.0))        # three in a row: a glitch
-    [b.add(22.0, True, False) for _ in range(24)]
-    assert [b.add(None, True, False) for _ in range(8)] == [False] * 3 + [True] + [False] * 4
-    [b.add(22.0, True, False) for _ in range(24)]
-    assert any(b.add(31.0, True, False) for _ in range(7))           # so soon after the last one it takes a little longer
+DEEP = lambda d: (d + 45 * math.sin(math.radians(25))) / math.sin(math.radians(25))          # what the TF-Luna reads d cm under the sand
 
 
-def test_in_the_sun_it_says_nothing():
-    rng = np.random.default_rng(1)
-    for lost in (0.15, 0.4, 0.7, 1.0):                                     # share of the readings of flat sand without an echo
-        b = tof.Beam(21.0, 7.0)
-        assert not any(b.add(None if rng.random() < lost else 21.5, True, False) for _ in range(4000)), lost
-    b = tof.Beam(21.0, 7.0)                                          # a few lost: a hole is still seen, a little later
-    [b.add(None if i % 10 == 0 else 21.5, True, False) for i in range(100)]
-    assert [b.add(None, True, False) for _ in range(8)].index(True) in (4, 5)
+def driven(off=0.0):
+    b = tof.Beam('luna', 4.0, 8.0)
+    assert not any(b.add(DEEP(off + 0.3 * (i % 3 - 1)), 0.0, True) for i in range(150))
+    return b
 
 
-def test_a_first_look_into_a_hole_is_not_taken_for_flat_sand():
-    assert standing(tof.Beam(21.0, 7.0), cm=45.0).flat == 21.0
+def test_a_dip_and_a_hole_are_said_once_and_only_while_driving_forward():
+    b = driven()
+    assert [b.add(DEEP(6), 0.0, True) for _ in range(6)] == [0, 0, 1, 0, 0, 0]
+    assert not any(b.add(45.0, 0.0, True) for _ in range(9))
+    assert [b.add(DEEP(12), 0.0, True) for _ in range(5)] == [0, 0, 2, 0, 0]
+    assert not any(b.add(DEEP(12), 0.0, False) for _ in range(9))                            # turning
+    b = driven()
+    assert not any(b.add(cm, nose, True) for cm, nose in ((None, 0.0), (DEEP(12), None)) * 9)       # no echo in the sun, an STM32 that does not say how it is tilted
+    assert [b.add(cm, 0.0, True) for cm in (DEEP(12), None, DEEP(12), None, DEEP(12))] == [0, 0, 0, 0, 2]
+    b.add(45.0, 0.0, True)
+    assert not any(b.add(cm, 0.0, True) for cm in [DEEP(12)] * 2 + [None] * 11 + [DEEP(12)] * 2)       # half a second without an echo: another place
+
+
+def test_a_mount_that_is_a_little_off_is_learnt():
+    b = driven(off=2.5)
+    assert abs(b.deep) < 0.7 and not any(b.add(DEEP(5.5), 0.0, True) for _ in range(9))
+
+
+def test_a_small_dip_counts_only_where_the_camera_sees_one_too():
+    pytest.importorskip('cv2')
+    from zane_drive.camera_hazards import CameraHazards
+    for name, cm, dips, act, want in (('luna', DEEP(6), [], True, None), ('luna', DEEP(6), [(1.7, 0.1)], True, 0.0), ('luna', DEEP(12), [], True, 0.0), ('luna', DEEP(12), [], False, None),
+                                      ('left', 40.0, [], True, 0.221)):
+        put, now = [], time.time()
+        n = types.SimpleNamespace(drive=(0.0, 200, 200), nose=(now, 0.0), cfg=dict(beam_dip_cm=4.0, beam_act=act), lock=threading.Lock(), dips=[(now, *q) for q in dips],
+                                  beams={k: tof.Beam(k, 4.0, 8.0) for k in tof.BEAMS}, map=types.SimpleNamespace(hole=lambda t, pose, spot: put.append(spot)), _pose_at=lambda t: (1.0, 0.0, 0.0),
+                                  get_logger=lambda: types.SimpleNamespace(info=lambda s: None))
+        n.beams['right'].deep = 0.5                                   # reads sand
+        for _ in range(5):
+            CameraHazards._on_tof(n, name, cm)
+        assert [round(y, 3) for _, y in put] == ([] if want is None else [want]), (name, dips, act, put)
+    for deep in (9.0, math.inf):                                      # both look into it, or the other one has no echo: it lies in the middle, no small turn is enough
+        n.beams['right'].deep, n.beams['left'], put[:] = deep, tof.Beam('left', 4.0, 8.0), []
+        [CameraHazards._on_tof(n, 'left', 40.0) for _ in range(5)]
+        assert put == [(0.42, 0.065)]
+    n.beams['luna'], n._pose_at, n.odom, put[:] = tof.Beam('luna', 4.0, 8.0), lambda t: None, [(now, 1.0, 0.0, 0.0)], []
+    [CameraHazards._on_tof(n, 'luna', DEEP(12)) for _ in range(5)]            # the odometry is late: not lost
+    assert len(put) == 1
 
 
 def test_a_hole_on_the_map_has_the_size_the_camera_saw_or_40_cm():

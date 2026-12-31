@@ -35,6 +35,15 @@ def world(x, y):
     return np.where(d < 1, -0.12 * (1 - d ** 4), np.where((np.abs(x - 1.95) < 0.06) & (np.abs(y + 0.5) < 0.075), 0.12, 0.0))
 
 
+def test_a_shallow_dip_is_only_told_to_the_distance_sensors():
+    for deep, crater, dip in ((.06, 1, 0), (.018, 0, 1), (.0, 0, 0)):
+        bowl = lambda x, y: -deep * np.clip(1 - (np.hypot(x - 1.1, y) / .2) ** 4, 0, 1)
+        _, _, _, dbg = detect(depth(bowl, (0., 0., 0.), np.random.default_rng(1)), np.zeros((H, W, 3), np.uint8), G, trusted=True)
+        dips = []
+        found = craters(dbg['Hl'], G, CFG, dbg['inside'], dips)[0]
+        assert (len(found), len(dips)) == (crater, dip) and all(abs(x + OFF[0] - 1.1) < .15 and abs(y) < .1 for x, y, _ in dips), (deep, len(found), dips)
+
+
 def test_crater_and_rock_are_mapped_to_a_few_cm():
     rng, m = np.random.default_rng(0), HazardMap()
     for k in range(9):                                            # 0.4 m/s, a frame every 0.42 s

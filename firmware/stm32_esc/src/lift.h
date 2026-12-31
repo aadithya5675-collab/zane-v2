@@ -1,7 +1,7 @@
 // Lift motor on one servo-type signal (1500 us = stop, above = angle up, recorded 2026-12-25), driven until the AS5600
 // shows the wanted value (operator 2026-12-25). Everything here is the encoder's own number (operator 2026-12-30, no degrees): 0..4095 in one turn, counted
 // on past the ends: -1 is one before 0, 4096 one after 4095. So it is always known which way round a pose is.
-// When the encoder's reading jumps (operator 2026-12-29) the motor gets no signal: at once, and until the reading has jumped back.
+// When the encoder's reading jumps (operator 2026-12-29) the motor gets no goal (main.cpp sends the stop signal): at once, and until the reading has jumped back.
 // The travel fits into one turn (operator 2026-12-28), so a start needs no memory: the reading is taken as the one within half a turn (2048) of
 // the middle of the travel. Outside that at power-on it is a turn off; while powered it counts on past the ends.
 #pragma once
@@ -33,7 +33,8 @@ struct Lift {
   float mid = (LIFT_TOP + LIFT_LOW) / 2.0f;                             // a start takes the turn nearest to this, the middle of the travel
   bool seen = false, following = false;        // pos and prev are real; want is real
   bool driving = false, fault = false;         // fault: 0.5 s of signal without movement, or 680 counts the wrong way
-  int dir = 0, fault_cmd = 0;                  // (motor wires swapped); cleared by moving the command
+  int dir = 0, fault_cmd = 0;                  // (motor wires swapped); cleared by moving the command, or tried again, harder, when the weight has pulled
+  float fault_err = 0;                         // the lift another dead band away (not beyond 680: that is no weight)
   float want = 0, want_vel = 0;                // the command and its speed, smoothed over ~50 ms
   float prev = 0, pos = 0, moved = 0, best = 0, vel = 0;   // vel counts/s, smoothed over ~25 ms
   uint32_t t0 = 0, last = 0;
@@ -78,14 +79,14 @@ struct Lift {
     if (!following) { following = true; want = target; want_vel = 0; }
     if (dt) want_vel += 0.1f * ((target - want) * 1000.0f / dt - want_vel);
     want = target;
-    if (fault && abs(cmd - fault_cmd) <= 170) return STOP;
-    fault = false;
     float err = target - pos, a = fabsf(err);
+    if (fault && abs(cmd - fault_cmd) <= 170 && (a < fault_err + dead || a > 680)) return STOP;
+    fault = false;
     if (a <= dead && (!driving || fabsf(vel) < 228)) { driving = false; return STOP; }
     int d = err > 0 ? 1 : -1;
     if (!driving || d != dir) { driving = true; dir = d; moved = best = 0; t0 = now; }
     if (moved > best + 23) { best = moved; t0 = now; }
-    if (now - t0 > 500 || moved < -680) { fault = a > dead; fault_cmd = cmd; driving = false; return STOP; }
+    if (now - t0 > 500 || moved < -680) { fault = a > dead; fault_cmd = cmd; fault_err = a; driving = false; return STOP; }
     float u = KP * err + KF * want_vel - KD * vel + START * d * (a < dead ? a / dead : 1);   // follows the command, brakes with the speed
     if ((pos >= top && u > 0) || (pos <= low && u < 0)) return STOP;
     ran = now;

@@ -1,6 +1,7 @@
 """One recorded run -> its map and a short brief (operator 2026-12-29), on the laptop:  train/.venv/Scripts/python bench/run_report.py bags/run_...
 Writes report.json into the run's folder, with the possible issues found (`issues`); bench/dashboard.py shows it (Runs). Everything comes from the bag: the way is the rover's own count (gyro and motor
 power), so it drifts, by 60 to 80 cm at worst in 10 simulated minutes. Places are in the route's frame: x ahead, y left of where AUTO started."""
+import bisect
 import json
 import math
 import re
@@ -12,6 +13,10 @@ from types import SimpleNamespace
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'packages' / 'zane_drive'))
+from zane_drive import tof  # noqa: E402
+from zane_drive.goal import to_odom  # noqa: E402
+
 CELL = 0.05
 WORK = {'EXCAVATE': 'dig', 'DUMP': 'dump'}
 
@@ -20,6 +25,7 @@ LIDAR_BLIND, LIDAR_WEAK, LIDAR_WINDOW = 0.05, 0.20, 10.0    # share of beams wit
 DEAD_S = 2.5            # no drive command this long before AUTO ends: the program is gone (a working one: 0.1 s, worst pause 2 s)
 SILENT_S = 5.0          # a sensor topic this long without a message (worst normal gap 2.4 s, at start-up)
 MOVED = 10              # moves of the dig point: a run that went well has 1 to 3
+DIG_AT = r'route: (?:no room to dig there, )?digging at \((-?[\d.]+), ([+-]?[\d.]+)\)'
 WIDE_M = 1.2            # a camera mark this wide: craters are at most 0.5 m
 CAM_GAP_S, CAM_GAPS = 5.0, 5                                # one long blind spell, or this many short ones
 STUCK_APART_S = 15.0    # stuck signs closer together than this are one time
@@ -32,6 +38,7 @@ LIFT_OFF, LIFT_S = 90, 3.0
 TILT_DEG = 15
 FEW = 3                 # samples (1 a second) before a state counts: one can be a glitch
 ENC_ERRORS = 5          # failed readings during one run; a single one is noise
+LOW_V = 10.5            # 3 cells at 3.5 V while driving
 
 
 def rot(q):
@@ -45,7 +52,7 @@ def read(folder):
     warnings.simplefilter('ignore')
     from rosbags.highlevel import AnyReader
     from rosbags.typesys import Stores, get_typestore
-    want = {'/rosout', '/odom_gyro', '/scan', '/tf_static', '/camera/map', '/camera/status', '/cmd_vel', '/cmd_vel_raw', '/stm/mode', '/scan_raw', '/stm/serial', '/tof'}
+    want = {'/rosout', '/odom_gyro', '/scan', '/tf_static', '/camera/map', '/camera/status', '/cmd_vel', '/cmd_vel_raw', '/stm/mode', '/scan_raw', '/stm/serial', '/tof', '/luna', '/battery', '/stm/tilt', '/camera/dips', '/esc/pulse_us'}
     out = {k: [] for k in want}
     with AnyReader([folder], default_typestore=get_typestore(Stores.ROS2_JAZZY)) as bag:
         for c, t, raw in bag.messages(connections=[c for c in bag.connections if c.topic in want]):
@@ -110,8 +117,8 @@ def check_lidar(b, x, add):
 
 
 def check_dig_point(b, x, add):
-    moves = x.find(r'route: no room to dig there, digging at', 'forward_avoid')
-    if len(moves) < MOVED:
+    moves = x.find(DIG_AT, 'forward_avoid')
+    if len(moves) - x.digs < MOVED:                       # one a round is the step to the next pit
         return
     why = 'Things marked over the dig area, likely false ones.'
     dig = next((q for q in x.plan if q['do'] == 'dig'), None)
@@ -180,7 +187,7 @@ def check_stuck(b, x, add):
 
 
 def check_rounds(b, x, add):
-    far = [(t, math.hypot(a, s)) for t, a, s in x.ends if math.hypot(a, s) > END_M]
+    far = [(t, math.hypot(a, s)) for t, a, s, through in x.ends if math.hypot(a, s) > END_M and not through]
     if far:
         gave = x.find(r'route: no way to waypoint')
         add('look', far[0][0], f'{many(len(far), "round")} ended more than {END_M * 100:.0f} cm from the start by its own count, the worst {max(d for _, d in far) * 100:.0f} cm.',
@@ -328,7 +335,96 @@ def check_tof(b, x, add):
         add('look', same[0][0], f'Distance sensor message {many(len(same), "time")}: {same[0][1][1].strip()[:120]}', 'The camera program reported it.', 'Check the distance sensors.')
 
 
-CHECKS = (check_program, check_lidar, check_dig_point, check_camera, check_stuck, check_rounds, check_bucket, check_brake, check_stm_log, check_serial, check_tof)
+def check_luna(b, x, add):
+    """The TF-Luna on its servo (luna:=true): did it answer, and what did it say of the craters the camera found"""
+    v, said = [m.data for t, m in b.get('/luna', []) if x.t0 <= t <= x.off], x.find(r'luna: (.*)', 'camera_hazards')
+    if not v:
+        if said:
+            add('look', said[-1][0], 'The TF-Luna sent nothing.', said[-1][1][1].strip()[:120], 'Check the USB cable of the XIAO, then page Sensors and values, Test the TF-Luna.')
+        return
+    r = np.concatenate([np.array(d) for d in v]).reshape(-1, 4)
+    weak = 100 * np.mean((r[:, 2] < 20) | (r[:, 3] < 100))
+    if weak > 50:
+        add('look', x.t0, f'The TF-Luna had no echo {weak:.0f} % of the time.', 'Likely strong sunlight.', 'Test it in shade.')
+    yes, no = (sum(m[1].startswith(k) for _, m in said) for k in ('the crater at', 'no crater at'))
+    add('info', x.t0, f'TF-Luna: it saw {many(yes, "crater")} of the camera as deep and {no} as flat.', 'Only recorded.' if any('only recorded' in m[1] for _, m in said) or not said else 'The rover went by it.', '')
+
+
+BUMPER, RIM = 0.32, 0.20      # m ahead of base_link; from a crater's middle to its rim
+
+
+def who_saw(b, od, place, dip=4.0, hole=8.0, deep=0.025, dips=0.012):
+    """What the camera and the distance sensors found of each crater, and how far before the bumper (operator 2026-12-31). The rule of the rover (tof.Beam) is worked
+    out again from the raw readings: call it with other limits to see what they would have given. od: rows of t, x, y, heading; place: odometry -> route frame.
+    -> [{at, by: {who: (cm before the bumper, cm deep)}, crater: by the rule}]"""
+    rows, tilt, push = ([(t, m.data) for t, m in b.get(k, [])] for k in ('/tof', '/stm/tilt', '/esc/pulse_us'))
+    if len(od) < 2 or not any(v > 0 for _, r in rows for v in r):
+        return []
+    pose = lambda t: [float(np.interp(t, od[:, 0], od[:, k])) for k in (1, 2, 3)]
+    before = lambda q, t: q[bisect.bisect(q, t, key=lambda r: r[0]) - 1]
+    marks, beams = [], {n: tof.Beam(n, dip, hole) for n in tof.BEAMS}
+    for t, r in rows:
+        if not tilt or not push or t < max(tilt[0][0], push[0][0]):
+            continue
+        (at, nose), (_, us) = before(tilt, t), before(push, t)
+        for name, cm in zip(tof.BEAMS, r):
+            if cm in (tof.OFF, tof.SILENT):
+                continue
+            said = beams[name].add(cm if cm > 0 else None, nose[0] if t - at < 0.1 else None, max(us) < 1480)
+            if said:
+                marks.append((t, name, *to_odom(pose(t), tof.BEAMS[name][:2]), beams[name].deep, said == 2))
+    for t, m in b.get('/camera/dips', []):
+        marks += [(t, 'camera', x, y, -100 * h, -h >= deep) for x, y, h in np.reshape(m.data, (-1, 3)) if -h >= dips]
+    out, past = [], []
+    for t, who, x, y, d, sure in sorted(marks):
+        if who == 'camera':
+            past.append((t, x, y))
+        else:                                    # as on the rover: a dip counts where the camera saw one in the last 10 s
+            sure |= any(t - a < 10.0 and math.dist((x, y), q) < 0.35 for a, *q in past)
+        q = next((q for q in out if math.dist(q['mid'], (x, y)) < 0.4), None)
+        if q is None:
+            out.append(q := dict(mid=(x, y), first={}, sure=False))
+        q['first'].setdefault(who, (t, d))
+        q['sure'] |= sure
+        if who == 'camera':
+            q['mid'] = x, y                      # it sees all of it, a beam one spot
+    for q in out:
+        x, y = q['mid']
+        q['by'] = {}
+        for who, (t, d) in q['first'].items():
+            a, b_, h = pose(t)
+            q['by'][who] = round(100 * ((x - a) * math.cos(h) + (y - b_) * math.sin(h) - RIM - BUMPER)), round(d, 1)
+    return [dict(at=[round(float(v), 2) for v in place(q['mid'])], by=q['by'], crater=bool(q['sure'])) for q in out]
+
+
+NAMES = {'camera': 'camera', 'luna': 'TF-Luna', 'left': 'left ToF', 'right': 'right ToF'}
+
+
+def saw_lines(seen):
+    """The same as text for the brief"""
+    out = []
+    for q in sorted((q for q in seen if q['crater']), key=lambda q: q['at'][0]):
+        (x, y), by = q['at'], q['by']
+        out.append(f"Crater {x:.1f} m ahead, {abs(y):.1f} m {'left' if y > 0 else 'right'}: " + ', '.join(f'{n} {by[k][0]} cm before the bumper ({by[k][1]:.0f} cm deep)' if k in by else f'{n} nothing' for k, n in NAMES.items()) + '.')
+    alone = Counter(k for q in seen if not q['crater'] for k in q['by'])
+    return out + (['Small dips that count as nothing: ' + ', '.join(f'{NAMES[k]} {n}' for k, n in alone.items()) + '.'] if alone else [])
+
+
+def battery(b, a, z):
+    """[(s, V, A, Wh)] from the data logger between a and z s, while there is a battery behind it"""
+    rows = [(t, dict(p.split('=', 1) for p in m.data.split(','))) for t, m in b.get('/battery', []) if a <= t <= z]
+    return [(t, *(float(d[k]) for k in ('volts', 'amps', 'wh'))) for t, d in rows if float(d['volts']) > 6.0]
+
+
+def check_battery(b, x, add):
+    v = battery(b, x.t0, x.off)
+    held = [(v[i][0], np.median([q[1] for q in v[i:i + 5]])) for i in range(len(v) - 4)]          # for a second: a motor that starts pulls it down for a moment
+    if held and min(held, key=lambda q: q[1])[1] < LOW_V:
+        t, low = min(held, key=lambda q: q[1])
+        add('look', next(s for s, u in held if u < LOW_V), f'The battery went down to {low:.1f} V at {x.clock(t)}.', 'It is nearly empty, or a plug or wire is too thin for the current.', 'Charge it before the next run.')
+
+
+CHECKS = (check_program, check_lidar, check_dig_point, check_camera, check_stuck, check_rounds, check_bucket, check_brake, check_stm_log, check_serial, check_tof, check_luna, check_battery)
 # the old `bad` and `odd` lines that no check above words itself: what they start with -> why, what to do
 OLD = (('The recording has no position', 'The STM32 or the position program did not start, or the run was very short.', 'Switch AUTO off and on again; check the STM32 wires.'),
        ('It never drove', 'The emergency brake program did not start.', 'Switch AUTO off, wait 5 s, switch it on again.'),
@@ -395,15 +491,18 @@ def report(name, b):
         for x, y, rest in re.findall(r'\((-?[\d.]+), (-?[\d.]+)\)([^>(]*)', text.split(': ', 1)[1]):
             plan.append(dict(x=float(x), y=float(y), do=next((v for k, v in WORK.items() if k in rest), 'turn' if 'turn' in rest else '')))
     rounds = [t for t, m in find(r'route: round \d+ begins')]
-    ends = [(t, float(m[1]), float(m[2])) for t, m in find(r'(?:route: round \d+ begins.*|goal reached:) ?at \((-?[\d.]+), ([+-]?[\d.]+)\)')]
+    ends = [(t, float(m[2]), float(m[3]), bool(m[1])) for t, m in find(r'(?:route: round \d+ begins.*?|goal reached:) ?(through the start zone )?at \((-?[\d.]+), ([+-]?[\d.]+)\)')]
     events, work, fails = [dict(t=round(t0, 1), at=at(t0), kind='start', text='Starts')], [], []
     for t, m in find(r'bucket \d+: (EXCAVATE|DUMP)$', 'stm_bridge'):
         done = next((q for q in find(r'bucket \d+ (EXCAVATE|DUMP) (OK|ABORT|NOREPORT|JUMP)', 'stm_bridge') if q[0] >= t and q[1][1] == m[1]), None)
         cut = done is None or done[1][2] == 'ABORT' and done[0] > off - 1.0          # switched off in the middle: not a fault
         ok, kind = bool(done) and done[1][2] == 'OK', WORK[m[1]]
         work.append((t, kind, ok, cut))
-        p, planned = at(t), next((q for q in plan if q['do'] == kind), None)
-        aside = planned and math.dist(p, (planned['x'], planned['y']))
+        p, planned = at(t), next(((q['x'], q['y']) for q in plan if q['do'] == kind), None)
+        if kind == 'dig':                                                             # where it chose to dig in this round
+            before = max((q[0] for q in work[:-1] if q[1] == 'dig'), default=t0)
+            planned = next(((float(m[1]), float(m[2])) for s, m in reversed(find(DIG_AT)) if before < s <= t), planned)
+        aside = planned and math.dist(p, planned)
         events.append(dict(t=round(t, 1), at=p, kind=kind, text=('Digs' if kind == 'dig' else 'Dumps') + (f', {aside * 100:.0f} cm from the point' if planned else '') + ('' if ok else ', cut off when AUTO ended' if cut else ', WITHOUT THE LIFT' if done[1][2] == 'JUMP' else ', FAILED')))
         if not ok and not cut:
             fails.append((t, kind, done[1][2]))
@@ -504,14 +603,20 @@ def report(name, b):
     end = 'you switched AUTO off' if by_hand else 'the recording ended'
     brief.append(f'Ran {clock(off - t0)} min and ' + ('only turned' if never else f'drove {drive:.0f} m') + f', then {end}.')
     if plan:
-        brief.append(f"Finished {many(len(ends), 'round')}, the last one ended {math.hypot(*ends[-1][1:]) * 100:.0f} cm from the start by its own count." if ends else 'No full round.')
+        brief.append('No full round.' if not ends else f"Finished {many(len(ends), 'round')}, " + ('the last one through the start zone without a stop.' if ends[-1][3] else
+                                                                                                    f'the last one ended {math.hypot(*ends[-1][1:3]) * 100:.0f} cm from the start by its own count.'))
     if work:
         brief.append(', '.join(f"{word} {many(good(w), 'time')}" + (f' ({len(w) - good(w)} not finished)' if good(w) < len(w) else '') for word, w in (('Dug', digs), ('dumped', dumps))) + '.')
     elif plan:
         brief.append('Never got to digging.')
+    if v := battery(b, t0, off):
+        most = max(q[2] for q in v)                              # 0: only the voltage is connected
+        brief.append(f'Battery {v[0][1]:.1f} V at the start, {v[-1][1]:.1f} V at the end, {min(q[1] for q in v):.1f} V at the lowest.' + (f' Used {np.clip(np.diff([q[3] for q in v]), 0, None).sum():.2f} Wh, at most {most:.1f} A.' if most else ''))
     pits, rocks = (sum(q['kind'] == 'crater' for q in things), sum(q['kind'] != 'crater' for q in things))
     if b['/camera/map'] or seen:
         brief.append(f"The camera marked {many(pits, 'crater')} and {many(rocks, 'low obstacle')}" + (', its own pits may be among them.' if digs and pits else '.'))
+    saw = who_saw(b, od[(od[:, 0] >= t0) & (od[:, 0] <= off)] if len(od) else od, lambda p: turn @ (np.array(p) - start[:2]))
+    brief += saw_lines(saw)
     turns = find(r'blocked: turn')
     brief.append(f"Turned away from something {many(len(turns), 'time')}, backed out {many(len(backs), 'time')}.")
     x = SimpleNamespace(t0=t0, off=off, log=log, plan=plan, rounds=rounds, ends=ends, by_hand=by_hand, never=never, dead=False, marks=marks, fails=fails, digs=good(digs),
@@ -519,7 +624,7 @@ def report(name, b):
                         clock=lambda t: clock(t - t0))
     found = issues(b, x, bad, odd)
     return dict(run=name, started=re.sub(r'run_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d).*', r'\1-\2-\3 \4:\5', name), secs=round(off - t0, 1), t0=round(t0, 1), rounds=len(ends) if plan else None, metres=round(drive, 1), digs=good(digs), dumps=good(dumps),
-                plan=plan, path=path, cells=cells, cell=CELL, things=things, events=[dict(e, t=round(e['t'] - t0, 1)) for e in events], brief=brief, bad=bad, odd=odd, issues=found)
+                plan=plan, path=path, cells=cells, cell=CELL, things=things, saw=saw, events=[dict(e, t=round(e['t'] - t0, 1)) for e in events], brief=brief, bad=bad, odd=odd, issues=found)
 
 
 def main(folder):

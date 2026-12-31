@@ -7,7 +7,7 @@ from zane_drive.forward_avoid import ForwardAvoid as F
 def rover(speed=0.45):
     log = NS(info=lambda *_: None, error=lambda *_: None)
     n = NS(cfg={'seq_m': 6.0, 'loop': False, 'bucket_wait_s': 75.0}, seq_d=0.0, seq_t=None, seq_i=None, stm_mode='A', real_speed=speed, real_speed_t=0.0,
-           bucket_state=None, bucket_t=0.0, last_v=1.0, sent=[], still=True, get_logger=lambda: log)
+           bucket_state=None, bucket_t=0.0, last_v=1.0, sent=[], still=True, leg=0, actions={}, get_logger=lambda: log)
     n.pub = NS(publish=lambda t: None)
     n.bucket_pub = NS(publish=lambda m: n.sent.append(m.data))
     n._still = lambda now: n.still

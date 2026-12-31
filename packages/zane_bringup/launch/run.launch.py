@@ -23,9 +23,9 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
+from common import AGAIN, NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
-BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/map', '/camera/status', '/camera/motion', '/stm/yaw', '/stm/serial', '/stm/channels', '/tof', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/map', '/camera/status', '/camera/motion', '/stm/yaw', '/stm/serial', '/stm/channels', '/battery', '/tof', '/luna', '/stm/tilt', '/camera/dips', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_yalio', '/odom_gyro', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
@@ -52,17 +52,18 @@ def planner(context):
     given = {'goal_m': arg('goal', float), 'seq_m': arg('seq', float), 'route': arg('route', str), 'loop': arg('loop', bool), 'world_memory': arg('memory', bool),
              'use_camera': arg('camera', bool), 'camera_max_speed': arg('camera_speed', float), 'min_us': arg('min_us', float),
              'escape': arg('escape', bool), 'snap': arg('snap', bool)}
+    keep = {'keep_state': arg('keep', bool)} if arena else {}
     if arena:
         with open(os.path.join(conf, 'forward_avoid_arena.yaml')) as f:
             given.update(yaml.safe_load(f)['forward_avoid']['ros__parameters'])
     on = IfCondition(LaunchConfiguration('simple'))
     nodes = [Node(package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
-                  parameters=[os.path.join(conf, 'forward_avoid.yaml'), given],
+                  parameters=[os.path.join(conf, 'forward_avoid.yaml'), given | keep],
                   remappings=[('cmd_vel', PythonExpression(["'cmd_vel_raw' if '", LaunchConfiguration('cm'), "' == 'true' else 'cmd_vel'"]))]
-                  + [('odom_yalio', 'odom_gyro')] * arena, prefix=RT_PREFIX, condition=on)]
+                  + [('odom_yalio', 'odom_gyro')] * arena, prefix=RT_PREFIX, condition=on, **AGAIN)]
     if arena:
-        nodes.insert(0, Node(package='zane_drive', executable='gyro_odom', name='gyro_odom', output='screen', parameters=[{'fusion': arg('fusion', bool)}],
-                             prefix=RT_PREFIX, condition=on))
+        nodes.insert(0, Node(package='zane_drive', executable='gyro_odom', name='gyro_odom', output='screen', parameters=[{'fusion': arg('fusion', bool)} | keep],
+                             prefix=RT_PREFIX, condition=on, **AGAIN))
     return nodes
 
 
@@ -73,6 +74,7 @@ def generate_launch_description():
         DeclareLaunchArgument('motors', default_value='false'),
         DeclareLaunchArgument('explore', default_value='true'),
         DeclareLaunchArgument('record', default_value='true'),
+        DeclareLaunchArgument('keep', default_value='false'),      # auto_launcher: a program or a run that ended goes on where it was (zane_drive/state.py)
         DeclareLaunchArgument('nav', default_value='true'),   # false = scan mode: sensors, odometry, SLAM, map view only
         DeclareLaunchArgument('simple', default_value='false'),   # true = forward + lidar avoid (no Nav2, no costmaps)
         DeclareLaunchArgument('frames', default_value='false'),
@@ -85,7 +87,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar', default_value='true'),     # false: drive by the camera alone (arena test 3)
         DeclareLaunchArgument('lidar_mode', default_value='Sensitivity'),   # bench/lidar_modes.py shows which one sees most in the light of the day
         DeclareLaunchArgument('tof', default_value='false'),      # true: the two VL53L0X at the front look for craters (zane_drive/tof.py; only with camera:=true)
-        DeclareLaunchArgument('luna', default_value='false'),     # true: the TF-Luna too
+        DeclareLaunchArgument('luna', default_value='false'),     # true: the TF-Luna on a servo is read (zane_drive/luna.py; only with camera:=true)
         # field tuning (~/.zane/run_args), defaults = forward_avoid.yaml; detector thresholds are in ~/.zane/cam_tune.json
         DeclareLaunchArgument('camera_speed', default_value='0.25'),   # m/s cap while the camera is on (floor figure 0.00197 m/s per us)
         DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx')),
@@ -105,7 +107,7 @@ def generate_launch_description():
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py', {'imu': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'pi'"]),
                                                   'lidar_mode': LaunchConfiguration('lidar_mode'), 'lidar': LaunchConfiguration('lidar')}),
-        inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors'),
+        inc('zane_bringup', 'drive.launch.py', {'motors': LaunchConfiguration('motors'), 'keep': LaunchConfiguration('keep'),
                                                 'drive': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'gpio'"])}),
         Node(package='zane_viz', executable='map_view', name='map_view', prefix=f'taskset -c {NAV_CPUS}',
              condition=IfCondition(LaunchConfiguration('view'))),
@@ -120,17 +122,13 @@ def generate_launch_description():
                          'fusion': ParameterValue(LaunchConfiguration('fusion'), value_type=bool)}],
             prefix='taskset -c 1,2,3',   # still 2 threads; core 1 is free beside the lidar chain (which has RT priority)
             remappings=[('odom_yalio', PythonExpression(["'odom_gyro' if '", LaunchConfiguration('arena'), "' == 'true' else 'odom_yalio'"]))],
-            condition=IfCondition(LaunchConfiguration('camera')))]),
-        # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; lifecycle-managed (autostart)
+            condition=IfCondition(LaunchConfiguration('camera')), **AGAIN)]),
+        # last-resort brake (plan item G): cmd_vel_raw -> collision_monitor -> cmd_vel; it starts itself (autostart_node)
         TimerAction(period=6.0, actions=[
             Node(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor',
                  output='screen', parameters=[cfg('collision_monitor_simple.yaml')], prefix=f'taskset -c {NAV_CPUS}',
                  condition=IfCondition(PythonExpression(["'", LaunchConfiguration('simple'), "' == 'true' and '",
-                                                        LaunchConfiguration('cm'), "' == 'true'"]))),
-            Node(package='nav2_lifecycle_manager', executable='lifecycle_manager', name='lifecycle_manager_cm',
-                 output='screen', parameters=[cfg('collision_monitor_simple.yaml')],
-                 condition=IfCondition(PythonExpression(["'", LaunchConfiguration('simple'), "' == 'true' and '",
-                                                        LaunchConfiguration('cm'), "' == 'true'"])))]),
+                                                        LaunchConfiguration('cm'), "' == 'true'"])), **AGAIN)]),
         # --max-cache-size 0: write every message straight to disk (the crash bag of 2026-12-15 was 0 bytes).
         ExecuteProcess(cmd=['taskset', '-c', NAV_CPUS, 'ros2', 'bag', 'record', '--max-cache-size', '0', '-o',
                             os.path.expanduser(f'~/bags/{session}')] + BAG_TOPICS,

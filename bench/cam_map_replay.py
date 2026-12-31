@@ -46,15 +46,15 @@ class Node:                                              # as much of rclpy as t
 def stand_ins():
     msg = lambda **k: NS(**k)
     for name, has in {'rclpy': {'ok': lambda: bool(saving) and saving.pop()}, 'rclpy.node': {'Node': Node}, 'nav_msgs': {}, 'nav_msgs.msg': {'Odometry': msg},
-                      'std_msgs': {}, 'std_msgs.msg': dict.fromkeys(('Float32', 'Float32MultiArray', 'Float64MultiArray', 'String'), msg)}.items():
+                      'std_msgs': {}, 'std_msgs.msg': dict.fromkeys(('Float32', 'Float32MultiArray', 'Float64MultiArray', 'Int32MultiArray', 'String'), msg)}.items():
         sys.modules[name] = ModuleType(name)
         sys.modules[name].__dict__.update(has)
     from zane_drive import camera_hazards as ch
     ch.cap20_tuning = lambda path, *_: path
-    ch.subprocess = NS(Popen=lambda *a, **k: NS(stdout=None, terminate=lambda: None), PIPE=None)
+    ch.subprocess = NS(Popen=lambda *a, **k: NS(stdout=None, terminate=lambda: None, kill=lambda: None), PIPE=None)
     ch.open = lambda p, *a, **k: io.StringIO() if 'rpicam' in str(p) else builtins.open(p, *a, **k)
     ch.threading = NS(Lock=threading.Lock, Thread=lambda **k: NS(start=lambda: None))
-    ch.time = NS(time=lambda: clock[0], sleep=lambda s: None)
+    ch.time = NS(time=lambda: clock[0], monotonic=lambda: clock[0], sleep=lambda s: None)
     return ch
 
 

@@ -24,6 +24,7 @@ def test_parse_ack_and_status():
     assert parse(_line('E,90,X')) is None
     assert parse(_line('R,77,1500,1501,1000,2000,1500,1000')) == ('R', {'ms': 77, 'ch': [1500, 1501, 1000, 2000, 1500, 1000]})
     assert parse(_line('R,77' + ',1500' * 14))[1]['ch'] == [1500] * 14
+    assert parse(_line('T,9,-87,12')) == ('T', (-.087, .012)) and parse(_line('T,9,-87')) is None
     assert parse(_line('S,ms=9,mode=A,yaw=-1.5,goal=-')) == ('S', 'ms=9,mode=A,yaw=-1.5,goal=-')
 
 

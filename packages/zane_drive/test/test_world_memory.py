@@ -124,8 +124,18 @@ def test_a_line_of_sand_seen_from_one_place_is_not_kept():
         for x in [0.0] * 20 + [on] * 3:
             wm.update(t, (x, 0.0, 0.0), blob(2.5 - x, 0.0), BODY)
             t += DT
-        assert len(wm.known((on, 0.0, 0.0), BODY))                              # in view it counts
+        assert bool(len(wm.known((on, 0.0, 0.0), BODY))) == kept                # nor while in view: at the start it turned 40 and 70 deg away from sand 2.8 m ahead
+        #                                                                         (165358 and 173320, 2026-12-30)
         for _ in range(6):
             out = wm.update(t, (on, 0.0, 0.0), level, BODY)
             t += DT
         assert bool(len(out)) == bool(len(wm.known((on, 0.0, 0.0), BODY))) == kept
+
+
+def test_a_line_on_the_map_is_not_remembered():
+    """The fence came with the echoes and stayed where it was, up to 11 cm further in, each time the boards corrected the start (2026-12-30)."""
+    m, body = WorldMemory(keep_s=60.0), (-0.55, 0.32, 0.24, 0.09)
+    pts = np.array([(1.5, y) for y in np.arange(-0.5, 0.5, 0.04)] + [(1.0, y) for y in np.arange(0.6, 0.8, 0.02)])
+    for k in range(40):
+        m.update(0.1 * k, (0.0, 0.0, 0.0), pts, body, real=pts[:, 0] < 1.2)
+    assert len(m.known((0.0, 0.0, 0.0), body)) and m.known((0.0, 0.0, 0.0), body)[:, 0].max() < 1.2

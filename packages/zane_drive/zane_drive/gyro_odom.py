@@ -20,9 +20,10 @@ little it alone says how far the rover went.
   - no scan has fitted the key scans for max_lost_s (nor the camera measured anything): fewer than min_pts points, or under min_share of them within 6 cm of the map
     (sand: half of a scan fits, 95 % of the scans over 17 %; room: 90 %). Once it stands, its guess of where that is counts
   - the lidar keeps contradicting the gyro (gyro fault: once, run 20261222_010450, the yaw was plainly wrong; there 10 checks in a row
-    disagree without walls, 75 with; at most 1 and 3 in 22 good runs). That is for good.
+    disagree without walls, 75 with; at most 1 and 3 in 22 good runs). For 3 s: it was for good, and one false alarm would have ended the run.
 """
 import math
+import time
 from collections import deque
 
 import cv2
@@ -101,7 +102,7 @@ class GyroOdom:
         self.keys, self.key_t = deque(maxlen=keys), deque(maxlen=keys)                # key scans, world frame, and when they were taken
         self.xy, self.step, self.yaw = np.zeros(2), np.zeros(2), None
         self.n, self.last_key = 0, (0, np.zeros(2), 0.0)
-        self.matched, self.fault, self.lost_s = False, False, 0.0     # lost_s: driven this long without a scan that fits
+        self.matched, self.fault, self.fault_t, self.lost_s = False, False, -9.0, 0.0     # lost_s: driven this long without a scan that fits
         self.profiles = deque(maxlen=6)               # (points, yaw, position) of the last scans, for the gyro check
         # landmarks: the middles of rocks, heaps and posts, kept for the whole run (not with walls: pieces of them would look like things).
         # Rows of x, y, times seen, last scan, rover x, y and own x, y when first seen, trusted
@@ -127,7 +128,20 @@ class GyroOdom:
         self.reach = self.reach + (-top * (kind < 0) - swing, top * (kind > 0) + swing, swing, (top + swing) * self.matched)
         self.track.append(np.array((t, *self.xy, yaw, *self.reach)))
         self._check_gyro(pts, yaw)
+        if self.contra >= self.fault_checks:
+            self.contra, self.fault_t = 0, t
+        self.fault = 0.0 <= t - self.fault_t < 3.0
         return self.xy[0], self.xy[1], yaw
+
+    def go_on(self, xy, yaw, us, gone, marks=()):
+        """This program was started again in the middle of a run: on from its last position and what the rover has driven since at that power, 1.2 s at most (without
+        a position it stands). marks: the landmarks it had, they take away what is wrong with that."""
+        if self.marks is not None and len(marks):
+            m = np.array(marks, float)
+            self.marks = m[m[:, 8] > 0]
+        way = math.copysign(SAND_K * max(abs(us) - SAND_DEAD, 0.0), us) * min(gone, 1.2)
+        self.xy = np.array(xy, float) + way * np.array((math.cos(yaw), math.sin(yaw)))
+        self.last_key = 0, self.xy.copy(), yaw
 
     def camera(self, t0, t1, dx, dy):
         """The way from t0 to t1 as the camera measured it on the ground (cam_odom.py), known a little later: the own track since t0 is bent to it, wholly where no
@@ -167,7 +181,7 @@ class GyroOdom:
         body = np.array([[math.cos(yaw), math.sin(yaw)], [-math.sin(yaw), math.cos(yaw)]])   # rows: ahead, left
         w = pts @ body
         if not self.keys:
-            self._keep(full @ body)
+            self._keep(full @ body + self.xy)
             return
         driving = abs(us) >= self.min_us
         if not driving and abs(turned) < 0.003:           # standing still: no creep from matching noise
@@ -310,7 +324,6 @@ class GyroOdom:
                 self.contra = 0
             self.checked = self.n
             self.contra = self.contra + 1 if abs(turn[best] - gyro) > self.fault_deg and cost[best] < 0.6 * near else 0
-            self.fault |= self.contra >= self.fault_checks
 
 
 def add_yaw(yaw, t, y):
@@ -337,8 +350,9 @@ def main():
     from sensor_msgs.msg import LaserScan
     from std_msgs.msg import Float32, Float64MultiArray, Int32MultiArray
     from tf2_ros import Buffer, TransformListener
+    from zane_drive import state
 
-    class GyroOdomNode(Node):
+    class GyroOdomNode(state.Steady, Node):
         def __init__(self):
             super().__init__('gyro_odom')
             self.r_min = self.declare_parameter('range_min', 0.30).value
@@ -346,10 +360,11 @@ def main():
             self.odo = GyroOdom(walls=self.declare_parameter('use_walls', False).value, marks=self.declare_parameter('use_marks', True).value)
             self.yaw = deque(maxlen=20)                # (t, unwrapped yaw)
             self.us, self.peak, self.scan_t = 0.0, 0.0, None   # forward power now; the strongest since the last scan
+            self.keep = self.declare_parameter('keep_state', False).value
             self.tf = Buffer()
             self.tfl = TransformListener(self.tf, self)
             self.pub = self.create_publisher(Odometry, 'odom_gyro', 10)
-            self.create_subscription(Float32, 'stm/yaw', lambda m: add_yaw(self.yaw, self._now(), float(m.data)), 20)
+            self.create_subscription(Float32, 'stm/yaw', lambda m: add_yaw(self.yaw, time.monotonic(), float(m.data)), 20)
             if self.declare_parameter('fusion', False).value:
                 self.create_subscription(Float64MultiArray, 'camera/motion', lambda m: self.odo.camera(*m.data), 10)
             self.create_subscription(Int32MultiArray, 'esc/pulse_us', self._on_pulses, 20)
@@ -365,13 +380,16 @@ def main():
                 self.peak = max(self.peak, self.us, key=abs)
 
         def _on_scan(self, m):
-            now = self._now()
-            if self.odo.fault or len(self.yaw) < 2 or now - self.yaw[-1][0] > 0.2:
+            now = time.monotonic()                     # the Pi's clock jumps when it gets the time from the network; the camera's times are by that one, though
+            if len(self.yaw) < 2 or now - self.yaw[-1][0] > 0.2:
                 return                                 # no trustworthy heading: say nothing, the route stops
             try:
                 t = self.tf.lookup_transform('base_link', m.header.frame_id, Time()).transform
             except Exception:
                 return
+            if self.keep and self.scan_t is None and (d := state.load('place')):       # started again. The bridge too? Then the STM32 stopped the rover after 0.3 s
+                self.odo.go_on(d['xy'], d['yaw'], d['us'], min(d['ago'], 0.4) if state.load('yaw').get('born', 0.0) > now - d['ago'] else d['ago'], d['marks'])
+                self.get_logger().warn(f"started again: on from ({self.odo.xy[0]:.2f}, {self.odo.xy[1]:.2f}), {d['ago']:.1f} s later")
             dt = 0.077 if self.scan_t is None else min(max(now - self.scan_t, 0.02), 0.3)
             us, self.peak, self.scan_t = self.peak, self.us, now
             lyaw = 2 * math.atan2(t.rotation.z, t.rotation.w)
@@ -380,9 +398,11 @@ def main():
             ok = np.isfinite(r) & (r > self.r_min) & (r < self.r_max)
             self.odo.lidar = np.array([t.translation.x, t.translation.y])
             pts = np.column_stack((t.translation.x + r[ok] * np.cos(a[ok]), t.translation.y + r[ok] * np.sin(a[ok])))
-            x, yy, th = self.odo.update(pts, heading_at(self.yaw, now - 0.037), us, dt, now - 0.037)       # a scan arrives when its turn is complete
+            x, yy, th = self.odo.update(pts, heading_at(self.yaw, now - 0.037), us, dt, self._now() - 0.037)       # a scan arrives when its turn is complete
+            if self.keep:
+                state.save('place', xy=self.odo.xy.tolist(), yaw=th, us=us, marks=[] if self.odo.marks is None else self.odo.marks.tolist())
             if self.odo.fault:
-                self.get_logger().error('the lidar keeps contradicting the gyro: no position any more, the route stops')
+                self.get_logger().error('the lidar keeps contradicting the gyro: no position for 3 s, the rover stands', throttle_duration_sec=2.0)
                 return
             if self.odo.lost_s > self.odo.max_lost_s:
                 self.get_logger().warn('no scan fits what was seen before: position unknown', throttle_duration_sec=2.0)

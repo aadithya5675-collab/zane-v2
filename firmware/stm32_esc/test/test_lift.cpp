@@ -9,6 +9,7 @@
 using std::max;
 struct Sim {   // motor with 0.1 s lag, encoder at 100 Hz, control at 200 Hz
   Lift l; double at, v = 0; int wire; double full, lo = -1e9, hi = 1e9; uint32_t t = 0; double enc; int us = 0, every = 10; bool ok = true; double lag = 100; int dead = 0, zone = 0;   // ms, us
+  double load = 0;                                                                               // us the motor needs only to carry the weight; standing, it sinks 60/s
   double off = 0;                                                                                // the encoder says this much too much
   int q[16] = {};
   Sim(double d, int w, double f) : at(d), wire(w), full(f), enc(d) { l.top = 5120; l.low = 0; l.mid = (float)d; }
@@ -18,7 +19,8 @@ struct Sim {   // motor with 0.1 s lag, encoder at 100 Hz, control at 200 Hz
       us = l.step(cmd, (float)enc, ok, t);
       q[t / 5 % 16] = us; int us_d = q[(t / 5 + 16 - dead / 5) % 16];
       double u = us_d ? us_d - 1500 : 0;
-      u = fabs(u) <= zone ? 0 : (u > 0 ? u - zone : u + zone) / 500;
+      if (load && fabs(u) > zone) u = u > 0 ? fmax(u - load, zone) : u - load;
+      u = fabs(u) <= zone ? 0 : (u > 0 ? u - zone : u + zone) / 500; if (load && !u) at -= 0.3;
       v += (wire * u * full - v) * 5 / lag; at += v * 0.005;
       if (at < lo) { at = lo; v = 0; } if (at > hi) { at = hi; v = 0; }
     }
@@ -99,5 +101,9 @@ int main() {
     assert(lift_by_stick(-500, free) == 0 && lift_by_stick(500, free) == 0 && !free);              // before it has been in the middle
     assert(lift_by_stick(60, free) == 0 && free && lift_by_stick(500, free) == 250 && lift_by_stick(-500, free) == -250 && lift_by_stick(-99, free) == 0);
     free = false; assert(lift_by_stick(300, free, 0) == 0 && lift_by_stick(0, free, 0) == 0 && free && lift_by_stick(1, free, 0, 1) == 1); }      // no dead band at all
+  for (double load : {10., 40., 80.}) {                                                             // a heavy arm sinks: held, also where the first push is too weak
+    Sim s(2000, 1, 8533); s.lag = 40; s.zone = 45; s.dead = 30; s.load = load; s.run(2000, 1); double lo = 1e9;
+    for (int i = 0; i < 6000; i++) { s.run(2000, 0.005); lo = fmin(lo, s.at); }
+    printf("load %.0f us: sinks at most %.0f\n", load, 2000 - lo); assert(lo > 2000 - 60 - 3 * load); }
   puts("lift ok");
 }

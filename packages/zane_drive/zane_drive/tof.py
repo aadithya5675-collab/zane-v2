@@ -1,49 +1,57 @@
 """The two VL53L0X and the TF-Luna at the front, for craters (operator 2026-12-29). A thread of camera_hazards, run.launch.py tof:=true / luna:=true; wiring and
 reading: bench/tof_check.py. A sensor or library that is missing is named in the log ('tof: ...') and the run goes on without it.
 
-The rule is the one of zane v1 (marker_seek.py, it worked there): while the rover drives forward, a beam that reads `drop` cm more than flat sand, or gets no
-echo, CONFIRM times in a row, looks into a hole. Flat sand is what the beam read while the rover stood at the start. New, for the sun, where a VL53L0X loses
-echoes of flat sand too: the more it lost in the last 5 s, the more in a row it takes; where that would be too late (LATE) it says nothing and the camera decides."""
+The rule (operator 2026-12-31): how deep the spot a beam meets lies under the sand the wheels stand on, with the nose-up angle of the gyro board taken off (deeper()).
+A crater is a deep hole under one beam, or a small dip under a beam where the camera sees a small dip too (camera_hazards._on_tof). In simulated drives over
+uneven sand the angle and the second witness took away most of the false ones (100 -> 1-20 per 100 m, by the kind of sand; never tried on real sand)."""
 import math
 import statistics
 import threading
 import time
 from collections import deque
 
-RATE, CONFIRM, LATE, SURE = 20.0, 4, 8, 20      # readings a second; in a row for a hole (0.2 s as in v1) and at most; how many it wants before
+RATE, CONFIRM, SURE = 20.0, 3, 100              # readings a second; in a row for a dip or a hole; how many before it is known what the beam usually reads
 # where each beam meets flat sand, m ahead and left of base_link, and what it reads there, cm (the printed mount, cad/tof_mount.py, and cad/tof_luna_holder.py)
 BEAMS = {'left': (0.42, 0.065, 21.0), 'right': (0.42, -0.065, 21.0), 'luna': (0.65, 0.0, 45.0)}
+DOWN = {'left': 45.0, 'right': 45.0, 'luna': 25.0}                  # deg
+REAR = -0.41                                    # m, the rear wheels
 OFF, NO_ECHO, SILENT = 0.0, -1.0, -2.0          # on /tof in place of the cm
 
 
-class Beam:
-    def __init__(self, flat, drop):
-        self.flat, self.drop, self.learnt, self.run = flat, drop, [], 0
-        self.past = deque(maxlen=int(5 * RATE))  # was it flat sand?
+def deeper(name, cm, nose):
+    """cm the spot lies under the sand at the wheels. nose: rad, up. With the nose up a beam reaches further on flat sand too, so then it counts from the level of
+    the rear wheels; else from the plane of all four."""
+    x, _, flat = BEAMS[name]
+    a, up = math.radians(DOWN[name]), max(nose, 0.0)
+    high, ahead = flat * math.sin(a), 100 * (x - REAR) - flat * math.cos(a)                  # the sensor over the sand, and ahead of the rear wheels
+    return cm * math.sin(a - up) - high * math.cos(up) - ahead * math.sin(up)
 
-    def add(self, cm, forward, still):
-        """A reading, None = no echo -> True once when it looks into a hole."""
-        if still and cm is not None and len(self.learnt) < SURE:
-            self.learnt.append(cm)
-            usual = statistics.median(self.learnt)
-            if len(self.learnt) == SURE and 0.7 * self.flat < usual < 1.4 * self.flat:         # else it stands before a hole or a stone: as drawn
-                self.flat = usual
-        deep = cm is None or cm > self.flat + self.drop
-        if forward or still:                    # turning, the beam sweeps over things beside the way
-            self.past.append(not deep)
-        self.run = self.run + 1 if deep and forward else 0
-        before = list(self.past)[:-self.run] if CONFIRM <= self.run <= LATE else []
-        if len(before) < SURE:
-            return False
-        lost = min(max(1 - sum(before) / len(before), 0.01), 0.99)
-        return self.run == max(CONFIRM, math.ceil(math.log(1e-5) / math.log(lost)))            # by chance once in 100,000 readings
+
+class Beam:
+    def __init__(self, name, dip, hole):
+        self.name, self.limits, self.runs, self.deep, self.quiet = name, (dip, hole), [0, 0], math.inf, 0       # deep: cm at the last reading, inf = not known
+        self.past = deque(maxlen=int(30 * RATE))         # what it usually finds is flat sand, whatever the mount and the board's zero are off by
+
+    def add(self, cm, nose, forward):
+        """A reading in cm (None = no echo) and the nose's angle (None = not known): both None say nothing -> 1 a dip, 2 a deep hole, each once; else 0"""
+        if cm is None or nose is None:
+            self.deep, self.quiet = math.inf, self.quiet + 1
+            return 0
+        if self.quiet > RATE / 2:                # without an echo for half a second (sun): what it saw before lies elsewhere
+            self.runs = [0, 0]
+        self.quiet, d = 0, deeper(self.name, cm, nose)
+        self.deep = d - (statistics.median(self.past) if len(self.past) >= SURE else 0.0)
+        if forward:                             # turning, the beam sweeps over things beside the way
+            self.past.append(d)
+        self.runs = [n + 1 if forward and self.deep > limit else 0 for n, limit in zip(self.runs, self.limits)]
+        return 2 if self.runs[1] == CONFIRM else int(self.runs[0] == CONFIRM)
 
 
 class Reader(threading.Thread):
-    """now: what each sensor reads, for /tof; on(name, cm or None) for every reading."""
-    def __init__(self, names, on, say):
+    """now: what each sensor reads, for /tof; on(name, cm or None) for every reading, after() when all were read."""
+    def __init__(self, names, on, say, after=lambda: None):
         super().__init__(daemon=True)
-        self.names, self.on, self.say = names, on, say
+        self.names, self.on, self.say, self.after = names, on, say, after
         self.now = {n: SILENT if n in names else OFF for n in BEAMS}
         self.vl, self.port, self.buf, self.bad, self.tried = {}, None, b'', {n: 0 for n in names}, {}
 
@@ -102,6 +110,7 @@ class Reader(threading.Thread):
             end = time.monotonic() + 1 / RATE
             try:
                 self.step()
+                self.after()
             except Exception as e:              # noqa: BLE001  (never the end of the run)
                 if not said:
                     self.say(f'tof: {type(e).__name__} {e}')

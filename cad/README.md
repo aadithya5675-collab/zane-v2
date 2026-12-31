@@ -38,3 +38,9 @@ flat range and sees the ground from about 25 cm ahead of the tyres. Simulated sa
   PETG, no supports, as they lie. Not printed, not tried.
   Why: on 25 December the lift's measured speed changed between 360 and 540 deg/s in one turn, which fits a chip about 1 mm off the turning axis = about 6 deg wrong (model of magnet and sensor); 0.5 mm gives 1.4 deg, 0.2 mm 0.2 deg.
   A loose magnet is not cured by this: glue it.
+
+- `luna_servo_bracket.stl`, `luna_servo_head.stl`, `luna_servo_clamp.stl` (+ `.step`, from `luna_servo_mount.py`; picture `luna_servo_mount.png`): the TF-Luna on an SG90 servo, below the camera, in place of
+  `tof_mount` (operator 31 December). Held by the camera mount's two holes. Looks 20 deg down, turns 32 deg to each side; lens 18.6 cm above the ground, 24 cm ahead of the rover's middle, meets flat sand about 43 cm before
+  the bumper. Its top is 19.9 cm high, 7 cm under the lidar's beam, and it stays 5 deg below the camera's picture. Six M3 x 3 brass inserts (4.1 mm holes), pressed in from the side away from the screw's head: 2 in the
+  bracket for the camera mount's screws (M3 x 16), 2 there for the clamp over the servo's ears (M3 x 10), 2 in the head for the sensor (M3 x 10 with washers). Prints without supports: bracket on its side, head and clamp flat.
+  Checked in Fusion against the whole rover at every angle: nothing touches. Drawn for a typical SG90 (case 22.8 x 12.4 mm); measure yours first. Not printed, not tried.

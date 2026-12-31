@@ -37,8 +37,8 @@ A shorter way for tests 2, 4 and 5, here 5 m:
 
     python bench/dashboard.py
 
-Opens `http://127.0.0.1:8790`, runs only on the laptop. Three pages: **Run** (what AUTO does, the points: drag them on the map), **Dig and dump** (the poses, **Read** takes one from the rover, the steps in order,
-Play shows them), **All values** (every driving value; "Different from tested" lists what was changed). **Undo all** takes back what is not set yet.
+Opens `http://127.0.0.1:8790`, runs only on the laptop. Pages: **Run** (what AUTO does, the points: drag them on the map), **Dig and dump** (the poses, **Read** takes one from the rover, the steps in order,
+Play shows them), **Logic** (switches, only for what is new or still being tried), **Live** (battery, gyro, bucket, serial monitor, transmitter), **Sensors and values** (wall test, TF-Luna test, and the values that still need tuning), **Runs** (Fetch bag, map, report). All other values stay in their config files. **Undo all** takes back what is not set yet.
 **Set values** saves them into the config files and `firmware/stm32_esc/src/sequences.h`, checks them, copies all to the Pi and says when BOOT0 and reset are needed (only when dig, dump or a hand-driving value
 changed) or AUTO has to be off. It never drives: that is the AUTO switch. Test: `python bench/test_dashboard.py`.
 
@@ -117,14 +117,16 @@ The log has to show `camera way: 11 of 12 pictures measured, ... ms each` every 
 
 ## Glass walls, white boards, dig point (29 December, simulated only)
 
-The lidar does not see glass, so in the simulator the rover drives into the walls. Three switches in `forward_avoid_arena.yaml` (dashboard: All values, Arena), all off, only with a route (`arena.py`):
+The lidar does not see glass, so in the simulator the rover drives into the walls. Three switches in `forward_avoid_arena.yaml` (dashboard: Logic), all off, only with a route (`arena.py`):
 
-- `fence`: keeps 30 cm inside the walls (at the far one, behind the excavation zone, it stops 60 cm short), by the arena's size and the rover's own position. Dig and dump points nearer than it can get to are moved inside: with the usual way the dig point to 7.03 m ahead, 0.27 m right, the dump to 0.27 m ahead, 2.73 m right. Set `arena_back` and `arena_left`: from the rover's middle at the start to the wall behind it and to the wall at its left. It must start facing the excavation zone.
+- `fence`: keeps `fence_m` (20 cm since 30 December) inside the walls, by the arena's size and the rover's own position. For a dig or dump point nearer to the wall than its front may come (`fence_stop_m`) it stops at the nearest place it can get to. Set `arena_back` and `arena_left`: from the rover's middle at the start to the wall behind it and to the wall at its left. It must start facing the excavation zone.
 - `board_fix`: corrects the position by four flat white boards, 25 x 25 cm, their middle 27 cm above the sand (the lidar's height), two on the wall behind the start and two on the wall at its left. Measure each from the corner to its middle (`board_back_1` ...). Nothing 12 to 35 cm wide should stand within 60 cm of a board.
-- `dig_pick`: digs at the given point as long as there is room to turn and to back up 1.5 m, else at the nearest place in the excavation zone that has it, facing the other way if need be.
+- `dig_pick`: digs at the given point as long as there is room to turn and to back up `dig_back_m`, else at the nearest place in the excavation zone that has it, facing the other way if need be.
 - **They need the boards to be seen.** 16 simulated runs each, runs with three wall hits or more: all off 14, all three on 1, all three on but no board seen 6. So check first that the lidar sees them in the sun.
 - Use all three together. Fence alone, 5 of 16 simulated runs of 10 minutes still hit a wall three times or more and one finished no round.
 - The emergency brake does not know the fence: it only sees what the lidar sees. While it digs, the STM32 drives by itself and nothing looks at the fence.
+
+**The setup of 30 December (all three on, `fence_m` 0.2):** two boards 35 x 20 cm. Board 1 stands 54 cm in front of the wall behind and 31 cm behind the bucket, board 2 stands 19 cm from the left wall and 42 cm beside the wheel. `board_back_off` and `board_left_off` are those distances from the walls, a `board_..._2` of 0 means there is none. `board_back_1` 0.75 and `board_left_1` 0.94 are read from a picture, not measured. With two boards only the place is corrected, the heading stays with the gyro. Simulated, 6 runs of 5 minutes: 9.8 wall contacts a run without, 0.7 with all, 0.8 when no board is seen.
 
 First check, motors off: does the lidar see the boards in the sun from 1, 2 and 4 m? The log says `boards: start moved by ...` when they are used.
 
@@ -167,10 +169,77 @@ The new way, 10 minutes, 9 x 5 m as in the new rulebook, **walls the lidar can s
 |---|---|---|---|---|
 | 5 (least 4) | 0 of 12 runs | 1.2 | 17 cm typical, 9 of 10 under 36 cm | 16 to 35 cm off after each round |
 
+## Changed on 31 December (simulated, not driven yet)
+
+- **The dump point is where the sand lands**, not where the rover stands: `dump_behind_m` (0.55 m) behind the lidar. Measure one real heap and set it. It drives up to 25 cm before a dump to bring the heap on to the point, and may dump up to 25 deg turned.
+- **A crater stays on the map for the whole run** (`keep_craters`), its own tracks are no exception any more. A wheel that drops into one (tilt of `felt_deg` 12 deg or more in the obstacle zone, by the gyro board) puts it on the map too.
+- **Speed: unchanged** (`camera_max_speed` 0.355). Simulated, 12 runs of 10 minutes: at 0.42 everywhere 61 instead of 53 rounds, but 25 instead of 14 craters and low stones driven into. Faster only where it had been before: 53 rounds too, so that rule is not in the program.
+- **The distance sensors** (`tof`, `luna`): how deep the spot lies under the sand at the wheels, with the tilt of the gyro board taken off. A crater is a hole of `beam_hole_cm` under one beam, or a dip of `beam_dip_cm` where the camera sees a small dip too. Only one ToF sees it: it is put on that side, a small turn is enough; both: in the middle. With `beam_act` off they are only recorded, and the report of the run says for every crater who saw it and how far before the bumper. First a few runs like that, then the limits, then on.
+- **The three beams look at the middle 22 cm only, the wheels run 40 cm apart.** A crater at one side is the camera's job alone.
+- **Keep `beam_act` off. Simulated with it on (31 December, whole runs, 24 of 10 minutes, sand as uneven as the tilt of 30 December says):**
+
+| | craters driven into | rounds |
+|---|---|---|
+| camera alone | 17 | 111 |
+| with the sensors, the rule as built | 40 | 95 |
+| with the sensors, only holes of 8 cm and more, all craters 12-30 cm deep | 22 | 105 |
+
+  What they find lies 10 cm (ToF) or 33 cm (TF-Luna) before the bumper: too late for a small turn. The rover backs out and turns on the spot, three times as often, and gets into other craters. Four of five marks were no crater. Of the 17 craters they would have seen 12 % in time (24 % if deep; 33 % with the ToFs 12 cm left and right).
+- **The gyro is what makes these sensors usable** (simulated, sand of 30 December): with its tilt taken off 2 false holes per 100 m, without it 17; driving over a stone of 4 to 8 cm reads as a hole in 3 % of the cases, without it in 60 %. What it cannot do is let them look further ahead or to the side.
+- **The TF-Luna stays at 25 degrees.** Flatter it looks further ahead, but finds fewer deep craters (25 deg: 19 %, 20: 10 %, 16: 7 %, 13: 3 %) and more false ones (1.3, 3.3, 5.5, 7.0 per 100 m).
+- **Why the camera alone still drove into 17 craters in 24 runs:** 9 of them were on the map already, 5 the camera had found in too few pictures, 3 never. 8 of the 17 came within 12 s of "the craters leave no way, driving across" (said 37 times in the 24 runs), when all craters are ignored.
+- **Standing 1.3 s after every big turn, so that the camera can look first, does not help:** 15 craters instead of 17, 107 rounds instead of 111. Not built in.
+- **Only the switch ends a run.** Programs that end start again and go on in the same round; a dig, dump or turn that was cut off is done once more; 15 s without a camera (`camera_wait_s`), then on without it. After a power cut of the Pi it waits until CH6 was moved out of AUTO and back: put the rover to the start first.
+- **Boards** are matched strictly: a wrong correction is worse than none. Measure them in to 1 cm.
+- **Craters are counted from 1.2 m** (`act_near_m`, was 0.75, from the rover's middle). On 30 December a quarter of them were known only 5 cm before the bumper, with 1.2 it is 26 cm. It costs a few false ones: 50 marks instead of 42 in the recordings of 28 and 29 December. Not in the simulator.
+- **Big, deep craters:** rendered pictures through the real camera program, 50 drives each at 0.3 m/s. 35 to 50 cm wide and 20 to 40 cm deep: 90 % on the map 20 cm before the bumper, all of them at the bumper. 20 to 50 cm wide, usual depth: 64 and 80 %. Real deep ones were never tried: dig one.
+
+**Simulated on 12 arenas that were not used for tuning, 10 minutes each**, with the heading drift of 30 December (1.4 deg a minute) and boards measured in to 1.5 cm. "Before" is the program that was on the rover on 30 December, with its two boards:
+
+| | before, two boards | now, two boards | now, four boards |
+|---|---|---|---|
+| rounds in all | 53 | 56 | 55 |
+| touches of glass or rocks | 23 | 0 | 0 |
+| runs without a touch | 2 of 12 | 12 of 12 | 12 of 12 |
+| craters and low stones driven into | 20 | 7 | 10 |
+| sand off the middle of the berm, typical / 9 of 10 | 42 / 85 cm | 12 / 20 cm | 9 / 15 cm |
+
+The simulator does not know `act_near_m`, sand that gives way, or the distance sensors.
+
+## Changed on 30 December (simulated and replayed with that day's recordings, not driven yet)
+- **Dump (operator, 31 December):** the arm goes up while the bucket tips, every dump of an AUTO run 50 higher than the one before (2897, 2947 ... at most 3200): the berm grows. Then it drives away for 1.5 s at 180 us, still tipped, and only then the bucket goes back to idle: at 95 us it had stood still on sand and scraped the berm. The count begins again 3 s after AUTO is off; a radio gap of up to a minute does not reset it. That drive does not look at obstacles. Not driven yet.
+- **Sand is no wall any more while it stands at the start.** Standing still, the lidar met the sand 2.8 m ahead and the planner turned away from it: 40 deg at 16:53, 70 deg at 17:33. A lidar point now counts for the plan when it was seen from two places or from nearer than 1 m.
+- **Nothing behind the glass counts** (`fence`): people and things outside the arena are no hazards.
+- **Later rounds follow the way of the first one** where it is free (`first_way`). A crater it knows of still counts there.
+- **Shorter back-outs:** it tries 10, 20 and 35 cm first and backs out 50 cm (`back_out_m`, the same most as before) only where nothing shorter opens a way; before it was 20, 35, 50. And it stops 8 cm early because it rolls on. With that day's recordings the final program leaves out 5 of the 19 back-outs and asks for 18 cm on average in the other 14; on the day it asked for 25 and drove 30. At most 35 was tried too: at 16:53 it stood at the first crater and needed 50, with less it drives across. The moves of escape mode (25 to 60 cm, when it is stuck) are not changed.
+- **The dump point:** the front may come to 25 cm from the fence (`fence_stop_m`) where the bucket works; the way back to the start ends as far from the wall as before. It stops where the turn on the spot carries it on to the point: it turns round a point 12 cm behind the lidar.
+- **Each dig 50 cm from the pits before** (`dig_step_m`), standing on none of them, on the same side while there is room. Simulated, a pit is 50 cm from the nearest earlier one in the middle case and closer than 30 cm in one of six (before: half of them): it stops up to 25 cm short, and a degree of heading is 12 cm at 7 m. `dig_pick` now asks for 70 cm behind it (`dig_back_m`): it backs up 30 to 51 cm with the present steps. Once chosen, the place changes only for one that is clearly better, and never back to one it left: it jumped between two places 62 times in a run of 29 December. A single echo further than 1.2 m off no longer moves it.
+- **The emergency brake starts itself.** At 16:52 the program that starts it lost one answer and nothing drove.
+- **A turn it stopped for is made.** It stopped for a turn of 15 deg, a moment later the way was a degree less off, and it drove on: 40 of the 84 stops of the day (19 of 23 at 17:33). Each costs a stop, and in the simulator most escapes for "not moving" came right after one.
+- **The heading is corrected by the boards** (`board_fix`), slowly, between the rounds too: the gyro drifted 1.1 to 1.4 deg a minute at 17:33.
+- **Between two rounds it only crosses the start zone** (`start_cross_m`): the next round begins when the middle of the rover is 30 cm inside it, without a stop and without the turn to the start heading. It turns on the spot there: its real curves are 2 to 2.5 m wide (asked for 0.35 rad/s it turned 0.12 to 0.15 on sand), so a circle does not fit into 2 x 2 m. The first 2 m of the first round's way are left out then, they led it back to the start point. The rulebook (page 9) does not say that it has to come back to the start zone between two cycles: ask the judges.
+- **It dumps turned the way it goes next** (`dump_ahead`), whatever turn the route gives: the bucket's end over the same place, up to 12 deg beside that way, more only where there is no room. When no turn is free it dumps the way it stands; before, it turned all the same, into the glass if need be. The last dump step then drives 2 s forward without a look ahead (0 of 58 simulated dumps came to that).
+- **Beside the fence:** a turn at the dump is checked against the glass (20 cm behind the line), the boards and all it knows, not against the line: with the dump point nearer to the fence, 20 to 50 % of the simulated dumps were crooked by more than 15 deg because of that. And shut in between craters and the line it turns round when 5 cm to the glass are left; it went back and forth there, once for 7 minutes (simulated). The line itself is no longer remembered as a thing: it stayed at its old place when the boards moved the start.
+
+**Simulated on 12 arenas that were not used for tuning, 10 minutes each** (curves turn only 0.35 of what is asked, as measured on 30 December). "Before" is the program that is on the rover:
+
+| | like 30 December: before | now | random arenas: before | now |
+|---|---|---|---|---|
+| rounds a run | 4.3 | 4.8 | 4.7 | 4.5 |
+| one round, middle (slowest tenth) | 113 (155) s | 111 (129) s | 113 (146) s | 111 (133) s |
+| from the dump to the start zone, with the turn there | 13 s | 9 s | 13 s | 9 s |
+| touches of glass or rocks a run | 0.17 | 0 | 0.33 | 0.17 |
+| craters and low stones driven into a run | 0.5 | 0 | 0.83 | 0.33 |
+| sand off the middle of the berm: middle, worst tenth, worst | 61, 76, 126 cm | 20, 46, 50 cm | 55, 85, 131 cm | 21, 52, 84 cm |
+| driven backwards a run | 2.9 m | 1.3 m | 3.7 m | 1.8 m |
+| needless stops a minute | 1.2 | 0 | 0.7 | 0 |
+
+The number of rounds is the same within chance (54 and 56 in all): 4 s less in the start zone, but the ways to the new dig places are longer.
+
 ## Changed on 28 December
 - **Round after round** until CH6 leaves AUTO (`loop:=true`, see the sequence).
 - **The turn before the bucket works counts from the planned leg**, not from the way it came round an obstacle: in the simulator the dump places were 46 cm off before, 17 cm after.
-- **Its own pit and heap are no obstacle:** what the camera marks within 60 cm of where its bucket worked does not count. What the lidar sees there still does.
+- **Its own pit and heap are no obstacle:** what the camera marks within 60 cm of where its bucket worked does not count. What the lidar sees there still does. Since 31 December only inside the start and digging zones and within 60 cm of a dig or dump point of the route: it forgot real craters beside its pit and drove into them (96 simulated runs of 10 min: 59 instead of 77 craters, 432 instead of 434 rounds, no touch in either).
 
 - **Gaps:** any gap under 83 cm cost the planner five times the way, so it went round. Now the cost grows as the gap narrows.
 - **Putting a turn off:** "a bit further, then turn" won again and again, 3 m the wrong way in run 175202. The bonus for the heading it has now ends 1 m after a turn.

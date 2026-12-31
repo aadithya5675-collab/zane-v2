@@ -9,7 +9,6 @@ import numpy as np
 
 from zane_drive.goal import wrap
 
-
 def box(c, margin=0.0):
     """(least x, most x, least y, most y) of the arena, margin m inside its walls"""
     return margin - c['arena_back'], c['arena_long'] - c['arena_back'] - margin, c['arena_left'] - c['arena_wide'] + margin, c['arena_left'] - margin
@@ -30,26 +29,61 @@ def fence(edge, x, y, a):
     return np.where(d > 0, d, np.inf).min(0)
 
 
+def lines(edge, q, reach):
+    """The four lines of an edge() or a box() as far as reach m round the pose q (x, y, heading), as points in the rover frame."""
+    s = np.arange(-reach, reach, 0.04)
+    p = np.vstack([np.column_stack((np.full_like(s, x), q[1] + s)) for x in edge[:2]] + [np.column_stack((q[0] + s, np.full_like(s, y))) for y in edge[2:]]) - q[:2]
+    return p[np.hypot(*p.T) < reach] @ rot(q[2])
+
+
+def in_start(c, q, inset):
+    """Is q (x, y) this far inside the start zone, 2 x 2 m in the corner behind the start at its left?"""
+    x0, _, _, y1 = box(c)
+    return inset <= q[0] - x0 <= 2.0 - inset and inset <= y1 - q[1] <= 2.0 - inset
+
+
+def in_open(c, p):
+    """Which of p (N, 2) lie in the obstacle zone: between the start and construction zones, 2 m deep, and the excavation zone, the last 1.5 m"""
+    return (p[:, 0] > 2.0 - c['arena_back']) & (p[:, 0] < c['arena_long'] - c['arena_back'] - 1.5)
+
+
+def through_start(c, a, b, inset):
+    """The point this far inside the start zone by which the way from a to b is the shortest."""
+    x0, _, _, y1 = box(c)
+    x, y = np.meshgrid(x0 + np.linspace(inset, 2.0 - inset, 41), y1 - np.linspace(inset, 2.0 - inset, 41))
+    k = (np.hypot(x - a[0], y - a[1]) + np.hypot(x - b[0], y - b[1])).argmin()
+    return round(float(x.flat[k]), 2), round(float(y.flat[k]), 2)
+
+
 def places(c):
-    """The middles of the four boards: two on the wall behind the start, two on the wall at its left, each measured from the corner."""
+    """The middles of the boards and which way they run (rad): up to two along the wall behind the start, board_back_off in front of it, and up to two along the
+    wall at its left, each measured from the corner; 0 = there is none."""
     x, _, _, y = box(c)
-    return np.array([(x, y - c['board_back_1']), (x, y - c['board_back_2']), (x + c['board_left_1'], y), (x + c['board_left_2'], y)])
+    return np.array([(x + c['board_back_off'], y - c[k], math.pi / 2) for k in ('board_back_1', 'board_back_2') if c[k]]
+                    + [(x + c[k], y - c['board_left_off'], 0.0) for k in ('board_left_1', 'board_left_2') if c[k]]).reshape(-1, 3)
 
 
-def flat_things(p, gap=0.10):
-    """The middles of what is 12 to 35 cm wide in a scan (points in the order of the beams, rover frame, lidar near the origin). From end to end: that is right
-    for a flat board from every side."""
+def flat_things(p, gap=0.10, flat=0.03):
+    """What is 12 to 40 cm wide in a scan and flat (points in the order of the beams, rover frame, lidar near the origin): its middle, from end to end, that is
+    right for a flat board from every side, and which way it runs (rad)."""
     if len(p) < 3:
-        return np.zeros((0, 2))
+        return np.zeros((0, 3))
     r = np.hypot(*p.T)
     cut = np.flatnonzero(np.hypot(*(np.roll(p, -1, axis=0) - p).T) > gap + 0.02 * r)
     out = []
     for i, j in zip(np.roll(cut, 1) + 1, cut):
         i %= len(p)
-        n = (j - i) % len(p) + 1
-        if n >= 3 and 0.12 < math.dist(p[i], p[j]) < 0.35:
-            out.append((p[i] + p[j]) / 2)
-    return np.array(out).reshape(-1, 2)
+        q = p[np.arange(i, i + (j - i) % len(p) + 1) % len(p)]
+        if len(q) >= 3 and 0.12 < math.dist(q[0], q[-1]) < 0.40:
+            (x, y), across = np.linalg.svd(q - q.mean(0), full_matrices=False)[2]
+            if np.abs((q - q.mean(0)) @ across).max() < flat:
+                out.append((*(q[0] + q[-1]) / 2, math.atan2(y, x)))
+    return np.array(out).reshape(-1, 3)
+
+
+def alike(a, b):
+    """Do they run the same way, to 30 deg? The boards of 30 December did in 90 to 100 % of the scans up to 3.5 m away, everything else in 23 to 50 %."""
+    return np.abs((a - b + math.pi / 2) % math.pi - math.pi / 2) < math.radians(30)
 
 
 def rot(h):
@@ -63,59 +97,111 @@ def fit(a, b):
     return (*(b.mean(0) - rot(h) @ a.mean(0)), h)
 
 
-def locate(seen, boards, prior, gate=0.8, tol=0.10):
-    """The pose near prior on which most boards (two at least) fall on a thing seen, or None."""
+def locate(seen, boards, prior, turned, turn, gate, tol=0.10):
+    """The pose on which most boards (two at least) fall on a thing seen, and which boards those are; or None. Seen from prior, their middle is up to gate m off, and
+    they face up to turn rad another way than turned; but all four boards are never something else: up to 80 cm and 20 deg. People and tables behind the glass
+    stand like three of four now and then: 12 deg and 50 cm off (simulated 2026-12-30)."""
     best = None
     for i, j in permutations(range(len(seen)), 2):
         for a, b in combinations(range(len(boards)), 2):
-            if abs(math.dist(seen[i], seen[j]) - math.dist(boards[a], boards[b])) > tol:
+            if abs(math.dist(seen[i, :2], seen[j, :2]) - math.dist(boards[a, :2], boards[b, :2])) > tol:
                 continue
-            t = fit(seen[[i, j]], boards[[a, b]])
-            if math.dist(t[:2], prior[:2]) > gate or abs(wrap(t[2] - prior[2])) > math.radians(20):
+            t = fit(seen[[i, j], :2], boards[[a, b], :2])
+            if math.dist(t[:2], prior[:2]) > 1.0 or abs(wrap(t[2] - prior[2] + turned)) > math.radians(20):
                 continue
-            d = np.hypot(*((seen @ rot(t[2]).T + t[:2])[:, None] - boards[None]).transpose(2, 0, 1))
+            d = np.hypot(*((seen[:, :2] @ rot(t[2]).T + t[:2])[:, None] - boards[None, :, :2]).transpose(2, 0, 1))
+            d = np.where(alike(seen[:, None, 2] + t[2], boards[None, :, 2]), d, 9.0)
             k, ok = d.argmin(0), d.min(0) < tol
-            if ok.sum() < 2:
+            p, q = seen[k[ok], :2], boards[ok, :2]
+            shift = math.dist(rot(prior[2]) @ p.mean(0) + prior[:2], q.mean(0)) if len(p) else 9.0
+            if len(p) < 2 or len(p) < 4 and (abs(wrap(t[2] - prior[2] + turned)) > turn or shift > gate):
                 continue
-            t = fit(seen[k[ok]], boards[ok])
-            e = float(np.sqrt(np.mean(np.sum((seen[k[ok]] @ rot(t[2]).T + t[:2] - boards[ok]) ** 2, 1))))
+            t = fit(p, q)
+            e = float(np.mean(np.sum((p @ rot(t[2]).T + t[:2] - q) ** 2, 1))) / 0.03 ** 2 + (3 * shift / gate) ** 2
             if best is None or (ok.sum(), -e) > best[0]:
-                best = (ok.sum(), -e), t
+                best = (ok.sum(), -e), (*t, ok)
     return None if best is None else best[1]
 
 
 class Boards:
-    """Where the start is in the odometry frame, corrected by the boards: the middle of the looks of 2.5 s, 8 of them at least, every 0.5 s."""
+    """Where the start is in the odometry frame, corrected by the boards. Its place: the middle of the looks of 2.5 s, 6 of them at least that agree, every 0.5 s.
+    Which way it faces: a Kalman filter of that, of how fast it turns (the gyro's drift, 1.1 to 1.4 deg a minute on 30 December) and of how far the boards stand
+    turned from where they were measured: every look counts by how well it can know."""
     def __init__(self, cfg):
         self.at, self.looks, self.last, self.known = places(cfg), deque(maxlen=40), -9.0, False
+        self.x, self.P, self.then, self.was = None, None, 0.0, (-9.0, 0.0)          # the filter and until when it is; when and which way the rover faced at the last look
+        self.odd = []                                             # when all four boards said it is quite somewhere else: how far off, rad and m
+        self.v = 0.1 ** 2                                         # how far off the place can be (variance, m2): it is put down to 10 cm
+
+    def drifted(self, now, start, odo):
+        """The start turned round the rover to where it faces now: the rover's place stays, and the way it faces is right between two looks at the boards too.
+        Without it 4 deg were off at the dig, and the glass is 20 cm behind the fence (simulated 2026-12-30)."""
+        if self.x is None:                                        # how straight it is put down, how fast it drifts, how straight the boards stand: two, 70 cm
+            self.x, self.then = np.array((start[2], 0.0, 0.0)), now              # apart and measured to 2 cm, are good to 2.5 deg
+            self.P = np.diag(np.radians((5.0, 1.5 / 60, 0.8) if len(self.at) > 2 else (2.0, 1.5 / 60, 2.5)) ** 2)
+        dt, self.then = max(now - self.then, 0.0), now
+        F = np.array(((1.0, dt, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)))
+        self.x, self.P = F @ self.x, F @ self.P @ F.T + np.diag(np.radians((0.1, 0.35 / 60, 0.0)) ** 2) * dt / 60          # the drift itself changes slowly
+        self.v += 0.02 ** 2 * dt                                  # 22 cm in a round of 2 minutes
+        a = wrap(self.x[0] - start[2])
+        return (*(np.array(odo[:2]) + rot(a) @ (np.array(start[:2]) - odo[:2])), wrap(start[2] + a))
+
+    def _learn(self, e, noise, H):
+        K = self.P @ H / noise
+        self.x, self.P = self.x + K * e, self.P - np.outer(K, H @ self.P)
 
     def look(self, now, start, odo, p):
         """start, odo: poses in the odometry frame, p: the scan's points in the rover's. -> the new start or None"""
+        start = self.drifted(now, start, odo)
         me = (*(rot(-start[2]) @ (np.array(odo[:2]) - start[:2])), wrap(odo[2] - start[2]))
-        far = np.hypot(*(self.at - me[:2]).T).mean()
-        seen = flat_things(p)
-        seen = seen[np.hypot(*seen.T) < far + 1.8]
-        if far > 3.5 and not self.known:                          # never recognised from near (sun, or not put up): what is out there is a rock
-            return None
-        if far > 3.5:                                             # from far off they only say where it is, the gyro says which way it faces
-            d = seen @ rot(me[2]).T + me[:2] - self.at[:, None]              # boards x things x 2
-            k = np.hypot(d[..., 0], d[..., 1])
-            ok = k.min(1, initial=9.0) < 0.6
-            if not ok.any():
+        far = np.hypot(*(self.at[:, :2] - me[:2]).T).mean()
+        turning, self.was = abs(wrap(odo[2] - self.was[1])) / max(now - self.was[0], 0.01), (now, odo[2])
+        if far > 4.5 or far > 3.5 and not self.known:             # from further off they are not seen (17:33 on 30 December: 1 to 3 % of the scans); never recognised
+            return None                                           # from near (sun, or not put up): what is out there is a rock
+        seen, turns = flat_things(p), False
+        seen = seen[np.hypot(*seen[:, :2].T) < far + 1.8]
+        gate = min(3 * math.sqrt(self.v + 0.05 ** 2), 0.8)
+        if far > 3.5:                                             # from far off they only say where it is
+            d = seen[:, :2] @ rot(me[2]).T + me[:2] - self.at[:, None, :2]              # boards x things x 2
+            near, same = np.argwhere((np.hypot(d[..., 0], d[..., 1]) < min(gate, 0.6)) & alike(seen[:, 2] + me[2], self.at[:, None, 2])), {}
+            for i, j in near:                                     # both of two, three of four, and off by the same, or it is a rock
+                same = max(same, {a: d[a, b] for a, b in near if np.abs(d[a, b] - d[i, j]).max() < 0.15}, key=len)
+            if len(same) < min(len(self.at), 3):
                 return None
-            pose = (*(np.array(me[:2]) - d[ok, k[ok].argmin(1)].mean(0)), me[2])
+            place = np.array(me[:2]) - np.mean(list(same.values()), 0)
         else:
-            pose = locate(seen, self.at, me)
-            if pose is None:
+            H = np.array((1.0, 0.0, 1.0))
+            found = locate(seen, self.at, me, self.x[2], 3 * math.sqrt(H @ self.P @ H) + math.radians(4), gate)
+            if found is None:
                 return None
-        a = wrap(odo[2] - pose[2])
-        self.looks.append((now, *(np.array(odo[:2]) - rot(a) @ np.array(pose[:2])), a, *odo[:2]))
+            *place, h, ok = found
+            boards = self.at[ok, :2]
+            m = boards.mean(0)
+            # two of four, perhaps one of them a leg, do not say which way it faces; nor do two from near
+            turns = turning < math.radians(5) and (len(boards) > 2 or len(self.at) < 3 and far > 1.6)
+            e = wrap(odo[2] - h - H @ self.x)
+            noise = H @ self.P @ H + 3 * 0.02 ** 2 / ((boards - m) ** 2).sum()             # each middle to 2 cm; and looks one after the other are off by the same
+            off = rot(wrap(me[2] - h)) @ (m - place) + me[:2] - m
+            if turns and e * e > 9 * noise or len(boards) == 4 and (e * e > 9 * noise or np.hypot(*off) > gate):
+                self.odd = [v for v in self.odd if now - v[0] < 5.0] + [(now, 5 * e, *off)] * (len(boards) == 4)
+                if len(self.odd) < 3 or np.ptp(self.odd, 0)[1:].max() > 0.3:          # one of them was something else
+                    return None
+                self.P[0, 0] += e * e                             # four of them, three times: the gyro has jumped, or the wheels have slipped far
+                self._learn(e, noise + e * e, H)
+                self.v = 0.4 ** 2
+                self.looks.clear()
+                self.odd, turns = [], False
+            place = m + rot(wrap(odo[2] - self.x[0]) - h) @ (np.array(place) - m)          # seen facing the way the filter says: the place turns round their middle
+        self.looks.append((now, *place, *odo[:2]))
         c = np.array([v for v in self.looks if now - v[0] < 2.5])
-        if len(c) < 8 or now - self.last < 0.5:
+        c = c[:, 3:] - c[:, 1:3] @ rot(self.x[0]).T
+        off = np.hypot(*(c - np.median(c, 0)).T)
+        if len(c) < 6 or np.mean(off < 0.15) < 0.6:               # they do not agree: people, not boards
             return None
-        self.last = now
-        self.known |= far <= 3.5
-        a = c[-1, 3] + float(np.median([wrap(v - c[-1, 3]) for v in c[:, 3]]))
-        # each look's own angle and place belong together: its place again with the middle angle
-        here = [np.array(v[4:]) - rot(a) @ rot(-v[3]) @ (v[4:] - v[1:3]) for v in c]
-        return (*np.median(here, 0), wrap(a))
+        if turns and off[-1] < 0.15:
+            self._learn(e, noise, H)
+        if now - self.last < 0.5:
+            return None
+        self.last, self.v = now, 1 / (1 / self.v + 1 / 0.15 ** 2)          # step by step: the first could have been something else
+        self.known |= bool(far <= 3.5)
+        return (*np.median(c, 0), wrap(self.x[0]))

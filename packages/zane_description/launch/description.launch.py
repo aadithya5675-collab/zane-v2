@@ -15,6 +15,6 @@ def generate_launch_description():
         cmd += [f' {a}:=', LaunchConfiguration(a)]
     return LaunchDescription(
         [DeclareLaunchArgument(a, default_value=defaults[a]) for a in args] + [
-            Node(package='robot_state_publisher', executable='robot_state_publisher',
+            Node(package='robot_state_publisher', executable='robot_state_publisher', respawn=True, respawn_delay=1.0,
                  parameters=[{'robot_description': ParameterValue(Command(cmd), value_type=str)}]),
         ])

@@ -22,7 +22,7 @@ assert D.read_yaml(text, 'camera_hazards') == {'map_ttl': (60.0, '')} and D.read
 # only what cannot be understood is refused; any number goes, what looks odd is named (operator 2026-12-29: full freedom)
 for changed in ({'fa.min_us': '180'}, {'fa.min_us': None}, {'fa.min_us': 1e9}, {'fa.nonsense': 1}, {'fa.escape': 1}):
     assert D.check(data, changed)[0], changed
-for changed in ({'fa.min_us': 20}, {'fa.goal_tol': -5}, {'fa.wm_keep_s': 0.5}, {'fa.stuck_steps': 2.5}):
+for changed in ({'fa.min_us': 20}, {'fa.dump_behind_m': -5}, {'fa.fence_m': 9}, {'stm.pivot_us': 170.5}):
     assert not D.check(data, changed)[0] and D.check(data, changed)[1], changed
 for spoil, odd in ((dict(tilt=300), 1), (dict(tilt=-800), 1), (dict(lift=-40000), 1), (dict(lift=8200.5), 1), (dict(drive=400), 1), (dict(drive=-900), 1), (dict(s=300), 0), (dict(s=0), 0), (dict(s=-2), 0), (dict(drive=-120.5), 0), (dict(shake=-4, hz=2), 0)):
     d = copy()
@@ -53,8 +53,8 @@ assert 'ESC_MAX 300 ' in D.header(data) and 'ESC_MAX 420 ' in D.header(data, {'s
 assert D.way({'points': [dict(x=0.00001, y=-20.5, do='turn', turn=0), dict(x=-1234567.25, y=-0.00001, do='dig', turn=-450)]}) == '0,-20.5;-1234567.25,0,E-450'
 # what the run gets: the lidar's place and the distance sensors only when they are set
 d = copy()
-d['set'] |= {'arg.lidar_yaw': -1.5, 'arg.lidar_x': 0.02, 'arg.tof': True}
-assert D.test_args(d)[3:] == ['lidar_yaw:=-1.5', 'lidar_x:=0.02', 'tof:=true'] and D.test_args(data)[3:] == []
+d['set'] |= {'arg.lidar_yaw': -1.5, 'arg.lidar_x': 0.02, 'arg.luna': True}
+assert D.test_args(d)[3:] == ['lidar_yaw:=-1.5', 'lidar_x:=0.02', 'luna:=true'] and D.test_args(data)[3:] == []
 assert any('camera on' in t for t in D.check(d | {'run': d['run'] | {'see': 'lidar'}}, {})[1]) and not D.check(d, {})[1]
 
 # the steps as the STM32 makes them: an automatic one lasts as long as the slower of the two moves
@@ -69,15 +69,19 @@ with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / p).write_text(D.on_disk(p), encoding='utf-8')
     D.ROOT = Path(tmp)
     d = copy()
-    D.store(d, {'stm.max_drive_us': -20, 'fa.goal_tol': -5, 'cm.time_before_collision': -1, 'cam.tof_drop_cm': 9, 'fa.bucket_wait_s': 130.0, 'arg.luna': True, 'fw.JUMP': 350})
+    D.store(d, {'stm.max_drive_us': -20, 'fa.goal_tol': -5, 'cm.time_before_collision': -1, 'cam.luna_deep_cm': 9, 'cam.luna_act': True, 'fa.bucket_wait_s': 130.0, 'arg.luna': True, 'fw.JUMP': 350})
     v = D.values(d, D.on_disk)
     changed = {p: [y for x, y in zip(t.splitlines(), D.on_disk(p).splitlines()) if x != y] for p, t in text.items()}
     D.ROOT = root
-assert [v[k][0] for k in ('stm.max_drive_us', 'fa.goal_tol', 'cm.time_before_collision', 'cam.tof_drop_cm', 'fa.bucket_wait_s', 'arg.luna', 'fw.JUMP')] == [-20, -5.0, -1.0, 9.0, 130.0, True, 350]
+assert [v[k][0] for k in ('stm.max_drive_us', 'fa.goal_tol', 'cm.time_before_collision', 'cam.luna_deep_cm', 'fa.bucket_wait_s', 'arg.luna', 'fw.JUMP')] == [-20, -5.0, -1.0, 9.0, 130.0, True, 350]
 assert [len(changed[p]) for p in (D.STM, D.BRAKE)] == [1, 1], changed
-# every value of the page has a name, a place and a value; every group is there
-shown = D.listed(data)
-assert {k for _, k, *_ in D.described()} <= {q['id'] for q in shown} and not [q for q in shown if 'tilt_zero' in q['id'] or 'level' in q['id'] or 'bucket_wait' in q['id']]
+# every value and switch of the page belongs to something the program reads, has a name, and stands on the page once
+now, shown = D.values(data, D.on_disk), D.listed(data)
+ids = [q['id'] for q in shown]
+assert len(ids) == len(set(ids)) == len(D.described()) + len(D.logic()) and set(ids) <= set(now) and all(q['name'] and q['group'] for q in shown)
+assert all(q['off'] and (q['on'] is None) == isinstance(now[q['id']][0], bool) for q in D.logic())
+assert D.test_args(data)[1:] == [D.way(data['run']), 'loop:=true'] and 'luna:=true' in D.test_args(copy(set=data['set'] | {'arg.luna': True}))
+assert D.checked({'data': data, 'changed': {'arg.luna': True}})['words'] == ['TF-Luna: read and recorded: False → True']
 
 # live: damaged lines are dropped, the lift is the encoder's value, whole turns added; degrees of the program before are not taken for it
 sent = lambda body: f"#{body}*{__import__('functools').reduce(lambda x, c: x ^ c, body.encode(), 0):02X}"
@@ -104,6 +108,13 @@ assert '#define LIFT_TOP (3000)' in d and '#define LIFT_LOW (50)' in d and 'IDLE
 D.follow = lambda ip: None
 r = D.live({'data': data, 'n': 2})
 assert r['ch'] == [] and r['lines'] == []                                                                    # another address: nothing of the old one
+# the data logger's lines: on the page without the STM32 too, gone 3 s after the last one, and they do not count as the STM32's
+D.NOW['thread'] = D.threading.current_thread()                                                                  # one that goes on
+D.heard(sent('V,volts=12.31,amps=0.85,watts=10.5,wh=3.210,mah=260.0,run_s=75,shunt=R010'))
+r = D.live({'data': data})
+assert r['battery']['volts'] == '12.31' and r['battery']['wh'] == '3.210' and r['age'] is None and r['s'] == {}, r
+D.NOW['volts_at'] -= 4
+assert D.live({'data': data})['battery'] is None
 D.pi = lambda *a, **k: (0, 'side: nearest flat wall: normal at 113.4 deg in lidar frame, 0.312 m from lidar, rms 0.0031 m, 81 points\r\n')
 assert D.wall({'data': data, 'changed': {}, 'face': 'front'}) == {'face': 'front', 'yaw': -113.4, 'far': 0.312, 'off': round(D.values(data, D.on_disk)['fa.front_x'][0] - 0.312, 3), 'points': 81}
 assert D.wall({'data': data, 'changed': {}, 'face': 'back'})['yaw'] == 66.6
@@ -118,6 +129,17 @@ for out, code in ((None, 0), ('bad AUTO is on: switch it off first.', 1), ('Trac
         raise AssertionError('must stop')
     except D.Stop as e:
         assert ('older program' if out is None else 'does not answer' if code == 255 else out.removeprefix('bad ').splitlines()[-1]) in str(e), e
+D.log = lambda *a: None
+# power off: said only when the Pi took it
+for out, code, says in (('sent 0', 0, 'switches off'), ('sent 0', 255, 'switches off'), ('', 255, 'does not answer'), ('sudo: a password is required\nsent 1', 0, 'password')):
+    D.pi = lambda *a, **k: (code, out)
+    try:
+        got = D.power_off({'data': data})['ok']
+    except D.Stop as e:
+        got = str(e)
+    assert says in got, got
+# the dump moves the tilt alone: the lift stays where it stands while driving (operator 2026-12-30)
+assert {D.aim(data, s, 'lift') for s in D.used(data, 'dump')} == {data['poses'][0]['lift']}
 D.JOB.update(running=True, what='Set values')
 assert D.live({'data': data})['note'] and D.NOW['ip'] == ''                                                  # it lets go of the STM32's port
 D.JOB.update(running=False, what='')
@@ -125,7 +147,6 @@ for script in (D.LIVE, D.GYRO, D.SENSORS, D.LISTEN):
     compile(script, 'on the Pi', 'exec')
 # reports: from before the issues were looked for, too
 assert D.found({'bad': ['x'], 'odd': ['y']}) == [dict(level='bad', t=None, what='x', why='', do=''), dict(level='look', t=None, what='y', why='', do='')] and D.found({'broken': 'z'})[0]['what'] == 'z' and D.found({'issues': [1]}) == [1]
-D.log = lambda *a: None
 # what goes to the rover: its whole program, new files included
 assert {'packages/zane_drive/zane_drive/arena.py', D.LAUNCH, D.ARENA, 'bench/arena_test.sh', 'bench/stm_flash.py'} <= set(D.program()) and not [p for p in D.program() if p.startswith(('bags', 'train'))]
 # a changed STM32 program needs flashing, a changed note does not
