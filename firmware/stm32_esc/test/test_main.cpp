@@ -69,7 +69,7 @@ int main() {
     assert(k >= 45 && k <= 51 && near(atof(last("T,").c_str() + last("T,").find(',', 3) + 1), field("nose") * 17.45, 2)); }
   c[12] = 1777; run(300); assert(last("R,").find(",1777,") != std::string::npos); c[12] = 1500;
 
-  // by hand: the tilt's own range, the turned lift stick, only after it has been in the middle
+  // by hand: the tilt's own range, the turned lift stick, only after it has been moved
   c[CH_MODE] = 1500; c[CH_TILT] = 1250; c[CH_LIFT] = 1000; run(300);
   assert(mode == 'M' && out_tilt == 2000 && lift_sig == 1500);
   const int UP = LIFT_DIR > 0 ? 1000 : 2000;
@@ -146,12 +146,26 @@ int main() {
     double hi = -1e9, lo = 1e9; c[CH_LIFT] = to; for (int k = 0; k < 20000; k++) { run(1); hi = fmax(hi, board.lift); lo = fmin(lo, board.lift); }
     assert(hi < LIFT_TOP + 30 && lo > LIFT_LOW - 75 && near(board.lift, to == UP ? LIFT_TOP : LIFT_LOW, 40) && lift_sig == 1500); }
   c[CH_LIFT] = UP; run(200); board.enc_there = false; run(400); assert(lift_sig == 1500); board.enc_there = true; run(300); assert(lift_sig != 1500); c[CH_LIFT] = 1500; run(1000);
-  LIFT_FREE = true; c[CH_LIFT] = UP; run(4000); assert(board.lift > LIFT_TOP + 500 && lift_sig == 1500 + 250 * LIFT_DIR); LIFT_FREE = false; run(50); assert(lift_sig == 1500); c[CH_LIFT] = 1500; run(1000);
+  LIFT_FREE = true; c[CH_LIFT] = UP; run(4000); assert(board.lift > LIFT_TOP + 500 && lift_sig == 1500 + 250 * LIFT_DIR); c[CH_LIFT] = 1500; run(1000);
+  { double at = board.lift; run(2000); assert(near(board.lift, at, 2) && lift_sig == 1500); LIFT_FREE = false; }                // no ends: the middle is stop, as before
+  // with ends the stick's place is the lift's place, also with a weight on it; never faster than half
+  const double MID = (LIFT_TOP + LIFT_LOW) / 2.0, HALF = (LIFT_TOP - LIFT_LOW) / 2.0;
+  board.lift = MID; lift_ctl = Lift(); lift_ctl.jump = LIFT_JUMP; held = 0; c[CH_LIFT] = 1500; run(300);
+  for (double w : {0., 0.03}) { sag = w; for (double part : {1., 0., -1., 0.5, -0.5, 0.}) {
+    c[CH_LIFT] = 1500 + (int)(part * (UP - 1500)); for (int k = 0; k < 4000; k++) { run(1); assert(abs(lift_sig - 1500) <= 250); }
+    assert(near(board.lift, MID + part * HALF, 30) && board.lift < LIFT_TOP + 30 && board.lift > LIFT_LOW - 30); double at = board.lift; run(3000); assert(near(board.lift, at, 45)); } }
+  sag = 0;
+  // MANUAL begins with the stick down: nothing moves until the stick does; AUTO takes the lift over where it is
+  for (char from : {'O', 'A'}) { c[CH_LIFT] = 1500; run(3000); double at = board.lift; c[CH_MODE] = from == 'O' ? 1000 : 2000; run(300); assert(mode == from); c[CH_LIFT] = 3000 - UP; run(300);
+    c[CH_MODE] = 1500; run(3000); assert(mode == 'M' && near(board.lift, at, 25)); c[CH_LIFT] += UP > 1500 ? 100 : -100; run(4000); assert(near(board.lift, LIFT_LOW + 0.2 * HALF, 30)); }
+  // the encoder is wrong for longer than 1 s: it stands, and follows the stick again once that is moved
+  c[CH_LIFT] = 1500; run(3000); board.lift += 700; { double at = board.lift; run(4000); assert(near(board.lift, at, 30)); c[CH_LIFT] = UP; run(4000); assert(near(board.lift, LIFT_TOP, 30)); }
+  c[CH_LIFT] = 1500; run(3000);
   for (double at : {(double)LIFT_LOW, (double)LIFT_TOP, 0.}) { board.lift = at; lift_ctl = Lift(); lift_ctl.jump = LIFT_JUMP; held = 0; run(100); assert(near(lift_ctl.pos, at, 2)); }
   board.lift = IDLE_LIFT; lift_ctl = Lift(); lift_ctl.jump = LIFT_JUMP; held = 0; run(100);
 
-  // the weight pulls: the encoder holds the lift where the stick left it, and in AUTO without a goal; not in OFF
-  board.lift = LIFT_LOW + 600; run(1500); sag = 0.06; c[CH_LIFT] = UP; run(400); c[CH_LIFT] = 1500; run(400);
+  // the weight pulls: the encoder holds the lift where the stick says, and in AUTO without a goal; not in OFF
+  board.lift = LIFT_LOW + 600; run(1500); sag = 0.06; c[CH_LIFT] = UP; run(400); c[CH_LIFT] = 1500; run(3000);
   { double at = board.lift; run(10000); assert(mode == 'M' && near(board.lift, at, 60));
     c[CH_MODE] = 2000; run(300, "V,59,0,0"); at = board.lift; run(10000, "V,60,0,0"); assert(mode == 'A' && near(board.lift, at, 60));
     c[CH_MODE] = 1000; run(1000); assert(mode == 'O' && !lift_sig && !out_lift && board.lift < at - 30); }

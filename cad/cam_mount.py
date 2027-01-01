@@ -3,7 +3,7 @@ Run through cad/tools/fscript.py. Makes a new document each time, saves nothing 
 Rover axes (mm): x left, -y forward, z up, 0 = middle of the deck, underside; ground at z -187. Tray axes: x as the rover, y up, z = where the camera looks."""
 import json, math, os
 import adsk.core as C, adsk.fusion as F
-OUT = 'C:/Users/Aadithya/Desktop/zane_v1/zane-v2/cad/'
+OUT = os.path.expanduser('~/Desktop/zane_v1/zane-v2/cad/')       # Fusion runs it: no __file__ there
 TILT = 10.0                                                # deg nose down
 LENS = (0.0, -222.5, 38.0)                                 # middle of the lens: 22.5 cm above the ground, low for the lidar (operator 2026-12-28)
 LENS_T = (1.0, -1.8, 11.0)                                 # the same point in the tray's axes

@@ -8,7 +8,7 @@
 #include <deque>
 #include <string>
 #define F(x) x
-enum { LOW = 0, HIGH = 1, INPUT_PULLUP = 2, A4 = 18, A5 = 19, HEX = 16, U8G2_R0 = 0, U8X8_PIN_NONE = 255, u8g2_font_6x10_tr = 0, u8g2_font_9x15B_tr = 0 };
+enum { LOW = 0, HIGH = 1, INPUT_PULLUP = 2, A4 = 18, A5 = 19, HEX = 16, U8G2_R0 = 0, U8X8_PIN_NONE = 255, u8g2_font_6x10_tr, u8g2_font_helvB10_tr, u8g2_font_helvR08_tr, u8g2_font_logisoso26_tn = 0, u8g2_font_9x15B_tr = 0 };
 struct Board { unsigned long ms = 0; bool ina = true, button = false; double volts = 12.0, mv = 0.0; uint8_t eeprom[2] = {255, 255}; std::string screen; };
 inline Board board;
 inline int TWCR;
@@ -42,6 +42,6 @@ inline TwoWire Wire;
 struct { uint8_t read(int i) { return board.eeprom[i]; } void update(int i, uint8_t v) { board.eeprom[i] = v; } } inline EEPROM;
 struct U8G2_SSD1306_128X64_NONAME_1_HW_I2C {
   U8G2_SSD1306_128X64_NONAME_1_HW_I2C(int, int) {}
-  void setI2CAddress(int) {} void begin() {} void firstPage() { board.screen = ""; } bool nextPage() { return false; } void setFont(int) {} void drawHLine(int, int, int) {}
+  void setI2CAddress(int) {} void begin() {} void firstPage() { board.screen = ""; } bool nextPage() { return false; } void setFont(int) {} void drawHLine(int, int, int) {} int getStrWidth(const char *s) { return 6 * (int)strlen(s); }
   void drawStr(int, int, const char *s) { board.screen += s; board.screen += '\n'; }
 };

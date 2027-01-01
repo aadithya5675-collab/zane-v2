@@ -5,8 +5,7 @@ T=${1:-60}
 sudo -n systemctl stop zane-run
 source /opt/ros/jazzy/setup.bash; source ~/zane-v2/install/setup.bash
 echo "motors OFF, camera on for $T s ..."
-timeout -s INT "$T" ros2 launch zane_bringup run.launch.py motors:=false nav:=false explore:=false simple:=true stm:=true \
-  camera:=true > /tmp/cam_check.log 2>&1
+timeout -s INT "$T" ros2 launch zane_bringup run.launch.py motors:=false camera:=true > /tmp/cam_check.log 2>&1
 python3 ~/zane-v2/bench/cam_summary.py
 grep -a "camera stream ended\|worker" /tmp/cam_check.log | tail -2
 vcgencmd get_throttled

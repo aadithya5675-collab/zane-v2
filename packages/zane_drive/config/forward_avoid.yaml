@@ -4,7 +4,7 @@
 forward_avoid:
   ros__parameters:
     forward_speed: 0.15     # m/s command = max_wheel_speed_mps -> full max_offset_us (1322 us since 2026-12-17)
-    turn_rate: 0.6          # sign only: esc_driver turns on the spot at pivot_offset_us
+    turn_rate: 0.6          # sign only: it turns on the spot at pivot_offset_us
     half_width: 0.24        # rover half width (4-face wall test 2026-12-19: 0.234; was 0.23 from the STL)
     side_margin: 0.0        # 0 (operator 2026-12-19): the 5 cm band each side made a wall 5 cm off the side 'block ahead' (run 00:16)
     front_x: 0.32           # front tyres ahead of base_link (design of 2026-12-28: 0.317; the rebuilt rover is not measured yet)
@@ -20,7 +20,6 @@ forward_avoid:
     max_turn_deg: 120.0     # look for a gap up to this far each way
     max_range: 3.0
     # Variable speed (operator 2026-12-17, zane_drive/speed_plan.py). Offsets in us, 178 = today's cruise.
-    # With drive:=gpio (esc_driver) anything above 178 us is clipped there (its max_offset_us); drive:=stm uses it all.
     variable_speed: true      # on again 2026-12-19 (operator: planned); off = the fixed 178 us run of 2026-12-17
     speed_file: ~/.zane/last_speed.json   # free-running speed saved here; the next run starts from it
     start_us: 178.0           # first run, when no file yet
@@ -44,7 +43,7 @@ forward_avoid:
     arc_check: false          # NOT READ by the node (found 2026-12-23): the check of the curve has been on in every run since
     arc_horizon_s: 1.5        # steer-zone curve simulated this far ahead with the real outline (item E)
     arc_dt: 0.05
-    age_correct: false        # OFF 2026-12-19: STM32 yaw read 2x the real rotation (bag 23:18), see PI_SETUP_LOG 36
+    age_correct: false        # OFF 2026-12-19: STM32 yaw read 2x the real rotation (bag 23:18)
     memory: false             # OFF 2026-12-19: moved with the 2x STM32 yaw it smeared obstacles round the rover -> spins
     memory_age_s: 1.5
     memory_range: 1.2         # m: only points this close are remembered
@@ -112,7 +111,7 @@ forward_avoid:
     blend_done_deg: 8.0
     brake_decel: 0.45         # braking curve to a stop waypoint: v = sqrt(2 a (d - v latency)), at least min_us
     brake_latency: 0.12
-    # snap to the start scan on the final leg (research item 4): run.launch.py snap:=true. Arena walls may not be used
+    # snap to the start scan on the final leg (research item 4), off. Arena walls may not be used
     # for localization: only where nothing but interior obstacles is within snap_range of the start
     snap: false
     snap_range: 3.0
@@ -124,7 +123,7 @@ forward_avoid:
     # remembered obstacles (operator 2026-12-20, zane_drive/world_memory.py; run 02:12 hit a low object the lidar lost
     # for the last 1.5 m): static things kept in place by yalio's pose and added to the avoidance points. People moving
     # about are not kept: only cells seen still for wm_confirm_s; forgotten when seen clearly past from as far as before
-    world_memory: false       # off by default; run.launch.py memory:=true turns it on
+    world_memory: false       # off by default; forward_avoid_arena.yaml turns it on
     # camera hazards (plan 2026-12-22): run.launch.py camera:=true runs camera_hazards and sets use_camera
     use_camera: false
     camera_max_speed: 0.25    # real m/s while the camera is on: ~1 Hz depth, hazards seen ~1.2-1.5 m ahead (GPT 0.10 / agy 0.40;

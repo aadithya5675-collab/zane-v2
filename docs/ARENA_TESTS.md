@@ -48,7 +48,7 @@ Set values also copies the program itself, so the rover always runs what is on t
 
 ## Before the first drive
 
-1. **Install** (laptop, Pi on): `bash train/out/install/deploy_arena.sh <pi ip>`. It stops the rover program and does not start it again. It sets test 0.
+1. **Install** (laptop, Pi on): **Set values** in the dashboard. It copies the program and the settings, and drives nothing.
 2. **Lift position, at every start of the STM32.** Transmitter off, then:
 
        sudo systemctl stop zane-run
@@ -57,7 +57,7 @@ Set values also copies the program itself, so the rover always runs what is on t
    The travel fits into one turn (4096 counts of the encoder). The value it prints must fit the poses in `bench/dashboard.json`. If it does not, leave the transmitter off: driving the lift would run it past its end.
    **The rope slipped or the number is wrong:** untick "CH3 stops at the ends", Set values, bring the arms to dig start, press "The arm is at dig start", Set values.
    **New pulley:** bring the arms to every pose in MANUAL and press Take there in the dashboard, all of them without a reset in between, then Set values: it builds and flashes.
-   **In MANUAL too the lift stops at its ends** (`lift_min`, `lift_max` in bench/dashboard.json) (CH3 up = arms up, middle = stop, CH3 down = arms down; tilt on CH5). Between the ends the number is the same after every start.
+   **In MANUAL too the lift stops at its ends** (`lift_min`, `lift_max` in bench/dashboard.json) (CH3 sets the place: up = top, middle = half way, down = bottom; tilt on CH5. Nothing moves until CH3 is moved). Between the ends the number is the same after every start.
    **Before AUTO put the bucket into the carrying pose.** AUTO holds tilt and lift where MANUAL left them until the first dig.
 3. **Lidar check in the sun** (one minute, motors off):
 
@@ -81,7 +81,7 @@ Set values also copies the program itself, so the rover always runs what is on t
    If bare sand shows holes, leave test 5 out.
 8. **Processor check** after the first run with the camera: `vcgencmd get_throttled` must say `0x0`. Tests 3 to 5 measure the way with the camera too (fusion), and that has never run on the Pi. If it says something else, add `fusion:=false` after the way.
 
-What can be added after the way: `fusion:=`, `craters:=`, `lidar_mode:=`, `escape:=`. Power, camera speed and memory (`min_us:=`, `camera_speed:=`, `memory:=`) do nothing in these tests: they come from `packages/zane_drive/config/forward_avoid_arena.yaml`.
+What can be added after the way: `fusion:=`, `craters:=`, `lidar_mode:=`. Power, camera speed and memory come from `packages/zane_drive/config/forward_avoid_arena.yaml`.
 
 **These tests are set for sand.** On a hard floor the rover is much faster (at least 180 us, about 0.4 m/s) and pushes harder when it thinks it is stuck.
 
@@ -219,7 +219,7 @@ The new way, 10 minutes, 9 x 5 m as in the new rulebook, **walls the lidar can s
 
 - **The dump point is where the sand lands**, not where the rover stands: `dump_behind_m` (0.55 m) behind the lidar. Measure one real heap and set it. It drives up to 25 cm before a dump to bring the heap on to the point, and may dump up to 25 deg turned.
 - **A crater stays on the map for the whole run** (`keep_craters`), its own tracks are no exception any more. A wheel that drops into one (tilt of `felt_deg` 12 deg or more in the obstacle zone, by the gyro board) puts it on the map too.
-- **Speed: unchanged** (`camera_max_speed` 0.355). Simulated, 12 runs of 10 minutes: at 0.42 everywhere 61 instead of 53 rounds, but 25 instead of 14 craters and low stones driven into. Faster only where it had been before: 53 rounds too, so that rule is not in the program.
+- **Speed: unchanged** (`camera_max_speed` 0.355). Simulated, 12 runs of 10 minutes: at 0.42 everywhere 61 instead of 53 rounds, but 25 instead of 14 craters and low stones driven into. Faster only from round 2 on its own clear track of round 1 (`known_speed`, switch on the page Logic, off; 2027-01-01): 32 runs of 10 minutes for each speed, 119 rounds at 0.355, 118 at 0.415, 129 at 0.453; craters 57, 85, 61; touches 132, 207, 101. 0.415 being the worst shows how much is chance. Only about 11 % of the later rounds qualify. Not driven yet.
 - **The distance sensors** (`tof`, `luna`): how deep the spot lies under the sand at the wheels, with the tilt of the gyro board taken off. A crater is a hole of `beam_hole_cm` under one beam, or a dip of `beam_dip_cm` where the camera sees a small dip too. Only one ToF sees it: it is put on that side, a small turn is enough; both: in the middle. With `beam_act` off they are only recorded, and the report of the run says for every crater who saw it and how far before the bumper. First a few runs like that, then the limits, then on.
 - **The three beams look at the middle 22 cm only, the wheels run 40 cm apart.** A crater at one side is the camera's job alone.
 - **Keep `beam_act` off. Simulated with it on (31 December, whole runs, 24 of 10 minutes, sand as uneven as the tilt of 30 December says):**

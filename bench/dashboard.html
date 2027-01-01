@@ -376,7 +376,7 @@ function logicTab() {
     }
     const field = number && on && el('input', { type: 'number', step: 'any', value: x ?? '', ariaLabel: l.name + ', number', onchange: () => { set(l.id, field.value === '' ? null : +field.value); again() } })
     return el('div', { className: 'logic' + (l.id in changed ? ' new' : '') }, el('label', {}, el('input', { type: 'checkbox', className: 'sw', role: 'switch', checked: on, ariaLabel: l.name, onchange: e => flip(e.target.checked) }), el('span', {}, el('b', { textContent: l.name }), el('span', { className: 'soft', textContent: l.off }))),
-      field || el('span'), el('span', { className: 'soft', textContent: field ? { tag_cm: 'cm', dump_aim_deg: '°', dig_step_m: 'm', felt_deg: '°', camera_wait_s: 's', battery_ref_v: 'V' }[l.id.split('.')[1]] : '' }))
+      field || el('span'), el('span', { className: 'soft', textContent: field ? { tag_cm: 'cm', dump_aim_deg: '°', dig_step_m: 'm', known_speed: 'm/s', felt_deg: '°', camera_wait_s: 's', battery_ref_v: 'V' }[l.id.split('.')[1]] : '' }))
   }
   return [el('section', {}, el('h2', { textContent: 'New logic, still being tried' }), el('p', { className: 'soft', textContent: 'Only what is new or needs tuning. Everything that is tested and works is always on.' }),
       el('p', { className: 'soft', style: 'margin-top:10px', textContent: 'The line below each name says what happens when it is off. Then press Set values.' })),

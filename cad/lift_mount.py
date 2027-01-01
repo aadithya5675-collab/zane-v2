@@ -1,9 +1,9 @@
 """Fusion script: lift pulley with a 25 mm drum, and ONE mount that carries both its encoder end and the AS5600 board, on the three plate holes of the old encoder bracket (operator 2026-12-29).
 mm, z = pulley axis (z = x in the rover assembly + 12.2), y = up, plate at y -34.5. The motor side and shaft hole are those of pulley_20mm.py: the motor mount stays; the cable hole is in line with the one in the motor shaft (z 18.5).
 Print: pulley standing on the motor end, mount on its feet, cap on the pulley side; no supports."""
-import math
+import math, os
 import adsk.core as C, adsk.fusion as F
-OUT = 'C:/Users/Aadithya/Desktop/zane_v1/zane-v2/cad/'
+OUT = os.path.expanduser('~/Desktop/zane_v1/zane-v2/cad/')       # Fusion runs it: no __file__ there
 H = 34.5                    # axis above the plate
 R, RIM = 12.5, 20.5         # drum and walls: 8 mm high (were 10 and 15: 5 mm)
 J, GAP = 10.0, .2           # journal, and the play round it

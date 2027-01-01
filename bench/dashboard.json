@@ -1,7 +1,7 @@
 {
- "pi": "192.168.137.151",
+ "pi": "192.168.137.247",
  "run": {
-  "mode": "once",
+  "mode": "route",
   "see": "all",
   "points": [
    {
@@ -211,7 +211,7 @@
   "fw.TILT_TO": 2000,
   "fw.JUMP": 228,
   "fw.DEADBAND": 20,
-  "det.pit_deep": 0.025,
+  "det.pit_deep": 0.035,
   "arg.lidar_yaw": -0.4
  },
  "dump_rise": 50

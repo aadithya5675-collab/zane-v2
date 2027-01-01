@@ -55,8 +55,7 @@ the exported network gives the same numbers). Share of them on the map at the mo
 - Real holes in front of the camera it has now, with measured distances: not tested yet. The first thing to do on sand is step B below with dug holes and a tape measure.
 
 **Settings, no code:** detector thresholds and camera pose in `~/.zane/cam_tune.json`, e.g. `{"rock_h": 0.06, "pitch_deg": 13}`
-(names: `CFG` in `cam_detect.py`; a typo stops the camera node, so the rover stands still). Driving in `~/.zane/run_args`:
-`camera:=true`, `camera_speed:=0.25`, `min_us:=145` (x0.7 in the steer zone must stay above the ~93 us stall), `escape:=false`. Both are read at the next run start.
+(names: `CFG` in `cam_detect.py`; a typo stops the camera node, so the rover stands still). Driving: the dashboard, or `packages/zane_drive/config/forward_avoid_arena.yaml`.
 
 **New on 24 December** (parameters of `camera_hazards`):
 - `pit_span`, `pit_deep`, `pit_rim`, `pit_area`: a crater is closed all round. On every line through it there is higher ground on both sides within `pit_span` (0.70 m; the rulebook's
@@ -81,10 +80,9 @@ tolerable, 4 deg is not.
 |---|---|---|---|
 | A | motors off, bare sand, `bash ~/zane-v2/bench/cam_check.sh` | usable >= 90 %, no rocks / craters | "near ground not flat": `near_mad_h` 0.04. "ground fit rejected": tell Claude (`min_inliers`) |
 | B | motors off, tilt checked against a lidar wall: 10 cm rock at 0.6 / 1.0 / 1.4 m from the bumper, then a dug crater, then the rover's shadow | logged "nearest" - 0.31 = tape | `pitch_deg` until 0.6 and 1.0 agree within 5 cm (about 8 cm per degree at 1 m) |
-| C | camera off, clear lane, 3 m | does it move at about 127 us? real speed | `camera_speed` = lowest us that moves reliably x 0.00197; `min_us` = stall us + 15 |
+| C | camera off, clear lane, 3 m | does it move at about 127 us? real speed | `camera_max_speed` = lowest us that moves reliably x 0.00197; `min_us` = stall us + 15 |
 | D | camera on, empty lane, 3 runs | any turn = false hazard, open its `_ov.jpg` | false rocks: `rock_h` 0.06, `rock_p90` 0.075. False craters: `pit_deep` 0.025 |
-| E | one rock on the line, then one crater, 3 runs each from 3 m | first-seen and turn distance | missed rock: `rock_p90` 0.05, `face_slope` 0.35. Missed crater: `camera_speed` lower |
-| F | after E passes | mixed obstacles | `escape:=true` |
+| E | one rock on the line, then one crater, 3 runs each from 3 m | first-seen and turn distance | missed rock: `rock_p90` 0.05, `face_slope` 0.35. Missed crater: `camera_max_speed` lower |
 
 **Known limits.** Objects under ~7 cm are often missed. The camera adds hazards to the lidar's, it never removes one. "BLOCKED: no ground in
 view" = something fills the picture: it turns away; after 3 s of that the camera counts as not ok and only the lidar steers. A

@@ -2,7 +2,7 @@
 stepped by a simulated clock) and the real gyro_odom, so what is tuned here is what drives the rover. Run it under ROS (WSL):
 
   python3 bench/arena_sim.py [--runs 24] [--seed 1] [--route '5.5,0;5.5,-3;0.5,-3'] name:param=value,... ...   ('now:' = the yaml)
-  file=arena in a variant = config/forward_avoid_arena.yaml on top of the yaml, as run.launch.py arena:=true does
+  file=arena in a variant = config/forward_avoid_arena.yaml on top of the yaml, as run.launch.py does
 
 From the arena bags of 2026-12-22 (15 runs, 186 s of driving forward):
   - power that did not move it in sand: 62 % of the time at 80-130 us, 8 % at 130-180 (without the 1.2 s against concrete blocks),
@@ -323,14 +323,7 @@ def run(args):
         x0, y0, th0, moving = x, y, th, False
         wob, tilt, drop = 0.0, 0.0, rng.uniform(*DROP)
         srng = np.random.default_rng(seed + 3 * 10 ** 6)
-        lean, sand = 0.0, dunes(srng) if WAVES[0] or os.environ.get('EYES') else None
-        if os.environ.get('EYES'):                                # pictures instead of a model of the camera
-            if os.environ['EYES'] == 'shape':                     # or the true shape of the sand
-                from arena_shape import Shape as Eyes
-            else:
-                from arena_eyes import Eyes
-            cam = Eyes(np.random.default_rng(seed + 10 ** 6), obs, sand)
-            sand = cam.sand
+        lean, sand = 0.0, dunes(srng) if WAVES[0] else None
         clock, vel, pivot, prng = NS(t=t), 0.0, (0.0, 0.0), np.random.default_rng(seed + 2 * 10 ** 6)
         out, turn = NS(v=0.0, w=0.0), NS(left=0.0, asked=0.0, t=0.0, on=False)
         n._now = lambda: clock.t

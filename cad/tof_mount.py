@@ -2,9 +2,9 @@
 (operator 2026-12-29: two VL53L0X, no servo). Run through cad/tools/fscript.py; opens the rover of 28 December in a new document, saves nothing in the Fusion cloud, writes the files in OUT.
 One piece, PETG, prints lying on its side as the STL file lies, no supports: the layers run along the arm. Rover axes (mm): x left, -y forward, z up, 0 = middle of the deck, underside; ground z -187.
 Board: 25.0 x 10.67 mm (others 25 x 12), holes 19.3 to 20 mm apart at half its height, electronic parts on its back, six pins along its lower edge."""
-import math
+import math, os
 import adsk.core as C, adsk.fusion as F
-OUT = 'C:/Users/Aadithya/Desktop/zane_v1/zane-v2/cad/'
+OUT = os.path.expanduser('~/Desktop/zane_v1/zane-v2/cad/')       # Fusion runs it: no __file__ there
 DOWN, SIDE = 45.0, 20.0                                    # deg: every sensor looks down, and outwards. For craters: 45 as in zane v1, still reads the sand when the sun shortens its reach to 24 cm (flatter: blind)
 AHEAD, LOW = 280.0, -38.0                                  # middle of the boards' back: ahead of the rover's middle, under the deck. Higher or further ahead it would stand in the camera's picture
 HOLES, HOLE_Y = 20.5, -189.0                               # the camera mount's screws

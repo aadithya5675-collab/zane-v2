@@ -16,12 +16,12 @@
 F=~/.zane/run_args
 WAY=${2:-'7.2,0,E90;0,-2.85,D-112;0,0'}
 case "$1" in
-  0) ON="arena:=true seq:=0.01" ;;
-  1) ON="arena:=true frames:=true" ;;                                 # frames: only records pictures, for later
-  2) ON="arena:=true frames:=true 'route:=$WAY' loop:=true" ;;
-  3) ON="arena:=true camera:=true fusion:=true craters:=false lidar:=false" ;;       # fusion: without the lidar only the camera can measure the way
-  4) ON="arena:=true camera:=true fusion:=true craters:=false 'route:=$WAY' loop:=true" ;;
-  5) ON="arena:=true camera:=true fusion:=true 'route:=$WAY' loop:=true" ;;
+  0) ON="seq:=0.01" ;;
+  1) ON="frames:=true" ;;                                 # frames: only records pictures, for later
+  2) ON="frames:=true 'route:=$WAY' loop:=true" ;;
+  3) ON="camera:=true fusion:=true craters:=false lidar:=false" ;;       # fusion: without the lidar only the camera can measure the way
+  4) ON="camera:=true fusion:=true craters:=false 'route:=$WAY' loop:=true" ;;
+  5) ON="camera:=true fusion:=true 'route:=$WAY' loop:=true" ;;
   '') cat $F; exit ;;
   *) sed -n 2,16p "$0"; exit 1 ;;
 esac

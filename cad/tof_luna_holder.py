@@ -4,8 +4,8 @@ Rover axes (mm) as in tof_mount.py: x left, -y forward, z up, 0 = middle of the 
 TF-Luna, from Benewake's drawing: 26.5 (35 with the ears) x 21.25 x 13.5 deep, ears 2 mm thick at its open back, holes 2.2 mm, 30.5 apart, 12.25 above the edge with the socket (that edge stands on the foot)."""
 import math, os
 import adsk.core as C, adsk.fusion as F
-OUT = 'C:/Users/Aadithya/Desktop/zane_v1/zane-v2/cad/'
-SCRATCH = 'C:/Users/Aadithya/AppData/Local/Temp/claude/s/658785240410/scratchpad/luna/'      # the parts in place, for the picture; left out when the folder is gone
+OUT = os.path.expanduser('~/Desktop/zane_v1/zane-v2/cad/')       # Fusion runs it: no __file__ there
+SCRATCH = os.path.expanduser('~/Desktop/luna/')      # the parts in place, for the picture; left out when the folder is gone
 DOWN = 25.0                                                # deg, line of sight
 ARM, BEND, HALF = 21.5, 214.0, 28.0                        # the mount's arm: its slope, where it begins, half its width
 FRONT, FOOT = 238.0, 2.4                                   # the sensor's front stands over this point of the arm (further ahead: in the camera's picture); foot

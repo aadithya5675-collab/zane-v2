@@ -197,47 +197,43 @@ void sampleIna226() {
   }
 }
 
-void drawOled() {
-  char line[32];
-  char s1[12], s2[12];
-  bool isActive = (busVolts >= 0.50f) || (fabsf(currentAmps) >= 0.005f);
+void drawRight(uint8_t y, const char *s) { u8g2.drawStr(128 - u8g2.getStrWidth(s), y, s); }
 
+// Volts large, amps and watts beside them; below the line the energy and the run time.
+void drawOled() {
+  char num[12], line[16];
   u8g2.firstPage();
   do {
     readLuna();
-    u8g2.setFont(u8g2_font_6x10_tr);
     if (!inaOk) {
-      u8g2.drawStr(0, 9, "DATA LOGGER [ERR]");
-      u8g2.drawHLine(0, 11, 128);
-      u8g2.drawStr(0, 28, "INA226 NOT FOUND!");
-      u8g2.drawStr(0, 42, "Check A4/A5 & GND");
-      u8g2.drawStr(0, 56, "Scanning bus...");
+      u8g2.setFont(u8g2_font_helvB10_tr);
+      u8g2.drawStr(0, 28, "No sensor");
+      u8g2.setFont(u8g2_font_helvR08_tr);
+      u8g2.drawStr(0, 46, "Check A4, A5, GND");
       continue;
     }
+    u8g2.setFont(u8g2_font_logisoso26_tn);
+    fmtFloat(busVolts, 1, 1, num, sizeof(num));
+    u8g2.drawStr(0, 32, num);
+    uint8_t x = u8g2.getStrWidth(num) + 3;
+    u8g2.setFont(u8g2_font_helvB10_tr);
+    u8g2.drawStr(x, 32, "V");
 
-    snprintf(line, sizeof(line), "LOGGER 0x%02X %s %s",
-             inaAddr, SHUNT_NAME, isActive ? "RUN" : "IDLE");
-    u8g2.drawStr(0, 9, line);
-    u8g2.drawHLine(0, 11, 128);
+    fmtFloat(currentAmps, 1, 1, num, sizeof(num));
+    snprintf(line, sizeof(line), "%s A", num);
+    drawRight(14, line);
+    fmtFloat(powerWatts, 1, 0, num, sizeof(num));
+    snprintf(line, sizeof(line), "%s W", num);
+    drawRight(32, line);
 
-    // Voltage (V) & Current (A)
-    u8g2.setFont(u8g2_font_9x15B_tr);
-    fmtFloat(busVolts,    4, 2, s1, sizeof(s1));
-    fmtFloat(currentAmps, 4, 2, s2, sizeof(s2));
-    snprintf(line, sizeof(line), "%sV %sA", s1, s2);
-    u8g2.drawStr(0, 28, line);
-
-    // Total Energy Consumed (Wh) + Power (W)
-    u8g2.setFont(u8g2_font_6x10_tr);
-    fmtFloat(energyWh,   4, 3, s1, sizeof(s1));
-    fmtFloat(powerWatts, 4, 1, s2, sizeof(s2));
-    snprintf(line, sizeof(line), "E:%sWh P:%sW", s1, s2);
-    u8g2.drawStr(0, 44, line);
-
-    // Charge (mAh)
-    fmtFloat(chargeMah, 4, 1, s1, sizeof(s1));
-    snprintf(line, sizeof(line), "Q:%smAh", s1);
-    u8g2.drawStr(0, 59, line);
+    u8g2.drawHLine(0, 42, 128);
+    u8g2.setFont(u8g2_font_helvR08_tr);
+    fmtFloat(energyWh, 1, 2, num, sizeof(num));
+    snprintf(line, sizeof(line), "%s Wh", num);
+    u8g2.drawStr(0, 58, line);
+    unsigned long s = runTimeMs / 1000UL;
+    snprintf(line, sizeof(line), "%lu:%02u", s / 60, (unsigned)(s % 60));
+    drawRight(58, line);
   } while (u8g2.nextPage());
 }
 

@@ -87,7 +87,7 @@ class ForwardAvoid(Node):
                     'first_way': False, 'back_out_m': 0.5, 'dump_behind_m': 0.0, 'dump_aim_deg': 0.0,
                     'arena_back': 1.0, 'arena_left': 1.0, 'arena_long': 9.0, 'arena_wide': 5.0,
                     'board_back_1': 0.7, 'board_back_2': 1.7, 'board_left_1': 0.8, 'board_left_2': 1.8, 'board_back_off': 0.0, 'board_left_off': 0.0,
-                    'use_camera': False, 'camera_max_speed': 0.25, 'camera_stale_s': 3.0, 'camera_wait_s': 0.0, 'keep_craters': False, 'felt_deg': 0.0, 'keep_state': False}
+                    'use_camera': False, 'camera_max_speed': 0.25, 'known_speed': 0.0, 'camera_stale_s': 3.0, 'camera_wait_s': 0.0, 'keep_craters': False, 'felt_deg': 0.0, 'keep_state': False}
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -249,6 +249,19 @@ class ForwardAvoid(Node):
                 self.leg, self.lap, self.goal_done = 0, self.lap + 1, not self.cfg['loop']
         self.get_logger().warn(f'route: started again in round {self.lap}, on to waypoint {self.leg + 1}')
 
+    def _top_speed(self):
+        """camera_max_speed: the camera needs that time to see a new crater. known_speed where the rover drove in the first round and over no crater (operator 2027-01-01):
+        its track within 25 cm here and for the next 1.2 m, and nothing seen or remembered within 25 cm of its sides in the next 1.5 m."""
+        c, lane = self.cfg, self.trail.get(self.leg) if self.lap > 1 else None
+        if c['known_speed'] > 0.0 and lane and self.cam_bad is None and self.wm is not None:
+            pose = self._rpose()
+            track = (np.array([to_odom(self.goal_start, q) for q in lane]) - pose[:2]) @ arena.rot(pose[2])
+            on_it = all(np.hypot(*(track - (x, 0.0)).T).min() < 0.25 for x in (0.0, 0.4, 0.8, 1.2))
+            p = np.vstack((self.wm.known(self.odom_pose, self.body), self.bare_pts, self.cam_seen))
+            if on_it and not np.any((p[:, 0] > 0.0) & (p[:, 0] < c['front_x'] + 1.5) & (np.abs(p[:, 1]) < c['half_width'] + 0.25)):
+                return c['known_speed']
+        return c['camera_max_speed']
+
     def _plan_speed(self, m, r, a, pts, v):
         c = self.cfg
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
@@ -275,7 +288,7 @@ class ForwardAvoid(Node):
             moved = None              # the collision monitor is holding it: not 'stuck', don't push harder
         us = self.planner.step(t, v > 0.0, d_ahead, valid, moved)
         p = self.planner
-        top = c['camera_max_speed'] / c['mps_per_us'] + p.boost_steps * c['stuck_step_us'] if c['use_camera'] else math.inf
+        top = self._top_speed() / c['mps_per_us'] + p.boost_steps * c['stuck_step_us'] if c['use_camera'] else math.inf
         self.push = min(us, top) / US_PER_MPS if c['push_first'] and p.boost_steps and v > 0.0 else 0.0
         if p.state != self.last_state:
             self.get_logger().info(f'speed: {p.state} {min(us, top):.0f} us (free speed {p.speed_us:.0f}, ahead {d_ahead:.2f} m, '
@@ -1450,7 +1463,7 @@ class ForwardAvoid(Node):
             cap = brake_speed(goal_distance(self._rpose(), lb), max(self.real_speed, 0.0), c, floor)
             v = min(v, cap / c['mps_per_us'] / US_PER_MPS)
         if c['use_camera']:          # the camera sees ~1.2-1.5 m ahead at ~1 Hz: slow enough to stop in that
-            v = min(v, c['camera_max_speed'] / c['mps_per_us'] / US_PER_MPS)
+            v = min(v, self._top_speed() / c['mps_per_us'] / US_PER_MPS)
         v = max(v, self.push)        # it stands still: the steer factor and the limits above took the push away (bench/arena_sim.py: 33 s)
         self.last_v = v
         if self.esc is not None and yaw is not None:

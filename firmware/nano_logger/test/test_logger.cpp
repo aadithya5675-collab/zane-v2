@@ -19,7 +19,7 @@ int main() {
   check(energyWh == 0.0f && chargeMah == 0.0f && runTimeMs == 0);
   run(36000);                                                                                 // 100 A / 75 mV: 2 A, 24 W, 0.24 Wh in 36 s
   check(fabsf(busVolts - 12.0f) < 0.002f && fabsf(currentAmps - 2.0f) < 0.001f && fabsf(energyWh - 0.24f) < 0.002f && fabsf(chargeMah - 20.0f) < 0.2f);
-  check(board.screen.find("12.00V 2.00A") != std::string::npos);
+  check(board.screen.find("12.0\nV\n2.0 A\n24 W\n") != std::string::npos);
   Serial.out = ""; run(2000);
   check(lines("\n") == 10 && last().find(",12.000,2.000,24.00,") != std::string::npos && last().find(",1.500,100A") != std::string::npos);        // five a second for the Pi
   printf("%s\n", last().c_str());                                                             // as in packages/zane_drive/test/test_battery.py
@@ -34,7 +34,7 @@ int main() {
   printf("%s", Serial.out.c_str());                                                           // as in packages/zane_drive/test/test_battery.py
   board.ina = false; run(500); check(inaOk && fabsf(busVolts - 12.0f) < 0.002f);              // no answer for a moment: not 77.7 V
   run(3000); Serial.out = ""; frame(45, 900); frame(45, 900); run(20); check(lines("L,") == 1);      // distances without the INA226 too
-  check(!inaOk && board.screen.find("NOT FOUND") != std::string::npos);
+  check(!inaOk && board.screen.find("No sensor") != std::string::npos);
   board.ina = true; run(3000); check(inaOk && energyWh > wh);
   board.button = true; run(1500); board.button = false; run(100); check(energyWh < 0.01f);                        // held: totals 0
   board.mv = 81.9175; run(500); check(fabsf(currentAmps - 109.22f) < 0.01f);    // the most it can read

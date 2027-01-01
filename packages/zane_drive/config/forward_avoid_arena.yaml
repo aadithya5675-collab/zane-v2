@@ -1,4 +1,4 @@
-# Sand arena (2026-12-23): on top of forward_avoid.yaml with run.launch.py arena:=true. Indoors nothing changes without it.
+# Sand arena (2026-12-23): on top of forward_avoid.yaml, in every run (run.launch.py).
 # Measured in 15 arena bags of 2026-12-22, chosen in bench/arena_sim.py.
 forward_avoid:
   ros__parameters:
@@ -46,6 +46,7 @@ forward_avoid:
     # drives, at 0.42 m/s in 62 % (bench/cam_approach.py). The 0.25 of the floor is 127 us and stands still here
     camera_wait_s: 15.0       # without the camera it stands this long (its restart takes 10 s), then it goes on without it (operator 2026-12-30: no failure may end the run)
     camera_max_speed: 0.355
+    known_speed: 0.0          # m/s like camera_max_speed, from the second round on where its own track of the first one is clear; 0 = off
     camera_grow_m: 0.05       # kept this much further (5 cm on the 5 cm grid; 8 closed gaps of 70 cm) from what the camera has mapped: the position wanders until it turns
                               # beside it. 0.15 boxed the rover in: 74 of 95 simulated routes arrived instead of 90 of 96
     camera_stale_s: 2.0       # no good picture for so long: stand still. In the camera runs of 2026-12-22 the last one was never more than 1.7 s old
@@ -61,7 +62,7 @@ forward_avoid:
     keep_craters: true        # a crater it saw stays on the map for the whole run, not for a minute: no other round goes over it (operator 2026-12-30)
     felt_deg: 12.0            # and so does one a wheel was in: it tilted by this much or more (craters 11 to 22 deg, sand up to 6.5); 0 = off
     back_out_m: 0.5           # the furthest it backs out, only where 0.2, 0.4 and 0.7 of it open no way: 10 or 20 cm were enough for 15 of 19 (2026-12-30), a crater right behind the start needed 50
-    dump_aim_deg: 8.0         # with the tags on: after its look at the tag it turns once more, when the bucket points further past the dump point than this; 0 = off
+    dump_aim_deg: 0.0         # with the tags on: after its look at the tag it turns once more, when the bucket points further past the dump point than this; 0 = off
     dump_behind_m: 0.55       # the dump point of the route is where the sand is to land (the middle of the berm the judges give), so far behind the middle of the
                               # rover: from the CAD, measure one real heap. 0 = the point is where the rover stands: the sand lay on the edge of what counts (2026-12-30)
     arena_back: 0.95          # m from the middle of the rover at the start to the wall behind it: 54 cm to board 1, 31 to the bucket, 55 to the lidar (30 December)

@@ -2,16 +2,16 @@
 
 Idle: listens on the UART (read only) for the STM32's status/event frames and shows every line to the dashboard (stm_link.show), the data logger's too
 (battery.py). Light: no ROS, no lidar.
-CH6 at AUTO for auto_confirm_s -> start `ros2 launch zane_bringup run.launch.py <run_args>` (the simple lidar run
-through the STM32, motors enabled, bag recorded). The run's stm_bridge then owns the UART.
+CH6 at AUTO for auto_confirm_s -> start `ros2 launch zane_bringup run.launch.py <run_args>` (through the STM32,
+motors enabled, bag recorded). The run's stm_bridge then owns the UART.
 Running: watches /stm/mode from the bridge. Taken out of AUTO by hand for stop_after_s -> stop the whole run, back to idle.
 The STM32 already refuses Pi commands outside AUTO, so stopping is for CPU and one bag per AUTO run.
 Nothing else ends a run (operator 2026-12-30, "we have only one chance"): a lost radio only makes the rover stand, a run that dies is started again
 and goes on where it was (state.py), a lidar or a brake that hangs is ended, and its launch file starts it again.
 Run from systemd (zane-run.service).
 Extra launch arguments (operator 2026-12-20, e.g. the route) come from RUN_ARGS_FILE, one per line or space-separated,
-read at each AUTO start; no file = the plain simple run as before. Example file content:
-    memory:=true
+read at each AUTO start; no file = forward round obstacles by the lidar alone. Example file content:
+    camera:=true
     route:=5.5,0;5.5,4.5,5;back
 """
 import os
@@ -25,8 +25,7 @@ import time
 from zane_drive import battery, state, stm_link
 
 PORT = '/dev/ttyAMA0'
-RUN = ['ros2', 'launch', 'zane_bringup', 'run.launch.py', 'motors:=true', 'nav:=false', 'explore:=false',
-       'simple:=true', 'stm:=true', 'keep:=true']
+RUN = ['ros2', 'launch', 'zane_bringup', 'run.launch.py', 'motors:=true', 'keep:=true']
 AUTO_CONFIRM_S = 0.5      # CH6 must stay at AUTO this long (the 3-position switch passes through MANUAL)
 STOP_AFTER_S = 3.0        # out of AUTO this long -> stop the run
 STARTUP_GRACE_S = 20.0    # after starting, wait this long for the bridge's first /stm/mode before judging

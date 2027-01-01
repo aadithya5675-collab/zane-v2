@@ -5,8 +5,8 @@
 // The transmitter is the commander: CH6 (3-position switch) selects the mode, read from the FlySky i-BUS receiver.
 //   OFF  (~1000 us, also the transmitter failsafe): no action at all whatever the other channels say: ESC neutral,
 //                   servos released (no pulses), Pi refused.
-//   MANUAL (~1500): only the receiver: sticks drive with the gyro yaw-rate PID (always on); CH5 tilt, CH3 runs the lift
-//                   up or down without end stops (operator 2026-12-28).
+//   MANUAL (~1500): only the receiver: sticks drive with the gyro yaw-rate PID (always on); CH5 tilt, CH3 sets the
+//                   lift's position between its ends (operator 2027-01-01); LIFT_FREE: it runs the lift up or down without ends.
 //                   Pi drive/servo commands are refused (acked NOTAUTO).
 //   AUTO (~2000):   the board tells the Pi (#E,<ms>,A) and then does what the Pi commands, with the PID; each
 //                   command is acked.
@@ -167,7 +167,8 @@ void write_esc(float right_off, float left_off) {   // forward offsets in us (+ 
 int lift_cmd(float raw) { int v = (int)lroundf(raw); return v ? v : 1; }   // 0 means no goal, so a goal of 0 is 1
 int lift_now() { return lift_cmd(lift_ctl.pos); }   // the command that is where the lift stands
 int held = 0;                                  // where the lift stood when it was last told to stop: held there by the encoder, its weight pulls it down (operator 2026-12-30)
-void write_servos(int tilt, int lift, int lift_run = 0) {   // lift: where to; or lift_run: the motor's pulse itself, between the same ends
+void write_servos(int tilt, int lift, int lift_run = 0) {   // lift: where to; or lift_run: the motor's pulse itself, between the same ends; both: where to, by hand
+  bool by_hand = lift && lift_run;
   out_tilt = tilt ? constrain(tilt, SERVO_MIN, SERVO_MAX) : 0;
   if (mode == M_OFF || lift || (lift_run && lift_run != NEUTRAL)) held = 0;
   else if (!held && lift_ctl.seen && !lift_ctl.jumped && (fabsf(lift_ctl.vel) < 228 || millis() - lift_ctl.ran > 200) &&      // once it has run out
@@ -177,6 +178,7 @@ void write_servos(int tilt, int lift, int lift_run = 0) {   // lift: where to; o
   lift_sig = lift_ctl.step(out_lift, enc_raw, enc_raw >= 0 && (enc_status & 32), millis());
   if (mode == M_AUTO && !lift_sig) lift_sig = NEUTRAL;     // no goal or a jump: stop, never silence; without pulses the motor driver ran the lift up by itself (2026-12-30)
   if (LIFT_DIR < 0 && lift_sig) lift_sig = 2 * NEUTRAL - lift_sig;      // counted the other way round than the chip, so the motor too
+  if (by_hand && lift_sig) lift_sig = constrain(lift_sig, NEUTRAL - (int)(500 * LIFT_SHARE), NEUTRAL + (int)(500 * LIFT_SHARE));     // not faster than the stick runs it
   if (mode != M_AUTO && !out_lift) lift_ctl.trust();   // nothing goes by it now
   if (lift_run && (lift_run != NEUTRAL || !lift_sig)) {       // by hand: slower near LIFT_LOW and LIFT_TOP and no further (operator 2026-12-30); without the encoder it stands. LIFT_FREE: no ends, to set the mechanism again
     int up = (lift_run - NEUTRAL) * LIFT_DIR;
@@ -539,8 +541,20 @@ bool run_key(float dt) {                       // dig or dump on a key (operator
   return true;
 }
 
+int hand_from = 0;                             // CH_LIFT when MANUAL began, or a key's routine ended
+void hand_wait() { lift_free = false; hand_from = stick(CH_LIFT, LIFT_SIGN); }
+// The place of CH_LIFT is the place of the lift: down LIFT_LOW, middle half way, up LIFT_TOP (operator 2027-01-01). 0 = held where it stands: until the stick is moved
+// (the transmitter is switched on with it down, the arms would fall), and again after the encoder was wrong for 1 s.
+int hand_lift() {
+  if (lift_ctl.lost) { lift_ctl.trust(); held = 0; hand_wait(); }      // from now on what the encoder says counts
+  if (!lift_ctl.seen) hand_wait();
+  int v = stick(CH_LIFT, LIFT_SIGN);
+  if (abs(v - hand_from) >= 50) lift_free = true;
+  return lift_free ? lift_cmd((lift_ctl.top + lift_ctl.low) / 2 + v * LIFT_DIR * (lift_ctl.top - lift_ctl.low) / 1000) : 0;
+}
+
 void run_manual(float dt) {
-  if (run_key(dt)) return;
+  if (run_key(dt)) { hand_wait(); return; }
   float fwd = stick(CH_THROTTLE, THROTTLE_SIGN) * MANUAL_SCALE;
   float st = stick(CH_STEER, STEER_SIGN);       // stick right = +
   // the stick sets a yaw rate and the PID holds it; centred steer while driving holds the heading
@@ -551,7 +565,8 @@ void run_manual(float dt) {
   float room = HAND_MAX - fabsf(steer);
   fwd = constrain(fwd, -room, room);
   write_esc(fwd + steer, fwd - steer);         // + steer = left turn: right side faster
-  // CH_LIFT above its middle: the arms go up, below: down (operator 2026-12-29), as long as the stick is there, faster further out, up to the ends. Only once the
+  if (!LIFT_FREE) { int l = hand_lift(); write_servos(hand_tilt(), l, NEUTRAL); return; }
+  // LIFT_FREE, no ends: CH_LIFT above its middle: the arms go up, below: down (operator 2026-12-29), as long as the stick is there, faster further out. Only once the
   // stick has been in the middle in this MANUAL: the transmitter is switched on with it down
   write_servos(hand_tilt(), 0, NEUTRAL + lift_by_stick(stick(CH_LIFT, LIFT_SIGN), lift_free, LIFT_DEADZONE, LIFT_SHARE));
 }
@@ -687,7 +702,7 @@ void update_mode(uint32_t now) {
     pi_failsafe = true; pi_drive = 'S';         // entering/leaving AUTO: wait for a fresh stop from the Pi
     if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = lift_ctl.seen ? lift_now() : 0; }   // hold them where they are
     else { pi_tilt = pi_lift = 0; }
-    hand_key = 0; held = 0; home_ms = 0;
+    hand_key = 0; held = 0; home_ms = 0; hand_wait();
     if (mode == M_AUTO) reset_gyro();           // operator 2026-12-29: every autonomy starts from 0
     char e[24];
     snprintf(e, sizeof e, "E,%lu,%c", (unsigned long)now, mode);

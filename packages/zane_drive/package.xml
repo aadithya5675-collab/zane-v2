@@ -2,7 +2,7 @@
 <package format="3">
   <name>zane_drive</name>
   <version>0.1.0</version>
-  <description>cmd_vel -> ElectroCraze 20D-BD v2 servo pulses on Pi 5 GPIO (lgpio).</description>
+  <description>The rover's programs: planner, position, camera hazards, STM32 link, start and stop.</description>
   <maintainer email="noreply@example.com">zane team</maintainer>
   <license>MIT</license>
   <exec_depend>rclpy</exec_depend>
@@ -11,7 +11,7 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
-  <exec_depend>python3-lgpio</exec_depend>
+  <exec_depend>python3-serial</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <test_depend>python3-pytest</test_depend>

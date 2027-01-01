@@ -46,7 +46,7 @@ def install():
     data = lambda data=0.0: NS(data=data)
     time = NS(from_msg=lambda m: NS(nanoseconds=m.sec * 10 ** 9 + m.nanosec))
     for name, has in {'rclpy': dict(init=init, shutdown=lambda: None, ok=lambda: True), 'rclpy.node': dict(Node=Node), 'rclpy.time': dict(Time=time),
-                      'rclpy.executors': dict(ExternalShutdownException=type('ExternalShutdownException', (Exception,), {})), 'rclpy.qos': dict(qos_profile_sensor_data=None, QoSProfile=dict, ReliabilityPolicy=NS(BEST_EFFORT=0)),
+                      'rclpy.executors': dict(ExternalShutdownException=type('ExternalShutdownException', (Exception,), {})), 'rclpy.qos': dict(qos_profile_sensor_data=None, QoSProfile=dict, ReliabilityPolicy=NS(BEST_EFFORT=0), DurabilityPolicy=NS(TRANSIENT_LOCAL=0)),
                       'geometry_msgs.msg': dict(Twist=lambda: NS(linear=NS(x=0.0), angular=NS(z=0.0))), 'nav_msgs.msg': dict(Odometry=msg), 'sensor_msgs.msg': dict(LaserScan=msg),
                       'std_msgs.msg': dict.fromkeys(('Float32', 'Float32MultiArray', 'Float64MultiArray', 'Int32MultiArray', 'String'), data), 'builtin_interfaces.msg': dict(Time=msg),
                       'nav2_msgs.msg': dict(CollisionMonitorState=msg), 'tf2_ros': dict(Buffer=lambda: None, TransformListener=lambda *a: None)}.items():

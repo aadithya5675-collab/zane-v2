@@ -42,11 +42,6 @@ def settings(tmp_path, monkeypatch, **args):
 
 
 def test_the_arena_file_wins(tmp_path, monkeypatch):
-    cfg, memory = settings(tmp_path, monkeypatch, arena='true', route='8,0,E180;8,-4,D180;0,0')
+    cfg, memory = settings(tmp_path, monkeypatch, route='8,0,E180;8,-4,D180;0,0')
     assert cfg['min_us'] == 180.0 and cfg['camera_max_speed'] == yaml.safe_load((PKG / 'config/forward_avoid_arena.yaml').read_text())['forward_avoid']['ros__parameters']['camera_max_speed'] and memory is not None
     assert cfg['route'] == '8,0,E180;8,-4,D180;0,0'
-
-
-def test_indoors_the_launch_line_wins(tmp_path, monkeypatch):
-    cfg, memory = settings(tmp_path, monkeypatch, min_us='150.0')
-    assert cfg['min_us'] == 150.0 and memory is None

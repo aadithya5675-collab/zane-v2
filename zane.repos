@@ -4,15 +4,3 @@ repositories:
     type: git
     url: https://github.com/Slamtec/sllidar_ros2.git
     version: main
-  yalio-ros2:
-    type: git
-    url: https://github.com/Myzhar/yalio-ros2.git
-    version: a5962a17e661cd99d5af93dd2842020687832e24
-  ros2_mpu6050:
-    type: git
-    url: https://github.com/kimsniper/ros2_mpu6050.git
-    version: main
-  m-explore-ros2:
-    type: git
-    url: https://github.com/robo-friends/m-explore-ros2.git
-    version: main

@@ -36,7 +36,7 @@ scan_to_scan_filter_chain:
       type: laser_filters/ScanShadowsFilter
       # Mixed pixels at object edges (the beam half on the object, half on the background) give fake points
       # in the gap behind the edge. Stock example is 10/170 deg, 20 neighbours; measured on the Pi 2026-12-15
-      # (40 scans, PI_SETUP_LOG step 19) that drops 16 % of real points. 5/175 deg, 2 neighbours keeps 96 %
+      # (40 scans) that drops 16 % of real points. 5/175 deg, 2 neighbours keeps 96 %
       # with the same 0 isolated points, so that is used.
       params:
         min_angle: 5.0

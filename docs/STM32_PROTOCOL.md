@@ -10,7 +10,7 @@ Which channel does what, reversed or not, the dead bands and what each place of 
 | CH6 | Mode | Drive | Tilt / lift servos | Pi commands |
 |---|---|---|---|---|
 | ~1000 (also failsafe) | OFF | nothing, whatever the other channels say: ESC neutral | released (no pulses) | refused (NOTAUTO) |
-| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt (position); CH3 runs the lift: above the middle arms up, below down, middle = the encoder holds the arm where it stands (2026-12-30), **stops at `LIFT_LOW` and `LIFT_TOP`** (2026-12-30), stands without the encoder, works once the stick has been in the middle (2026-12-28); CH4 unused | refused (NOTAUTO) |
+| ~1500 | MANUAL | receiver only: CH2 throttle, CH1 steer, gyro PID always on, 5 µs stick deadband | CH5 tilt (position); **CH3 sets the lift's position** (2027-01-01): down = `LIFT_LOW`, middle = half way, up = `LIFT_TOP`; the arm is held until the stick is moved, and stands without the encoder. With `LIFT_FREE` (page: "CH3 stops at the ends" unticked): above the middle arms up, below down, middle = stop, no ends, works once the stick has been in the middle; CH4 unused | refused (NOTAUTO) |
 | ~2000 | AUTO | the STM32 sends `#E,<ms>,A` at once, then the Pi drives, executed with the yaw PID | from the Pi | executed, acked OK |
 
 Receiver frames lost for 100 ms, or CH6 out of range → OFF. OFF is immediate; MANUAL needs the switch steady 25 ms,
@@ -81,14 +81,14 @@ recovery; 0.5 s watchdog; ESC clamp ±300 µs; in AUTO drive no wheel ever runs 
 1. Receiver: transmitter on → status shows `rx 1`; flip CH6 → mode O / M / A follows. Set the transmitter failsafe.
 2. Gyro sign: turn the rover left by hand → status yaw rises (if it falls: `GYRO_Z_SIGN = -1`, reflash).
 3. [motors] Wheels up, MANUAL: sticks drive the right way (forward stick = forward, right stick = right turn);
-   rotate the chassis by hand → wheels correct against it. Tilt follows CH5; CH3 up = arms up, middle = stop, down = arms down.
+   rotate the chassis by hand → wheels correct against it. Tilt follows CH5; CH3 up = arms at the top, middle = half way, down = arms at the bottom.
 4. [motors] Wheels up, AUTO with `ros2 launch zane_bringup drive.launch.py drive:=stm motors:=true` and a `/cmd_vel`;
    kill the bridge → stop within 0.3 s; flip to MANUAL/OFF mid-run → Pi refused at once.
-5. [motors] Floor: 1 s forward, straight 3 m (heading hold), then the simple run with `stm:=true`.
+5. [motors] Floor: 1 s forward, straight 3 m (heading hold), then a run on AUTO.
 
 ## Turn by angle (operator 2026-12-19)
 The Pi asks for an angle, the STM32 turns it with its gyro, stops by itself and reports what it really turned.
 Pi: `forward_avoid` (`turn_mode: angle`) asks for the gap angle + 5° in the stop zone (`/turn_cmd`), waits for
 `/turn_done`, then plans again; `stm_bridge` sends the `$T` frame at 20 Hz (keep-alive) and ignores `/cmd_vel`
 meanwhile. Firmware: stop when the remaining angle ≤ turn rate × 0.06 s (`TURN_LEAD_S`), settle 0.3 s, report;
-timeout if slower than 0.3 rad/s. Needs the gyro scale right (MPU check, PI_SETUP_LOG 36).
+timeout if slower than 0.3 rad/s. Needs the gyro scale right (gyro check).
