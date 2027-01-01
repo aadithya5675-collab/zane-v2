@@ -25,7 +25,7 @@ from launch_ros.substitutions import FindPackageShare
 sys.path.insert(0, os.path.dirname(__file__))
 from common import AGAIN, NAV_CPUS, RT_PREFIX, cfg  # noqa: E402
 
-BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/map', '/camera/status', '/camera/motion', '/stm/yaw', '/stm/serial', '/stm/channels', '/battery', '/tof', '/luna', '/stm/tilt', '/camera/dips', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
+BAG_TOPICS = ['/stm/mode', '/turn_cmd', '/turn_done', '/rosout', '/camera/hazards', '/camera/craters', '/camera/map', '/camera/status', '/camera/motion', '/camera/tags', '/stm/yaw', '/stm/serial', '/stm/channels', '/battery', '/tof', '/luna', '/stm/tilt', '/camera/dips', '/cmd_vel_raw', '/collision_monitor_state', '/cmd_vel', '/cmd_vel_nav', '/cmd_vel_smoothed', '/esc/pulse_us', '/odometry/filtered',
               '/odom_yalio', '/odom_gyro', '/imu/data', '/scan', '/scan_raw', '/plan', '/tf', '/tf_static', '/explore/frontiers']
 
 
@@ -55,7 +55,8 @@ def planner(context):
     keep = {'keep_state': arg('keep', bool)} if arena else {}
     if arena:
         with open(os.path.join(conf, 'forward_avoid_arena.yaml')) as f:
-            given.update(yaml.safe_load(f)['forward_avoid']['ros__parameters'])
+            conf_all = yaml.safe_load(f)
+        given.update(conf_all['forward_avoid']['ros__parameters'], tag_cm=conf_all['camera_hazards']['ros__parameters']['tag_cm'])
     on = IfCondition(LaunchConfiguration('simple'))
     nodes = [Node(package='zane_drive', executable='forward_avoid', name='forward_avoid', output='screen',
                   parameters=[os.path.join(conf, 'forward_avoid.yaml'), given | keep],
@@ -87,7 +88,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar', default_value='true'),     # false: drive by the camera alone (arena test 3)
         DeclareLaunchArgument('lidar_mode', default_value='Sensitivity'),   # bench/lidar_modes.py shows which one sees most in the light of the day
         DeclareLaunchArgument('tof', default_value='false'),      # true: the two VL53L0X at the front look for craters (zane_drive/tof.py; only with camera:=true)
-        DeclareLaunchArgument('luna', default_value='false'),     # true: the TF-Luna on a servo is read (zane_drive/luna.py; only with camera:=true)
+        DeclareLaunchArgument('luna', default_value='false'),     # true: the TF-Luna is read (zane_drive/luna.py; only with camera:=true)
         # field tuning (~/.zane/run_args), defaults = forward_avoid.yaml; detector thresholds are in ~/.zane/cam_tune.json
         DeclareLaunchArgument('camera_speed', default_value='0.25'),   # m/s cap while the camera is on (floor figure 0.00197 m/s per us)
         DeclareLaunchArgument('camera_model', default_value=os.path.expanduser('~/models/da3s_336x182_half_all12_mm.onnx')),
@@ -103,7 +104,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_x', default_value='0.0'),   # 4-face test 2026-12-19 (lidar remounted)
         DeclareLaunchArgument('lidar_y', default_value='0.0'),
         DeclareLaunchArgument('lidar_z', default_value='0.28'),
-        DeclareLaunchArgument('lidar_yaw', default_value='-1.971'),  # -112.9 deg, right and front wall 2026-12-28 (after the rebuild)
+        DeclareLaunchArgument('lidar_yaw', default_value='-0.400'),  # -22.9 deg: turned by 90 deg on 2026-12-31, from where it sees the rover's own rear parts and from driving straight (bench/run_report.py)
         inc('zane_description', 'description.launch.py', lidar_args),
         inc('zane_bringup', 'sensors.launch.py', {'imu': PythonExpression(["'stm' if '", LaunchConfiguration('stm'), "' == 'true' else 'pi'"]),
                                                   'lidar_mode': LaunchConfiguration('lidar_mode'), 'lidar': LaunchConfiguration('lidar')}),

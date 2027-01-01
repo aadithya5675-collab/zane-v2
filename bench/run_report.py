@@ -36,6 +36,7 @@ END_M = 0.6             # a round ends this far from the start by its own count:
 MAGNET = (40, 90)       # AS5600 gain with the magnet at the right distance
 LIFT_OFF, LIFT_S = 90, 3.0
 TILT_DEG = 15
+ASTRAY_DEG, ASTRAY_M = 5.0, 2.0       # right in 16 runs: 0.1 to 1.7 degrees; set wrong by 16: 10 to 15 in the evening, 1 to 6 by midday, when the camera counts most of the way
 FEW = 3                 # samples (1 a second) before a state counts: one can be a glitch
 ENC_ERRORS = 5          # failed readings during one run; a single one is noise
 LOW_V = 10.5            # 3 cells at 3.5 V while driving
@@ -114,6 +115,23 @@ def check_lidar(b, x, add):
     weak = [t for t, v in parts if v < LIDAR_WEAK]
     if weak:
         add('look', weak[0], f'The lidar saw little for about {len(weak) * LIDAR_WINDOW:.0f} s, first at {x.clock(weak[0])}.', 'Likely open ground, see-through walls, or sun from one side.', 'Look at that place on the map and shade the lidar from the sun.')
+
+
+def check_direction(b, x, add):
+    """Turned on its mount, or its direction set wrong: then driving straight ahead looks like going sideways (31 December: 16 degrees, a whole day of runs)."""
+    t = np.arange(x.t0, x.off, 0.5)
+    if len(x.od) < 2 or len(t) < 2:
+        return
+    px, py, h = (np.interp(t, x.od[:, 0], x.od[:, k]) for k in (1, 2, 3))
+    dx, dy, m = np.diff(px), np.diff(py), (h[1:] + h[:-1]) / 2
+    ahead, left = np.cos(m) * dx + np.sin(m) * dy, np.cos(m) * dy - np.sin(m) * dx
+    straight = (np.abs(np.diff(h)) < 0.03) & (ahead > 0.05)
+    if ahead[straight].sum() < ASTRAY_M:
+        return
+    off = math.atan2(left[straight].sum(), ahead[straight].sum())
+    if abs(off) > math.radians(ASTRAY_DEG):
+        add('bad', t[0], f'Driving straight, it counted {abs(math.degrees(off)):.0f} degrees too far to the {"left" if off > 0 else "right"}: the direction of the lidar is set wrong.',
+            'The lidar was turned on its mount, or its wall test found the wrong wall.', 'Repeat the wall test of the lidar with the front of the rover flat on a wall, then press "Set values".')
 
 
 def check_dig_point(b, x, add):
@@ -336,11 +354,11 @@ def check_tof(b, x, add):
 
 
 def check_luna(b, x, add):
-    """The TF-Luna on its servo (luna:=true): did it answer, and what did it say of the craters the camera found"""
+    """The TF-Luna (luna:=true): did it answer, and what did it say of the craters the camera found"""
     v, said = [m.data for t, m in b.get('/luna', []) if x.t0 <= t <= x.off], x.find(r'luna: (.*)', 'camera_hazards')
     if not v:
         if said:
-            add('look', said[-1][0], 'The TF-Luna sent nothing.', said[-1][1][1].strip()[:120], 'Check the USB cable of the XIAO and that it is a data cable, then page Sensors and values, Test the TF-Luna.')
+            add('look', said[-1][0], 'The TF-Luna sent nothing.', said[-1][1][1].strip()[:120], 'Check the USB cable of the Nano and that it is a data cable, then page Sensors and values, Test the TF-Luna.')
         return
     r = np.concatenate([np.array(d) for d in v]).reshape(-1, 4)
     weak = 100 * np.mean((r[:, 2] < 20) | (r[:, 3] < 100))
@@ -424,7 +442,7 @@ def check_battery(b, x, add):
         add('look', next(s for s, u in held if u < LOW_V), f'The battery went down to {low:.1f} V at {x.clock(t)}.', 'It is nearly empty, or a plug or wire is too thin for the current.', 'Charge it before the next run.')
 
 
-CHECKS = (check_program, check_lidar, check_dig_point, check_camera, check_stuck, check_rounds, check_bucket, check_brake, check_stm_log, check_serial, check_tof, check_luna, check_battery)
+CHECKS = (check_program, check_lidar, check_direction, check_dig_point, check_camera, check_stuck, check_rounds, check_bucket, check_brake, check_stm_log, check_serial, check_tof, check_luna, check_battery)
 # the old `bad` and `odd` lines that no check above words itself: what they start with -> why, what to do
 OLD = (('The recording has no position', 'The STM32 or the position program did not start, or the run was very short.', 'Switch AUTO off and on again; check the STM32 wires.'),
        ('It never drove', 'The emergency brake program did not start.', 'Switch AUTO off, wait 5 s, switch it on again.'),
@@ -619,7 +637,7 @@ def report(name, b):
     brief += saw_lines(saw)
     turns = find(r'blocked: turn')
     brief.append(f"Turned away from something {many(len(turns), 'time')}, backed out {many(len(backs), 'time')}.")
-    x = SimpleNamespace(t0=t0, off=off, log=log, plan=plan, rounds=rounds, ends=ends, by_hand=by_hand, never=never, dead=False, marks=marks, fails=fails, digs=good(digs),
+    x = SimpleNamespace(t0=t0, off=off, od=od, log=log, plan=plan, rounds=rounds, ends=ends, by_hand=by_hand, never=never, dead=False, marks=marks, fails=fails, digs=good(digs),
                         find=lambda pattern, who=None: [q for q in find(pattern, who) if t0 <= q[0] <= off - 1.0],        # not what starting and switching off bring
                         clock=lambda t: clock(t - t0))
     found = issues(b, x, bad, odd)

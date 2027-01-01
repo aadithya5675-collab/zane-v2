@@ -51,7 +51,7 @@ def test_the_camera_program_tells_the_way(monkeypatch):
     yaw, now, sent, said = 2.0, [100.0], [], []
     pics = [cv2.imencode('.jpg', cv2.resize(see(i * 0.05, 0, 0), (1536, 864)))[1].tobytes() for i in range(13)]
     log = NS(info=lambda m, **k: said.append(m), warn=lambda m, **k: said.append(m))
-    me = NS(cfg=dict(cam_h=0.24, cam_x=LENS, pitch_deg=9.0), frame=None, yaw=deque(maxlen=40), tilts=[1], tilt=(0.0, 0.0),
+    me = NS(cfg=dict(cam_h=0.20, way_h=0.24, cam_x=LENS, pitch_deg=9.0, tag_cm=0.0), frame=None, yaw=deque(maxlen=40), tilts=[1], tilt=(0.0, 0.0),
             motion_pub=NS(publish=lambda m: sent.append(tuple(m.data))), get_logger=lambda: log)
 
     def ok():                                                   # each time round the loop 20 ms pass

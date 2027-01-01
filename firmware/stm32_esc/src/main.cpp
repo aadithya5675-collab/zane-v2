@@ -125,6 +125,8 @@ int bseg_n = 0, bseg_i = 0;
 uint32_t bseg_start = 0;
 long bucket_id = -1;
 bool bucket_active = false;
+uint32_t home_start = 0, home_ms = 0;          // the bucket goes back to idle while the Pi drives on already (operator 2027-01-01): since when, how long, 0 = it does not
+int home_t = 0, home_l = 0;                    // and from where
 char bucket_routine = 0;
 int dumps = 0;                                 // done in this AUTO run: every dump is DUMP_RISE higher than the one before, the berm grows (operator 2026-12-31)
 char bucket_last[40] = "";                     // last #X body, re-sent if the Pi repeats a finished id
@@ -589,6 +591,7 @@ void start_bucket(long id, char routine) {
     bseg[i] = {s->ms ? (uint32_t)s->ms : max((uint32_t)50, (uint32_t)(secs * 1000)), t, l, t1, l1, s->drive, s->shake_deg * B_US_PER_DEG, s->shake_hz};
     t = t1; l = l1;
   }
+  home_ms = 0;
   bucket_id = id; bucket_routine = routine; bucket_active = true; bucket_last[0] = '\0';
   bseg_i = 0; bseg_start = millis();
   pi_drive = 'X'; holding = false; i_term = 0.0f;
@@ -612,6 +615,13 @@ void run_bucket(float dt, uint32_t now) {
     return;
   }
   const BSeg &s = bseg[bseg_i];
+  if (bucket_routine == 'D' && bucket_id >= 0 && bseg_i && bseg_i == bseg_n - 1 && !s.drive && s.t1 == IDLE_TILT) {      // the sand is out: done for the Pi, the way back goes on beside it
+    home_start = now - el; home_ms = s.ms; home_t = s.t0; home_l = s.l0;
+    write_esc(0, 0); holding = false; i_term = 0.0f;
+    pi_tilt = constrain(s.t1, SERVO_MIN, SERVO_MAX); pi_lift = s.l1;
+    finish_bucket(lift_ctl.lost ? "JUMP" : "OK");
+    return;
+  }
   float f = (float)el / s.ms;
   float t = s.t0 + (s.t1 - s.t0) * f, l = s.l0 + (s.l1 - s.l0) * f;
   t += s.shake_us * sinf(6.2831853f * s.shake_hz * el * 0.001f);
@@ -646,6 +656,12 @@ void run_auto(float dt, uint32_t now) {
     float steer = steer_pid(pi_arg, pi_arg == 0.0f, (float)pi_effort, dt);   // + steer = turn left either way
     write_esc(dir * pi_effort + steer, dir * pi_effort - steer);
   }
+  if (home_ms && now - home_start >= home_ms) home_ms = 0;
+  if (home_ms && pi_tilt && pi_lift && !bucket_active) {
+    float f = (float)(now - home_start) / home_ms;
+    write_servos(home_t + lroundf((pi_tilt - home_t) * f), lift_cmd(home_l + (pi_lift - home_l) * f));
+    return;
+  }
   write_servos(pi_tilt, pi_lift);              // held through a Pi failsafe: a lifted load must not drop; OFF releases
 }
 
@@ -671,7 +687,7 @@ void update_mode(uint32_t now) {
     pi_failsafe = true; pi_drive = 'S';         // entering/leaving AUTO: wait for a fresh stop from the Pi
     if (mode == M_AUTO && prev == M_MANUAL) { pi_tilt = out_tilt; pi_lift = lift_ctl.seen ? lift_now() : 0; }   // hold them where they are
     else { pi_tilt = pi_lift = 0; }
-    hand_key = 0; held = 0;
+    hand_key = 0; held = 0; home_ms = 0;
     if (mode == M_AUTO) reset_gyro();           // operator 2026-12-29: every autonomy starts from 0
     char e[24];
     snprintf(e, sizeof e, "E,%lu,%c", (unsigned long)now, mode);

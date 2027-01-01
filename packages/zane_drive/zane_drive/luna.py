@@ -1,11 +1,10 @@
-"""The TF-Luna on a servo at the front (operator 2026-12-31). A XIAO ESP32 (firmware/tf_scan) swings it to and fro and sends every distance with its angle over USB. That port belongs to
-battery.py, as the data logger's lines come through it too; stm_bridge hands the distances on (/luna_raw) to camera_hazards, run.launch.py luna:=true; what is done with them:
-hazard_map.Swept. Without the XIAO the run goes on with the camera alone. Test it alone: bench/scan_check.py"""
+"""The TF-Luna at the front, looking at one line straight ahead (operator 2027-01-01). It is wired to the Nano of the data logger (firmware/nano_logger), which sends every distance over USB. That
+port belongs to battery.py; stm_bridge hands the distances on (/luna_raw) to camera_hazards, run.launch.py luna:=true; what is done with them: hazard_map.Straight. Without it the run goes on
+with the camera alone. Test it alone: bench/luna_check.py. On a servo with a XIAO, as planned on 31 December: commit 7787684."""
 import os
 import time
 
-HOLD = '/dev/shm/zane_xiao_test'                # bench/scan_check.py is at the port: battery.py lets go of it
-USB = 0x303A                                    # the maker of the XIAO's USB port
+HOLD = '/dev/shm/zane_luna_test'                # bench/luna_check.py is at the port: battery.py lets go of it
 
 
 def held():
@@ -40,13 +39,13 @@ class Reader:
             self.say('luna: ' + text)
 
     def at(self, ms):
-        """When it was measured: the XIAO's clock, set by the readings that came through fastest (a busy Pi hands them out up to 0.1 s late)"""
+        """When it was measured: the Nano's clock, set by the readings that came through fastest (a busy Pi hands them out up to 0.1 s late)"""
         late = time.time() - ms / 1000
-        self.late = late if self.late is None or abs(late - self.late) > 1.0 else min(late, self.late + 1e-5)      # its clock may be 0.1 % slow
+        self.late = late if self.late is None or abs(late - self.late) > 1.0 else min(late, self.late + 1e-4)      # its clock may be 0.5 % slow
         return self.late + ms / 1000
 
     def feed(self, text):
-        """The XIAO's lines, some at a time"""
+        """The Nano's lines, some at a time"""
         rows = [got for got in map(parse, text.splitlines()) if got]
         if rows:
             self.at(rows[-1][0])                        # the newest came through fastest
@@ -57,4 +56,4 @@ class Reader:
 
     def check(self):
         if time.monotonic() - self.heard > 3.0:
-            self.tell('no distances: is the XIAO on USB? TF-Luna pin 3 on D7, pin 1 on 5V, pin 4 on GND?')
+            self.tell('no distances: is the Nano on USB? TF-Luna pin 3 on its D0, pin 1 on 5 V, pin 4 on GND?')

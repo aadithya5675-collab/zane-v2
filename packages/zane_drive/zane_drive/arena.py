@@ -36,23 +36,12 @@ def lines(edge, q, reach):
     return p[np.hypot(*p.T) < reach] @ rot(q[2])
 
 
-def in_start(c, q, inset):
-    """Is q (x, y) this far inside the start zone, 2 x 2 m in the corner behind the start at its left?"""
-    x0, _, _, y1 = box(c)
-    return inset <= q[0] - x0 <= 2.0 - inset and inset <= y1 - q[1] <= 2.0 - inset
-
-
 def in_open(c, p):
     """Which of p (N, 2) lie in the obstacle zone: between the start and construction zones, 2 m deep, and the excavation zone, the last 1.5 m"""
     return (p[:, 0] > 2.0 - c['arena_back']) & (p[:, 0] < c['arena_long'] - c['arena_back'] - 1.5)
 
 
-def through_start(c, a, b, inset):
-    """The point this far inside the start zone by which the way from a to b is the shortest."""
-    x0, _, _, y1 = box(c)
-    x, y = np.meshgrid(x0 + np.linspace(inset, 2.0 - inset, 41), y1 - np.linspace(inset, 2.0 - inset, 41))
-    k = (np.hypot(x - a[0], y - a[1]) + np.hypot(x - b[0], y - b[1])).argmin()
-    return round(float(x.flat[k]), 2), round(float(y.flat[k]), 2)
+NUMBERS = {11: 'board_back_1', 12: 'board_back_2', 21: 'board_left_1', 22: 'board_left_2'}          # which printed tag (tags.py) goes on which board
 
 
 def places(c):
@@ -205,3 +194,45 @@ class Boards:
         self.last, self.v = now, 1 / (1 / self.v + 1 / 0.15 ** 2)          # step by step: the first could have been something else
         self.known |= bool(far <= 3.5)
         return (*np.median(c, 0), wrap(self.x[0]))
+
+
+class Tags:
+    """Where the start is in the odometry frame, corrected by the numbered tags the camera reads on the boards (tags.py, operator 2027-01-01): a Kalman filter of
+    the rover's place and heading in the route's frame. The way driven makes them less sure, every tag surer, each by how well a picture can tell."""
+    def __init__(self, cfg):
+        self.at = dict(zip([n for n, k in NUMBERS.items() if cfg[k]], places(cfg)[:, :2]))
+        self.P, self.then, self.odo, self.odd = np.diag((0.5, 0.5, math.radians(5))) ** 2, None, None, 0         # started again in the middle of a run: it may be anywhere
+
+    def begin(self, now, odo):
+        """AUTO starts: it was put down by hand, to 10 cm and 3 deg."""
+        self.P, self.then, self.odo = np.diag((0.1, 0.1, math.radians(3))) ** 2, now, odo
+
+    def look(self, now, start, odo, seen):
+        """start, odo: poses in the odometry frame, odo when the picture was taken; seen: [(number, m ahead, m left)]. -> the new start or None"""
+        me = np.array((*(rot(-start[2]) @ np.subtract(odo[:2], start[:2])), wrap(odo[2] - start[2])))
+        if self.then is not None:                                 # 60 cm off after a round of 2 minutes (1 January), and 2 deg a minute
+            dx, dy = rot(-start[2]) @ np.subtract(odo[:2], self.odo[:2])
+            F = np.array(((1.0, 0.0, -dy), (0.0, 1.0, dx), (0.0, 0.0, 1.0)))
+            self.P = F @ self.P @ F.T + np.diag((0.055, 0.055, math.radians(0.25))) ** 2 * max(now - self.then, 0.0)
+        self.then, self.odo, moved = now, tuple(odo), False
+        for n, *z in seen:
+            if n not in self.at:
+                continue
+            turn = rot(-me[2])
+            at, far = turn @ (self.at[n] - me[:2]), math.hypot(*z)
+            H = np.column_stack((-turn, (at[1], -at[0])))
+            u = np.array(z) / far                                 # its distance by its size, to 7 cm at 3 m; its direction to 1.5 deg: how the camera and the board are mounted
+            R = (0.02 + 0.01 * far + 0.003 * far ** 2) ** 2 * np.outer(u, u) + (0.02 + 0.025 * far) ** 2 * (np.eye(2) - np.outer(u, u))
+            e, S = z - at, np.linalg.inv(H @ self.P @ H.T + R)
+            if e @ S @ e > 14.0:                                  # not where it can be: another one, or the board fell over; five in a row are right after all
+                self.odd += 1
+                if self.odd < 5:
+                    continue
+                self.P = self.P * 10.0
+                S = np.linalg.inv(H @ self.P @ H.T + R)
+            K = self.P @ H.T @ S
+            me, self.P, self.odd, moved = me + K @ e, (np.eye(3) - K @ H) @ self.P, 0, True
+        if not moved:
+            return None
+        h = wrap(odo[2] - me[2])
+        return (*(np.array(odo[:2]) - rot(h) @ me[:2]), h)

@@ -15,8 +15,8 @@ points are only ADDED to the lidar points before its unchanged decide().
   map       only with the network fine-tuned for it (train/ft_craters.py, 2026-12-23; its file says so): zane_drive/hazard_map.py reads
             the craters off the depth, lays them on the ground and votes over the frames. The list of craters and rocks goes to
             /camera/map (String, JSON) and with a picture into the run's folder (map.json, map.png)
-  luna      the TF-Luna on a servo (luna.py, luna:=true): it confirms the camera's craters; with luna_act it takes away those it saw flat
-            (hazard_map.Swept); without it that is only recorded. Its readings go to /luna: time (s, without the thousands), degrees left, cm, strength, ...
+  luna      the TF-Luna, one line straight ahead (luna.py, luna:=true): it confirms the camera's craters; with luna_act it takes away those it saw flat
+            (hazard_map.Straight); without it that is only recorded. Its readings go to /luna: time (s, without the thousands), degrees left, cm, strength, ...
   tof       two fixed VL53L0X, not fitted (tof.py, tof:=true; beam_act): a hole one of the distance sensors looks into goes on that map too, sized by the camera if it sees a crater there, and
             counts whatever crater_act says. With crater_act false only those do: the ToF decides, the camera gives the size (as in zane v1)
   memory    hazard points moved into the yalio odometry frame with the pose AT CAPTURE TIME (a 1 s old frame is 0.35 m
@@ -50,7 +50,7 @@ from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from std_msgs.msg import Float32, Float32MultiArray, Float64MultiArray, Int32MultiArray, String  # noqa: E402
 
-from zane_drive import cam_detect, hazard_map, luna, parallax, state, tof  # noqa: E402
+from zane_drive import cam_detect, hazard_map, luna, parallax, state, tags, tof  # noqa: E402
 from zane_drive.goal import to_odom  # noqa: E402
 from zane_drive.cam_odom import CamOdom, half  # noqa: E402
 from zane_drive.gyro_odom import add_yaw, heading_at  # noqa: E402
@@ -103,7 +103,9 @@ class CameraHazards(state.Steady, Node):
              'cell_m': 0.05, 'max_cells': 3000, 'confirm_cells': 2, 'act_near_m': 0.75, 'crater_act': True,
              'tof': False, 'luna': False, 'beam_act': False, 'beam_dip_cm': 4.0, 'beam_hole_cm': 8.0,        # the distance sensors at the front (tof.py): off, they are only recorded
              'luna_act': False, 'luna_deep_cm': 6.0,
+             'tag_cm': 0.0,                                    # side of the black square of the numbered tags on the boards (tags.py); 0 = not looked for
              'fusion': False,                                  # measure the way driven too (cam_odom.py), for gyro_odom
+             'way_h': 0.25,                                    # m, the lens height only for that way: with cam_h it came out 10 % too short on all runs since the mount of 2026-12-28
              'own_tilt': False, 'map_ttl': 60.0,              # only with the fine-tuned model and a level camera: tilt read from every picture (at 13 deg down a wall 1.1 m ahead came out at 3 m); s a crater or rock stays
              'pair_m': 0.22, 'bare_votes': [0.3, 0.25, 0.15, 0.05, 0.0], 'bare_side': 0.62, 'pit_sure': 0.035}          # what bare ground takes off the map, by distance (hazard_map.BARE) and to the side
         for k, v in p.items():
@@ -164,7 +166,7 @@ class CameraHazards(state.Steady, Node):
         self.dip_pub, self.dips = self.create_publisher(Float32MultiArray, 'camera/dips', 10), collections.deque(maxlen=60)      # (t, x, y) of every dip, odometry frame
         self.status_pub = self.create_publisher(String, 'camera/status', 10)
         self.map_pub = self.create_publisher(String, 'camera/map', 10)
-        self.track = []
+        self.track, self.tagged = [], (0.0, [])              # when a tag was last seen, and which
         self.create_timer(0.1, self._publish)
         if self.map is not None:
             self.create_timer(2.0, self._publish_map)
@@ -179,23 +181,26 @@ class CameraHazards(state.Steady, Node):
             self.yaw = collections.deque(maxlen=40)              # (t, unwrapped yaw)
             self.create_subscription(Float32, 'stm/yaw', lambda m: add_yaw(self.yaw, time.time(), float(m.data)), 20)
             self.motion_pub = self.create_publisher(Float64MultiArray, 'camera/motion', 10)
+            self.tag_pub = self.create_publisher(Float32MultiArray, 'camera/tags', 10)           # to forward_avoid: where it was, then number, m ahead, m left of each
             threading.Thread(target=state.again, args=(self, self._measure), daemon=True).start()
         names = ['left', 'right'] * c['tof']
         self.drive, self.tof = (0.0, 0, 0), None                 # when they changed to this, how much forward right and left, us
+        self.noses = collections.deque([(0.0, 0.0)], maxlen=100)      # (t, rad up)
+        if (names or c['luna']) and self.map is not None:
+            self.create_subscription(Float32MultiArray, 'stm/tilt', lambda m: self.noses.append((time.time(), m.data[0])), 20)
         if names and self.map is not None:
-            self.beams, self.nose = {n: tof.Beam(n, c['beam_dip_cm'], c['beam_hole_cm']) for n in names}, (0.0, 0.0)
-            self.create_subscription(Float32MultiArray, 'stm/tilt', self._on_tilt, 20)
+            self.beams = {n: tof.Beam(n, c['beam_dip_cm'], c['beam_hole_cm']) for n in names}
             self.create_subscription(Int32MultiArray, 'esc/pulse_us', self._on_pulses, 10)
             self.tof_pub = self.create_publisher(Float32MultiArray, 'tof', 10)
             self.tof = tof.Reader(names, self._on_tof, self.get_logger().warn,
                                   lambda: self.tof_pub.publish(Float32MultiArray(data=[self.tof.now[n] for n in tof.BEAMS])))         # left, right, luna in cm; 0 switched off, -1 no echo, -2 does not answer
             self.tof.start()
-        self.swept, self.raw = None, []
+        self.line, self.raw, self.rows = None, [], []
         if c['luna'] and self.map is not None:
-            self.swept, self.luna_pub = hazard_map.Swept(c['luna_deep_cm'] / 100), self.create_publisher(Float32MultiArray, 'luna', 10)
+            self.line, self.luna_pub = hazard_map.Straight(c['luna_deep_cm']), self.create_publisher(Float32MultiArray, 'luna', 10)
             self.flat_pub = self.create_publisher(Float32MultiArray, 'camera/flat', 10)          # to forward_avoid: forget these too
             reader = luna.Reader(self._on_luna, self.get_logger().warn)
-            self.create_subscription(String, 'luna_raw', lambda m: reader.feed(m.data), 20)     # from stm_bridge, which has the XIAO's port
+            self.create_subscription(String, 'luna_raw', lambda m: reader.feed(m.data), 20)     # from stm_bridge, which has the Nano's port
             self.create_timer(1.0, reader.check)
         if c['overlay_port']:
             threading.Thread(target=self._serve, daemon=True).start()
@@ -214,22 +219,19 @@ class CameraHazards(state.Steady, Node):
         if now != self.drive[1:]:
             self.drive = (time.time(), *now)
 
-    def _on_tilt(self, m):
-        self.nose = time.time(), m.data[0]
-
     def _on_luna(self, t, deg, cm, strength):
-        """Every reading of the TF-Luna on its servo (luna.py)."""
+        """Every reading of the TF-Luna (luna.py)."""
         self.raw += [t % 1000.0, deg, cm, strength]
         if len(self.raw) >= 40:
             self.luna_pub.publish(Float32MultiArray(data=[float(v) for v in self.raw]))
             self.raw = []
-        rows = self.swept.add(t, deg, cm / 100) if luna.good(cm, strength) else None
-        if not rows:
-            return
-        with self.lock:
-            if len(self.odom) > 1:
-                for x, y, deep in self.swept.look(rows, self.odom, self.map):
-                    self._say_luna(f'the crater at ({x:.1f}, {y:.1f}) is one, {100 * deep:.0f} cm deep')
+        if luna.good(cm, strength) and abs(t - self.noses[-1][0]) < 0.3:           # without the angle of the nose it cannot tell sand from a hole
+            self.rows.append((t, cm))
+        if len(self.rows) >= 10:
+            rows, self.rows = self.rows, []
+            with self.lock:
+                if len(self.odom) > 1:
+                    self.line.look(rows, self.noses, self.odom, self.map)
 
     def _say_luna(self, text):
         self.get_logger().info(f"luna: {text}{'' if self.cfg['luna_act'] else ' (only recorded)'}", throttle_duration_sec=2.0)
@@ -237,7 +239,7 @@ class CameraHazards(state.Steady, Node):
     def _on_tof(self, name, cm):
         """Every reading of a distance sensor (tof.py's thread)."""
         now, (_, right, left) = time.time(), self.drive
-        said = self.beams[name].add(cm, self.nose[1] if now - self.nose[0] < 0.1 else None, min(right, left) > 20)
+        said = self.beams[name].add(cm, self.noses[-1][1] if now - self.noses[-1][0] < 0.1 else None, min(right, left) > 20)
         pose = said and (self._pose_at(now) or self.odom and self.odom[-1][1:])         # the odometry a little late: 5 cm off is better than a hole not said, it is said only once
         if not pose:
             return
@@ -326,7 +328,8 @@ class CameraHazards(state.Steady, Node):
     def _measure(self):
         """The way driven: /camera/motion = from when, until when (s), how far (m, in the directions the gyro counts from). Every second picture is enough
         (its accuracy was measured with 2.5 a second) and leaves the processor to the depth network."""
-        o, done, said, n, good, busy = CamOdom(self.cfg['cam_h'], (self.cfg['cam_x'], 0.0), self.cfg['pitch_deg']), 0.0, time.time(), 0, 0, 0.0
+        o, done, said, n, good, busy = CamOdom(self.cfg['way_h'], (self.cfg['cam_x'], 0.0), self.cfg['pitch_deg']), 0.0, time.time(), 0, 0, 0.0
+        find = tags.Finder(self.cfg['tag_cm'] / 100, self.cfg['cam_x'], self.cfg['cam_h'], self.cfg['pitch_deg']) if self.cfg['tag_cm'] else None
         while rclpy.ok():
             fr, yaw = self.frame, list(self.yaw)
             if fr is None or fr[1] - done < 0.3 or len(yaw) < 2 or yaw[-1][0] < fr[1]:
@@ -342,10 +345,25 @@ class CameraHazards(state.Steady, Node):
                 self.get_logger().warn(f'camera way: {e}', throttle_duration_sec=5.0)
             if way:
                 self.motion_pub.publish(Float64MultiArray(data=[float(v) for v in way]))
+            if find is not None and abs(heading_at(yaw, done) - heading_at(yaw, done - 0.15)) < math.radians(2.5):           # blurred in a turn
+                self._look_for_tags(find, fr[0], done)
             n, good, busy = n + 1, good + bool(way), busy + time.thread_time() - start
             if time.time() - said > 5.0:
                 self.get_logger().info(f'camera way: {good} of {n} pictures measured, {1000 * busy / n:.0f} ms each {o.why}')
                 said, n, good, busy = time.time(), 0, 0, 0.0
+
+    def _look_for_tags(self, find, jpg, t):
+        """The numbered tags on the boards in the start zone, for forward_avoid: where the rover was when the picture was taken, then number, m ahead, m left of each."""
+        try:
+            seen, pose = find.look(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_GRAYSCALE)), self._pose_at(t)
+        except Exception as e:  # noqa: BLE001  (a broken picture)
+            self.get_logger().warn(f'tags: {e}', throttle_duration_sec=5.0)
+            return
+        if seen:
+            self.tagged = t, seen
+            self.get_logger().info('tags: ' + ', '.join(f'{k} at {math.hypot(x, y):.2f} m' for k, x, y in seen), throttle_duration_sec=5.0)
+            if pose is not None:
+                self.tag_pub.publish(Float32MultiArray(data=[float(v) for v in (*pose, *(v for q in seen for v in q))]))
 
     def _ground(self, raw):
         """The plane of the sand. Right in front of a heap its slope fills the view and wins (craters metres deep behind it): a plane more than 6 deg
@@ -460,6 +478,9 @@ class CameraHazards(state.Steady, Node):
             self.state, self.reason = 'invalid', st.get('reason', '?')
             self.get_logger().warn(f"camera frame not used: {self.reason}", throttle_duration_sec=2.0)
         ov = cam_detect.overlay(small, dbg, st)
+        if t_cap - self.tagged[0] < 1.0:
+            for i, (k, x, y) in enumerate(self.tagged[1]):
+                cv2.putText(ov, f'tag {k}: {math.hypot(x, y):.2f} m', (4, 50 + 18 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
         self.overlay_jpg = cv2.imencode('.jpg', ov, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
         if self.save_dir:
             meta = {'wait_ms': 1e3 * (t0 - t_cap), 'net_ms': 1e3 * (t1 - t0), 'post_ms': 1e3 * (time.time() - t1), 't_cap': t_cap, 'age': age, 'pose': pose, 'status': st, 'pts': pts.tolist(), 'kinds': list(kinds),
@@ -512,12 +533,13 @@ class CameraHazards(state.Steady, Node):
             allp, craters = (np.array(q, np.float64).reshape(-1, 2) * c['cell_m'] for q in (act, sus))
             if self.map is not None:                       # rocks: the memory above shows them sooner, the map longer and whole
                 craters, rocks = (self.map.points(kind, now, c['map_ttl'], od and od[1:3], c['keep_near_m']) for kind in (hazard_map.CRATER, hazard_map.ROCK))
-                if self.swept is not None:
-                    craters, gone = self.swept.keep(self.map, craters, c['luna_act'])
+                if self.line is not None:
+                    craters, told = self.line.keep(self.map, craters, c['luna_act'])
+                    gone = [v for x, y, one in told if not one for v in (float(x), float(y))]
                     if gone and c['luna_act']:
-                        self.flat_pub.publish(Float32MultiArray(data=[float(v) for q in gone for v in q]))
-                    for x, y in gone:
-                        self._say_luna(f'no crater at ({x:.1f}, {y:.1f}), it is flat there')
+                        self.flat_pub.publish(Float32MultiArray(data=gone))
+                    for x, y, one in told:
+                        self._say_luna(f'the crater at ({x:.1f}, {y:.1f}) is one' if one else f'no crater at ({x:.1f}, {y:.1f}), it is flat there')
                 holes = self.map.points(hazard_map.HOLE, now, c['map_ttl'], od and od[1:3], c['keep_near_m'])
                 allp, craters = np.vstack((allp, rocks, holes, craters) if c['crater_act'] else (allp, rocks, holes)), np.vstack((craters, holes))
         self.crater_pub.publish(Float32MultiArray(data=craters.astype(np.float32).ravel().tolist()))

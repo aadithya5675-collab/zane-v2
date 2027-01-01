@@ -376,7 +376,7 @@ function logicTab() {
     }
     const field = number && on && el('input', { type: 'number', step: 'any', value: x ?? '', ariaLabel: l.name + ', number', onchange: () => { set(l.id, field.value === '' ? null : +field.value); again() } })
     return el('div', { className: 'logic' + (l.id in changed ? ' new' : '') }, el('label', {}, el('input', { type: 'checkbox', className: 'sw', role: 'switch', checked: on, ariaLabel: l.name, onchange: e => flip(e.target.checked) }), el('span', {}, el('b', { textContent: l.name }), el('span', { className: 'soft', textContent: l.off }))),
-      field || el('span'), el('span', { className: 'soft', textContent: field ? { start_cross_m: 'm', dig_step_m: 'm', felt_deg: '°', camera_wait_s: 's', battery_ref_v: 'V' }[l.id.split('.')[1]] : '' }))
+      field || el('span'), el('span', { className: 'soft', textContent: field ? { tag_cm: 'cm', dump_aim_deg: '°', dig_step_m: 'm', felt_deg: '°', camera_wait_s: 's', battery_ref_v: 'V' }[l.id.split('.')[1]] : '' }))
   }
   return [el('section', {}, el('h2', { textContent: 'New logic, still being tried' }), el('p', { className: 'soft', textContent: 'Only what is new or needs tuning. Everything that is tested and works is always on.' }),
       el('p', { className: 'soft', style: 'margin-top:10px', textContent: 'The line below each name says what happens when it is off. Then press Set values.' })),
@@ -451,20 +451,44 @@ let walls = {}, sideNote = '', sensorSaid = [], working = ''
 const set = (id, x) => { const v = values.find(v => v.id === id); if (x === v.value) delete changed[id]; else changed[id] = x }
 const mid = list => list.reduce((a, b) => a + b, 0) / list.length
 async function ask(what, path, body) { working = what; draw(); const r = await post(path, { data, changed, ...body }).catch(gone); working = ''; return r ?? {} }
+// the white boards: how many, at which wall, how far. Up to two at each of the two walls (arena.py places)
+const val = id => now(values.find(v => v.id === 'fa.' + id))
+const boards = () => [['back', 1], ['back', 2], ['left', 1], ['left', 2]].map(([wall, i]) => ({ wall, d: val(`board_${wall}_${i}`) })).filter(b => b.d > 0)
+function putBoards(list) {
+  for (const wall of ['back', 'left']) { const d = list.filter(b => b.wall === wall).map(b => b.d); for (const i of [1, 2]) set(`fa.board_${wall}_${i}`, d[i - 1] ?? 0) }
+  again()
+}
+function boardsPart() {
+  const list = boards(), count = w => list.filter(b => b.wall === w).length, WALL = { back: 'behind the rover', left: 'left of the rover' }
+  const cm = (label, get, put, tip) => { const i = el('input', { type: 'number', step: 1, value: Math.round(get() * 1000) / 10, ariaLabel: label }); i.onchange = () => { if (i.value !== '') put(Math.round(+i.value * 10) / 1000); again() }; return el('label', { className: 'f', title: tip || '' }, label, el('span', {}, i, el('i', { textContent: 'cm' }))) }
+  const many = n => { const l = boards(); while (l.length > n) l.pop(); while (l.length < n) { const w = l.filter(b => b.wall === 'back').length < 2 ? 'back' : 'left', other = l.find(b => b.wall === w); l.push({ wall: w, d: other ? (other.d > 1.1 ? other.d - .8 : other.d + .8) : .8 }) } putBoards(l) }
+  const k = 100, X = x => 14 + k * x, Y = y => 14 + k * y, bo = val('board_back_off'), lo = val('board_left_off'), ab = val('arena_back'), al = val('arena_left'), far = Math.max(2.3, ab + .6, al + .6, ...list.map(b => b.d + .4)), n = { back: 0, left: 0 }
+  const dim = (x1, y1, x2, y2, t, dx, dy, end) => `<path d="M${X(x1)} ${Y(y1)}L${X(x2)} ${Y(y2)}" stroke="var(--soft)" stroke-dasharray="4 3"/><text x="${(X(x1) + X(x2)) / 2 + dx}" y="${(Y(y1) + Y(y2)) / 2 + dy}" text-anchor="${end || 'middle'}">${t}</text>`
+  const pic = el('div', {}); pic.innerHTML = `<svg viewBox="0 0 ${X(far) + 20} ${Y(far) + 10}" role="img" aria-label="Start zone from above with the boards" style="max-height:420px"><rect x="14" y="14" width="${k * far}" height="${k * far - 10}" fill="var(--sand)"/><path d="M14 ${Y(far) - 10}V14H${X(far)}" fill="none" stroke="var(--ink)" stroke-width="5"/>
+    ${dim(0, al, ab, al, Math.round(ab * 100), 0, 18)}${dim(ab, 0, ab, al, Math.round(al * 100), 6, 4, 'start')}${rover(X(ab), Y(al), k)}
+    ${list.map((b, i) => b.wall === 'back' ? `<rect x="${X(bo) - 3}" y="${Y(b.d) - 14}" width="6" height="28" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/><text class="n" x="${X(bo) + 10}" y="${Y(b.d) + 5}">${i + 1}</text>` : `<rect x="${X(b.d) - 14}" y="${Y(lo) - 3}" width="28" height="6" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/><text class="n" x="${X(b.d)}" y="${Y(lo) + 22}" text-anchor="middle">${i + 1}</text>`).join('')}</svg>`
+  return el('section', {}, el('div', { className: 'head' }, el('h2', { textContent: 'White boards at the start' }), el('span', { className: 'grow' }), 'How many', el('div', { className: 'seg' }, [2, 3, 4].map(q => button(String(q), `${q} boards`, () => many(q), { ariaPressed: list.length === q })))),
+    el('p', { className: 'soft', textContent: 'Seen from above, the rover looks to the right. The corner is the one behind the rover at its left. Measure to the middle of each board; their middle has to be 27 cm above the ground.' }), pic,
+    el('div', { className: 'cards', style: 'margin-top:12px' }, list.map((b, i) => el('div', { className: 'card' }, el('div', { className: 'top' }, el('span', { className: 'no', textContent: i + 1 }), choose(b.wall, Object.entries(WALL), `Board ${i + 1} stands`, w => { if (w !== b.wall && count(w) > 1) return; const l = boards(); l[i] = { ...l[i], wall: w }; putBoards(l) })),
+      cm(`Board ${i + 1}: corner to its middle`, () => b.d, d => { const l = boards(); l[i] = { ...l[i], d }; putBoards(l) }, 'Along its wall')))),
+    el('div', { className: 'cards', style: 'margin-top:12px' }, el('div', { className: 'card' }, el('b', { textContent: 'Gap to the wall' }), el('div', { className: 'two' }, cm('Boards behind', () => bo, v => set('fa.board_back_off', v), 'From the wall behind to the board'), cm('Boards at the left', () => lo, v => set('fa.board_left_off', v), 'From the left wall to the board'))),
+      el('div', { className: 'card' }, el('b', { textContent: 'Rover at the start' }), el('div', { className: 'two' }, cm('Lidar to the wall behind', () => ab, v => set('fa.arena_back', v)), cm('Lidar to the left wall', () => al, v => set('fa.arena_left', v))))),
+    el('p', { className: 'soft', style: 'margin-top:10px', textContent: 'At most two boards at each wall. Boards at one wall have the same gap to it. The switch for the correction is on the page Logic.' }))
+}
 function valuesTab() {
   const F = { front: 'Front', left: 'Left side', right: 'Right side', back: 'Back' }, got = Object.values(walls), yaw = got.length && Math.atan2(mid(got.map(w => Math.sin(w.yaw * Math.PI / 180))), mid(got.map(w => Math.cos(w.yaw * Math.PI / 180)))), deg = yaw * 180 / Math.PI
   const cm = (a, b) => { const l = [walls[a]?.off, walls[b] && -walls[b].off].filter(v => v !== undefined); return l.length ? +mid(l).toFixed(3) : null }, x = cm('front', 'back'), y = cm('left', 'right'), nowYaw = now(values.find(v => v.id === 'arg.lidar_yaw')) * 180 / Math.PI
   const face = f => button(working === f ? 'Measuring…' : F[f], `${F[f]} faces the wall: measure`, async () => { const r = await ask(f, '/api/wall', { face: f }); if (r.face) walls[f] = r; sideNote = r.error || ''; draw() }, { disabled: !!working })
   const sensor = (t, d) => button(working === d ? 'Working…' : t, t, async () => { const r = await ask(d, '/api/sensors', { do: d }); sensorSaid = r.said?.length ? r.said : [r.error || 'No answer']; draw() }, { disabled: !!working })
-  const groups = [...new Set(values.map(v => v.group))].filter(g => !['Driving by hand', 'Logic'].includes(g))        // those have their own pages
+  const groups = [...new Set(values.map(v => v.group))].filter(g => !['Driving by hand', 'Logic', 'White boards'].includes(g))        // those have their own pages
   return [[el('section', {}, el('h2', { textContent: 'Lidar: where it points' }), el('p', { className: 'soft', textContent: 'AUTO off. Put one side of the rover flat against a straight wall or board, not glass, and press that side. Only the lidar turns, about 10 s. Two sides or more are better.' }),
         el('div', { className: 'read' }, Object.keys(F).map(face), sideNote && el('span', { className: 'odd', textContent: sideNote })),
         got.length > 0 && el('table', { className: 'plain', style: 'margin-bottom:12px' }, el('tbody', {}, got.map(w => el('tr', {}, el('td', { textContent: F[w.face], style: 'font-weight:400' }), el('td', { textContent: `points ${w.yaw}°` }), el('td', { textContent: `wall ${(100 * w.far).toFixed(1)} cm from the lidar` }), el('td', { className: 'soft', textContent: got.length > 1 ? `${((w.yaw - deg + 540) % 360 - 180).toFixed(1)}° from the middle of all` : '' }))))),
         got.length > 0 && el('div', { className: 'read' }, el('b', { textContent: `Direction ${deg.toFixed(1)}°, set now ${nowYaw.toFixed(1)}°` }), button('Use it', 'Use this direction', () => { set('arg.lidar_yaw', +yaw.toFixed(3)); again() }),
           button(`Use the place too: ${[x !== null && `${(100 * x).toFixed(1)} cm ahead`, y !== null && `${(100 * y).toFixed(1)} cm left`].filter(Boolean).join(', ')}`, 'Only when the tyres or the bucket touched the wall', () => { if (x !== null) set('arg.lidar_x', x); if (y !== null) set('arg.lidar_y', y); again() }))),
       el('section', {}, el('h2', { textContent: 'TF-Luna: test' }),
-        el('div', { className: 'read' }, sensor('Test the TF-Luna', 'read'), el('span', { className: 'soft', textContent: 'AUTO off, rover still. It shows the ground from left to right, in cm above (+) or below (-) the rest, and a hole if it sees one.' })), sensorSaid.length > 0 && el('pre', { className: 'mono', textContent: sensorSaid.join('\n') }))],
-    el('div', {}, groups.map(g => el('section', {}, el('h2', { textContent: g }), values.filter(v => v.group === g).map(valueRow))))]
+        el('div', { className: 'read' }, sensor('Test the TF-Luna', 'read'), el('span', { className: 'soft', textContent: 'AUTO off, rover still. Once a second: how far it is to the ground straight ahead, and how much that spot lies above (+) or below (-) flat ground.' })), sensorSaid.length > 0 && el('pre', { className: 'mono', textContent: sensorSaid.join('\n') }))],
+    el('div', {}, boardsPart(), groups.map(g => el('section', {}, el('h2', { textContent: g }), values.filter(v => v.group === g).map(valueRow))))]
 }
 
 // ---------- the recorded runs

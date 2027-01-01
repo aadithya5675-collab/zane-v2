@@ -60,29 +60,30 @@ cam act_near_m | Nearer than this everything counts at once | m | 0.3 1.5 | From
 fa camera_grow_m | Extra room round what the camera saw | m | 0 0.15 | 0.15 boxed the rover in.
 det rock_h | Lowest rock that counts | m | 0.02 0.2 |
 det pitch_deg | The camera looks down by | deg | 0 30 | Measured against a wall on 28 December: 9.6.
-det h | Height of the lens | m | 0.15 0.35 | 1 cm wrong makes distances about 4 % wrong.
+det h | Height of the lens | m | 0.15 0.35 | For craters and rocks: 1 cm wrong makes their distance about 4 % wrong.
+cam way_h | Height of the lens for counting the way driven | m | 0.2 0.3 | 1 cm more counts 4 % more way. It drives too far: raise it. Too short: lower it.
 
-# TF-Luna on the servo
-cam luna_deep_cm | A hole: deeper than the sand beside it by | cm | 3 12 | The sensor itself is up to 6 cm off. In simulated drives 4 found more craters, but ten times as many false ones.
+# TF-Luna
+cam luna_deep_cm | A hole: deeper than the usual sand by | cm | 3 12 | The sensor itself is up to 6 cm off.
 
 # Arena
-fa arena_back | Start: rover's middle to the wall behind it | m | 0.3 8 |
-fa arena_left | Start: rover's middle to the wall at its left | m | 0.3 4.7 |
 fa arena_long | Length of the arena | m | 4 15 |
 fa arena_wide | Width of the arena | m | 2 10 |
 fa fence_m | The fence is inside the walls by | m | 0.1 0.6 | Not at the far wall behind the excavation zone: there it stops 60 cm short.
 fa fence_stop_m | Its front stops short of the fence by | m | 0.1 0.6 | More moves the dump point away from the wall: at 0.60 by 32 cm.
 
 # White boards
-fa board_back_1 | Along the wall behind: corner to the middle of board 1 | m | 0 5 | The corner behind the rover on the left. 0 = no board.
-fa board_back_2 | Along the wall behind: corner to the middle of board 2 | m | 0 5 | 0 = no board.
+fa arena_back | Start: rover's middle to the wall behind it | m | 0.3 8 |
+fa arena_left | Start: rover's middle to the wall at its left | m | 0.3 4.7 |
+fa board_back_1 | Along the wall behind: corner to the middle of board 1 | m | 0 5 | The corner behind the rover on the left. 0 = no board. Its ArUco: 11.
+fa board_back_2 | Along the wall behind: corner to the middle of board 2 | m | 0 5 | 0 = no board. Its ArUco: 12.
 fa board_back_off | Boards behind: how far in front of that wall | m | 0 2 |
-fa board_left_1 | Along the left wall: corner to the middle of board 1 | m | 0 5 | 0 = no board.
-fa board_left_2 | Along the left wall: corner to the middle of board 2 | m | 0 5 | 0 = no board.
+fa board_left_1 | Along the left wall: corner to the middle of board 1 | m | 0 5 | 0 = no board. Its ArUco: 21.
+fa board_left_2 | Along the left wall: corner to the middle of board 2 | m | 0 5 | 0 = no board. Its ArUco: 22.
 fa board_left_off | Boards at the left: how far in front of that wall | m | 0 2 |
 
 # Lidar
-arg lidar_yaw | Direction of the lidar | rad | -3.2 3.2 | From the wall test of 28 December: -1.971. The wall test on this page measures it.
+arg lidar_yaw | Direction of the lidar | rad | -3.2 3.2 | It was turned on 31 December: -0.400. Turned again: the wall test on this page measures it.
 arg lidar_x | Lidar ahead of the rover's middle by | m | -0.2 0.2 |
 arg lidar_y | Lidar left of the rover's middle by | m | -0.2 0.2 |
 
@@ -102,9 +103,12 @@ STEP_NAMES = {'s': 'time', 'x': 'ahead', 'y': 'left', 'do': 'there', 'hz': 'shak
 
 # The page Logic: only what is new or still being tried; what works stays on and has no switch.  where key [number when on] | name | what off means
 LOGIC = """
+# New on 1 January, not driven yet
+cam tag_cm 18 | Corrects its place by the ArUco tags | The number: side of the black square. The places of the boards are on the page Sensors. Off: only the lidar corrects it, and by midday it sees no board.
+
+fa dump_aim_deg 8 | Turns the bucket on to the dump point | Needs the ArUco tags. The number: it turns once more when the bucket points further past the point than this. Off: it only goes ahead and back.
+
 # New on 30 and 31 December, not driven yet
-fa start_cross_m 0.3 | Crosses the start zone without stopping | Off: it drives back to the start point and turns to the start direction.
-fa dump_ahead | Dumps turned the way it goes next | Off: it turns by the angle set at the dump point.
 fa first_way | Later rounds follow the way of the first one | Off: every round finds its own way.
 fa dig_step_m 0.5 | Digs beside the last hole every round | Off: always at the same place.
 fa keep_craters | Remembers craters for the whole run | Off: for one minute.
@@ -118,7 +122,7 @@ fa dig_pick | Picks another dig point when there is no room | Off: it tries only
 
 # New sensors
 arg luna | TF-Luna: read and recorded | Off: not used at all.
-cam luna_act | TF-Luna: checks the camera's craters | On: it takes away those it saw flat. No clear gain in simulated runs, so first check it in recordings. Off: only recorded.
+cam luna_act | TF-Luna: checks the camera's craters | On: it takes away those it saw flat in the middle. It only sees the line straight ahead: 3 of the 13 craters in the way on 1 January. Off: only recorded.
 stm battery_ref_v 12 | More power as the battery empties | Needs the data logger. Not tried on sand yet.
 """
 
@@ -504,6 +508,18 @@ def check(data, changed):
         odd.append('Forward without a goal has only lidar alone or camera alone: it takes the lidar')
     if (get('arg.luna') or get('cam.luna_act')) and run['mode'] in ('route', 'free') and run['see'] not in ('all', 'low', 'camera')[run['mode'] == 'free' and 2:]:
         odd.append('The TF-Luna only works with the camera on: it does nothing in this run')
+    stand = [get(f'fa.board_{w}_{i}') for w in ('back', 'left') for i in (1, 2)]
+    if get('fa.board_fix') and not any(b[0] == 'W' for b in bad):
+        if sum(v > 0 for v in stand) < 2:
+            odd.append('Only one white board is set or none: it needs two to correct its place')
+        for wall, (a, b) in (('behind', stand[:2]), ('at the left', stand[2:])):
+            if a > 0 and b > 0 and abs(a - b) < 0.4:
+                odd.append(f'The two boards {wall} are only {abs(a - b) * 100:.0f} cm apart: 60 cm or more is better')
+    if get('cam.tag_cm') and run['mode'] == 'route':
+        if run['see'] == 'lidar':
+            odd.append('The ArUco tags are read by the camera, and this run has it off')
+        if not any(v > 0 for v in stand):
+            odd.append('The ArUco tags are on, but no board has a place (page Sensors, White boards)')
     if get('fa.fence') and not get('fa.board_fix'):
         odd.append('The fence without the correction by the boards: in simulated runs it still hit the glass')
     return bad, odd
@@ -818,9 +834,6 @@ def bash(ip, script, secs, *args):
     return out.replace('\r', '')
 
 
-# (wire, pin of the board that the title names, what it is). The XIAO: firmware/tf_scan
-
-
 # ---------------------------------------------------------------- live: what the STM32 says
 LIVE = r'''
 import os, subprocess, sys, time
@@ -956,12 +969,13 @@ def reset_gyro(a):
 
 # ---------------------------------------------------------------- the lidar's place and the distance sensors
 FACES = {'front': 0, 'left': 90, 'back': 180, 'right': -90}
+NO_WALL = 'No flat wall found within 1.2 m. Use the front, left or right side: behind the lidar the bucket is in the way.'
 WALL = r'''
 source /opt/ros/jazzy/setup.bash; source ~/zane-v2/install/setup.bash
 "$(ros2 pkg prefix sllidar_ros2)/lib/sllidar_ros2/sllidar_node" --ros-args -p channel_type:=serial -p serial_port:=/dev/rplidar -p serial_baudrate:=115200 -p frame_id:=laser -p angle_compensate:=true \
   -p scan_mode:=Sensitivity -p scan_frequency:=10.0 -r scan:=scan_raw > /tmp/lidar.txt 2>&1 &
 trap "kill -INT $!; wait" EXIT
-timeout 25 python3 ~/zane-v2/bench/raw_wall_fit.py "$1" 2> /tmp/wall.txt || { [ $? = 124 ] && echo "bad The lidar sends nothing: $(tail -n 1 /tmp/lidar.txt)" || echo "bad No flat wall found within 1.2 m."; }
+timeout 25 python3 ~/zane-v2/bench/raw_wall_fit.py "$1" 2> /tmp/wall.txt || { [ $? = 124 ] && echo "bad The lidar sends nothing: $(tail -n 1 /tmp/lidar.txt)" || exit 0; }
 '''
 
 
@@ -970,7 +984,7 @@ def wall(a):
     face, now = a['face'], values(a['data'], on_disk) | {k: (v, '') for k, v in a['changed'].items()}
     must(face in FACES, 'Which side?')
     m = re.search(r'normal at (-?[\d.]+) deg in lidar frame, ([\d.]+) m from lidar, rms ([\d.]+) m, (\d+) points', bash(address(a), WALL, 45, face))
-    must(m, 'No flat wall found within 1.2 m.')
+    must(m, NO_WALL)
     side = {'front': now['fa.front_x'][0], 'back': -now['fa.back_x'][0]}.get(face, now['fa.half_width'][0])
     return {'face': face, 'yaw': round((FACES[face] - float(m[1]) + 180) % 360 - 180, 1), 'far': float(m[2]), 'off': round(side - float(m[2]), 3), 'points': int(m[4])}
 
@@ -978,13 +992,13 @@ def wall(a):
 SENSORS = r'''
 import os, subprocess, sys
 if subprocess.run(['pgrep', '-f', 'zane_drive/camera_hazards'], stdout=subprocess.DEVNULL).returncode == 0: sys.exit(print('A run is on: switch AUTO off first.'))
-r = subprocess.run(['timeout', '9', sys.executable, '-u', os.path.expanduser('~/zane-v2/bench/scan_check.py')], capture_output=True, text=True)
+r = subprocess.run(['timeout', '9', sys.executable, '-u', os.path.expanduser('~/zane-v2/bench/luna_check.py')], capture_output=True, text=True)
 print('\n'.join((r.stdout.strip() or r.stderr.strip() or 'No answer.').splitlines()[-9:]))
 '''
 
 
 def sensors(a):
-    """What the TF-Luna on its servo sees for some seconds (bench/scan_check.py)"""
+    """What the TF-Luna sees for some seconds (bench/luna_check.py)"""
     return {'said': bash(address(a), SENSORS, 40).strip().splitlines()}
 
 

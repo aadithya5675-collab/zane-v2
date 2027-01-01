@@ -15,7 +15,8 @@ harness = f'#include "{os.path.join(here, "..", "src", "lift.h")}"\n' + r'''
 #include <cmath>
 #include <cstdlib>
 #include <algorithm>
-using std::max;
+#include <cstring>
+using std::max; using std::min;
 static const int SERVO_MIN = 500, SERVO_MAX = 2500;
 template<class T> T constrain(T v, T a, T b) { return v < a ? a : (v > b ? b : v); }
 uint32_t fake_ms = 0; uint32_t millis() { return fake_ms; }

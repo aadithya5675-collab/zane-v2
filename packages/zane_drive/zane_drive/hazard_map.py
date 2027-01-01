@@ -9,12 +9,14 @@ HazardMap   5 cm cells in the odometry frame. Every frame votes on the cells it 
             hazard and one blind frame removes none. A crater that reads deeper than `sure` has two votes: with the crater rule of 2026-12-23 158 of 186
             such sightings were true, of the shallower ones 74 of 167 (bench/cam_approach.py; not counted again since craters must be closed all round).
 things()    the map as a list: what, where, how wide, how deep or high.
-Swept       the TF-Luna on a servo (luna.py): the camera finds a crater, it confirms it, or takes it off the map when it is flat there."""
+Straight    the TF-Luna (luna.py): the camera finds a crater, it confirms it, or takes it off the map when it is flat there."""
 import collections
 import math
 
 import cv2
 import numpy as np
+
+from zane_drive import tof
 
 CRATER, ROCK, HOLE = 0, 1, 2                    # HOLE: a crater a distance sensor looked into (tof.py)
 BARE = (0.6, 0.8, 1.0, 1.2, 1.4)            # m from the lens the votes for bare ground are given for (camera_hazards bare_votes)
@@ -196,77 +198,52 @@ class HazardMap:
         return cv2.resize(img[a:b, c:d][::-1, ::-1], None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
 
 
-class Swept:
-    """The TF-Luna on its servo helps the camera (operator 2026-12-31: "we never gonna map craters only with tf alone"): it only speaks of craters the camera has found.
-    A spot is compared with the sand beside it in the same swing, so a rover that leans does not matter. A crater it sees deep in two swings is confirmed: only said and recorded.
-    A crater it has seen flat in two swings, most of it, and deep nowhere, was none; there the sand of the last five swings counts too, for one that fills a whole swing.
-    Simulated, 24 drives of 10 min: 15 craters driven into instead of 17, 106 rounds instead of 111, no clear gain. Of 72 it took away 8 were real. What it saw deep must not go on the map:
-    with that it was 25 craters, the way got too narrow. Not tried on sand."""
-    AXIS, LENS, HIGH, DOWN = 0.2315, 0.0115, 0.186, math.radians(20.0)         # m: the servo's axis ahead of base_link, the lens ahead of that, over the sand (cad/luna_servo_mount.py)
-    FLAT, NEAR, MOST = 0.035, 0.30, 0.75                                       # m: nearer to level than this is sand; how far from a crater of the camera it is listened to; so much of one seen flat: none
+class Straight:
+    """The TF-Luna looks at one line in the middle of the way, 33 cm before the bumper, and helps the camera (operator 2027-01-01): it only speaks of craters the camera has found. One it sees deep is
+    confirmed, only said and recorded. One with its middle flat and nothing deep in it was none. How deep: under the sand the wheels stand on, by the gyro board's angle (tof.deeper), against what it
+    usually finds. In the five runs of that morning the line would have met 3 of the 13 craters that came up in the way. Not tried on sand."""
+    DOWN = math.radians(tof.DOWN['luna'])
+    LENS = tof.BEAMS['luna'][0] - tof.BEAMS['luna'][2] / 100 * math.cos(DOWN)            # m ahead of base_link
+    FLAT, SURE, LEAST, MOST = 3.5, 100, 6, 0.75             # cm: nearer to the usual than this is sand; readings before the usual is known, and in the middle of a crater, 1 cm of way each; so many of these flat: none
 
-    def __init__(self, deep=0.06):
-        self.limit, self.rows, self.way, self.far = deep, [], 1, -math.inf
-        self.before, self.flat, self.deep, self.mid, self.told = collections.deque(maxlen=2), None, None, None, set()
-        self.levels = collections.deque(maxlen=5)
+    def __init__(self, deep=6.0):
+        self.limit, self.usual, self.votes, self.mid, self.told = deep, collections.deque(maxlen=1500), None, None, set()
 
-    def add(self, t, deg, m):
-        """A reading -> the swing it ended, or None"""
-        if (deg - self.far) * self.way > 0:
-            self.far = deg
-        elif (self.far - deg) * self.way > 3.0:                                # it has turned round
-            done, self.rows, self.way, self.far = self.rows, [(t, deg, m)], -self.way, deg
-            return done if len(done) > 4 else None
-        self.rows = [*self.rows[-300:], (t, deg, m)]                           # the servo stands still: no swing, nothing to compare with
-        return None
-
-    def look(self, rows, odom, hmap):
-        """What a swing saw. odom: rows (t, x, y, yaw) -> [(x, y, m deep)] of craters it confirms"""
-        r, o = np.array(rows), np.array(odom)
-        a, out = np.radians(r[:, 1]), self.LENS + r[:, 2] * math.cos(self.DOWN)
-        u, v = self.AXIS + out * np.cos(a), out * np.sin(a)
-        x, y, h = (np.interp(r[:, 0], o[:, 0], q) for q in (o[:, 1], o[:, 2], np.unwrap(o[:, 3])))
-        P = np.column_stack((x + np.cos(h) * u - np.sin(h) * v, y + np.sin(h) * u + np.cos(h) * v))
-        low = r[:, 2] * math.sin(self.DOWN) - self.HIGH
-        self.levels.append(np.percentile(low, 25) + 0.01)
-        both = low - min(self.levels[-1], np.median(self.levels))              # a wide crater fills a whole swing: only against the last five it is no flat sand
-        low -= self.levels[-1]
-        k = self._deep(P, low > self.limit)
-        if self.flat is None or not np.array_equal(self.mid, hmap.mid):        # the map's middle has moved along
-            self.flat, self.deep, self.mid = *np.zeros((2, hmap.n, hmap.n), np.int16), hmap.mid.copy()
-        for M, q, w in ((self.flat, P[np.abs(both) < self.FLAT], 3), (self.deep, P[self._deep(P, both > self.limit)], 5)):
-            M += cv2.dilate(self._on(hmap, q), np.ones((w, w), np.uint8))
-        twice = [q for q in k if self.again(P[q])]
-        self.before.append(P[k])
-        n = 2 * round(self.NEAR / hmap.cell) + 1
-        cam = cv2.dilate((hmap.v[CRATER] >= hmap.need).astype(np.uint8), np.ones((n, n), np.uint8))
-        m = cv2.dilate(self._on(hmap, P[twice]) & cam, np.ones((3, 3), np.uint8)) > 0
-        if not m.any():
-            return []
-        return [(*((np.argwhere(m).mean(0) - hmap.n // 2) * hmap.cell + hmap.mid), float(low[twice].max()))]
-
-    def _deep(self, P, pit):
-        """The points of the swing that are deep, three in a row and 5 cm wide at least"""
-        runs = [k for k in np.split(np.arange(len(pit)), np.nonzero(np.diff(pit))[0] + 1) if pit[k[0]] and len(k) > 2 and math.dist(P[k[0]], P[k[-1]]) >= 0.05]
-        return np.concatenate(runs) if runs else np.zeros(0, int)
-
-    def again(self, p):
-        """Was it deep there in one of the last two swings too?"""
-        return any(len(b) and np.hypot(*(b - p).T).min() < 0.15 for b in self.before)
+    def look(self, rows, noses, odom, hmap):
+        """The readings (t, cm) of a moment, with the rover's rows (t, angle of the nose, rad up) and (t, x, y, yaw) from about then"""
+        r, q, o = np.array(rows), np.array(noses), np.array(odom)
+        nose, (x, y, h) = np.interp(r[:, 0], *q.T), (np.interp(r[:, 0], o[:, 0], v) for v in (o[:, 1], o[:, 2], np.unwrap(o[:, 3])))
+        low = np.array([tof.deeper('luna', cm, n) for cm, n in zip(r[:, 1], nose)])
+        if math.dist((x[0], y[0]), (x[-1], y[-1])) > 0.02:                     # standing, it would take one spot for the usual sand
+            self.usual.extend(low)
+        if len(self.usual) < self.SURE:
+            return
+        low -= np.median(self.usual)
+        ahead = self.LENS + r[:, 1] / 100 * np.cos(self.DOWN - nose)
+        P = np.column_stack((x + np.cos(h) * ahead, y + np.sin(h) * ahead))
+        if self.votes is None or not np.array_equal(self.mid, hmap.mid):       # the map's middle has moved along
+            self.votes, self.mid = np.zeros((3, hmap.n, hmap.n), np.int32), hmap.mid.copy()
+        for votes, p in zip(self.votes, (P, P[np.abs(low) < self.FLAT])):
+            np.add.at(votes, tuple(np.clip(np.round((p - hmap.mid) / hmap.cell).astype(int) + hmap.n // 2, 0, hmap.n - 1).T), 1)        # every reading, not each cell once
+        self.votes[2] += cv2.dilate(self._on(hmap, P[low > self.limit]), np.ones((5, 5), np.uint8))           # the camera may have it 10 cm off
 
     def keep(self, hmap, p, act=True):
-        """The craters p of the camera (N, 2) without those that are none; and [(x, y)] of the ones it speaks of for the first time"""
-        if self.flat is None or not len(p):
+        """The craters p of the camera (N, 2) without those that are none; and [(x, y, is it one)] of those it speaks of for the first time"""
+        if self.votes is None or not len(p):
             return p, []
         i, j = np.round((p - hmap.mid) / hmap.cell).astype(int).T + hmap.n // 2
         lab, ok, new = cv2.connectedComponents(self._on(hmap, p), connectivity=8)[1][i, j], np.ones(len(p), bool), []
         for k in np.unique(lab):                                               # a whole crater goes or stays
             m = lab == k
-            if (self.flat[i, j][m] >= 2).mean() > self.MOST and not self.deep[i, j][m].any():
-                ok[m], mid = False, p[m].mean(0)
-                if all(math.dist(mid, q) > 0.4 for q in self.told):
-                    self.told.add(tuple(mid))
-                    new.append(tuple(mid))
+            mid = p[m].mean(0)
+            near = np.hypot(*(p[m] - mid).T) <= max(0.5 * math.sqrt(m.sum() / math.pi), 1.0) * hmap.cell                    # its middle half
+            (seen, flat), deep = self.votes[:2, i[m][near], j[m][near]].sum(1), self.votes[2, i[m], j[m]].max()
+            if deep < 2 and (deep or seen < self.LEAST or flat <= self.MOST * seen):
+                continue
+            ok[m] = deep > 1
+            if all(math.dist(mid, q) > 0.4 for q in self.told):
+                self.told.add(tuple(mid))
+                new.append((*mid, deep > 1))
         return p[ok] if act else p, new
 
     def _on(self, hmap, p):

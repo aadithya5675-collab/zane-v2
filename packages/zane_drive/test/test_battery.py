@@ -28,13 +28,13 @@ def port(name, vid):
 
 
 def fake(monkeypatch, ports, lines):
-    """pyserial with these ports; the logger says `lines`, and after a 'c' the ones with commas."""
+    """pyserial with these ports; the logger says `lines`, then its readings."""
     opened = []
 
     class Serial:
         def __init__(self, name, baud, timeout, exclusive):
             opened.append(name)
-            self.port, self.csv, self.lines = name, False, list(lines)
+            self.port, self.lines = name, list(lines)
 
         def __enter__(self):
             return self
@@ -42,14 +42,9 @@ def fake(monkeypatch, ports, lines):
         def __exit__(self, *a):
             opened.append('closed')
 
-        def write(self, b):
-            self.csv = not self.csv if b == b'c' else self.csv
-
         def readline(self):
             time.sleep(0.002)
-            if self.lines:
-                return self.lines.pop(0)
-            return LINE if self.csv else b'T=00:00:01 | V=12.000 V | I=2.000 A\r\n'
+            return self.lines.pop(0) if self.lines else LINE
     tools = types.SimpleNamespace(list_ports=types.SimpleNamespace(comports=lambda: ports))
     monkeypatch.setitem(sys.modules, 'serial', types.SimpleNamespace(Serial=Serial, tools=tools))
     monkeypatch.setitem(sys.modules, 'serial.tools', tools)
@@ -63,7 +58,7 @@ def until(f):
     return f()
 
 
-def test_it_takes_the_nano_never_the_lidar_and_switches_it_to_commas(monkeypatch):
+def test_it_takes_the_nano_never_the_lidar(monkeypatch):
     opened, got, said = fake(monkeypatch, [port('/dev/ttyAMA0', None), port('/dev/ttyUSB0', 0x10C4), port('/dev/ttyUSB1', 0x1A86)], [b'# INA226 @0x40 -> READY\r\n']), [], []
     r = battery.Reader(got.append, said.append)
     r.start()
@@ -87,25 +82,25 @@ def test_a_port_that_says_nothing_is_left_for_the_next_one(monkeypatch):
     assert opened[:3] == ['/dev/ttyUSB1', 'closed', '/dev/ttyUSB2'] and said == ['battery: no reading on /dev/ttyUSB1', 'battery: data logger on /dev/ttyUSB2, 12.0 V']
 
 
-def test_through_the_xiao_with_the_distances(monkeypatch, tmp_path):
-    """One cable: the distances go on, the voltage too; it never writes there; a test at the port gets it at once."""
-    opened, got, far, said = fake(monkeypatch, [port('/dev/ttyUSB1', 0x1A86), port('/dev/ttyACM0', 0x303A)], []), [], [], []
+def test_the_distances_go_on_and_a_test_gets_the_port(monkeypatch, tmp_path):
+    """One cable: the TF-Luna's lines go on five at a time, the voltage too; without an INA226 the distances still come."""
+    opened, got, far, said = fake(monkeypatch, [port('/dev/ttyUSB1', 0x0403)], []), [], [], []
     monkeypatch.setattr(battery.luna, 'HOLD', str(tmp_path / 'hold'))
     cls, n = sys.modules['serial'].Serial, [0]
 
     def line(self):
         time.sleep(0.001)
         n[0] += 1
-        return b'T=00:00:01 | V=12.000 V' if n[0] == 3 else LINE if n[0] % 20 == 0 and n[0] < 400 else b'L,%d,-3.0,55,1830\n' % n[0]
-    cls.readline, cls.write = line, lambda self, b: said.append(b)
+        return b'# INA226 NOT FOUND (0x40..0x4F)' if n[0] == 3 else LINE if n[0] % 20 == 0 and n[0] < 400 else b'L,%d,0.0,55,1830\r\n' % n[0]
+    cls.readline = line
     monkeypatch.setattr(battery, 'QUIET_S', 0.1)
     r = battery.Reader(got.append, said.append, far.append)
     r.start()
     assert until(lambda: len(said) > 1)
-    assert opened == ['/dev/ttyACM0'] and len(got) == 19 and got[0]['volts'] == 12.0 and all(f.count('\n') == 5 and f.startswith('L,') for f in far) and len(far) > 60
-    assert said == ['battery: data logger on /dev/ttyACM0, 12.0 V', 'battery: the XIAO answers, but nothing comes from the data logger, it says: T=00:00:01 | V=12.000 V'], said
+    assert opened == ['/dev/ttyUSB1'] and len(got) == 19 and got[0]['volts'] == 12.0 and all(f.count('\n') == 5 and f.startswith('L,') for f in far) and len(far) > 60
+    assert said == ['battery: data logger on /dev/ttyUSB1, 12.0 V', 'battery: only distances on /dev/ttyUSB1, it says: # INA226 NOT FOUND (0x40..0x4F)'], said
     (tmp_path / 'hold').touch()
-    assert until(lambda: 'closed' in opened) and len(said) == 2 and opened[:2] == ['/dev/ttyACM0', 'closed']
+    assert until(lambda: 'closed' in opened) and len(said) == 2 and opened[:2] == ['/dev/ttyUSB1', 'closed']
     r.end = True
 
 
@@ -117,7 +112,7 @@ def test_without_a_logger_it_is_said_once(monkeypatch):
     time.sleep(0.1)
     r.end = True
     r.join(2.0)
-    assert not opened and said == ['battery: no XIAO and no data logger on USB']
+    assert not opened and said == ['battery: no data logger on USB']
 
 
 def test_the_bridge_gives_more_power_with_an_emptier_battery():

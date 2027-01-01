@@ -1,6 +1,7 @@
-// Data logger of the rover: Arduino Nano + INA226 + OLED, read by the Pi (packages/zane_drive/zane_drive/battery.py) through the XIAO of the TF-Luna:
-// TX (D1) -> 1 k -> XIAO D10, 2 k from there to GND, GND -> GND (operator 2026-12-31). Straight over USB works too, when no XIAO is there.
-// Wiring: docs/STM32_WIRING.md, "Data logger". Arduino IDE: board Nano, library U8g2.
+// Data logger of the rover: Arduino Nano + INA226 + OLED + the TF-Luna looking straight ahead, one USB cable to the Pi (operator 2027-01-01), read by
+// packages/zane_drive/zane_drive/battery.py. TF-Luna pin 3 (TXD) -> D0 (RX0), its 5 V from the Pi, GND common. Take the wire off D0 to flash this program.
+// Lines on USB: "L,ms,0.0,cm,strength" fifty times a second (0.0 = straight ahead) and five a second with the battery's values, in the order of KEYS there.
+// Wiring: docs/STM32_WIRING.md, "Data logger". pio run -d firmware/nano_logger, or Arduino IDE: board Nano, library U8g2.
 #include <Arduino.h>
 #include <Wire.h>
 #include <U8g2lib.h>
@@ -29,7 +30,6 @@ uint16_t mfgId     = 0;
 uint16_t dieId     = 0;
 bool     inaOk     = false;
 bool     oledFound = false;
-bool     csvMode   = true;       // what the Pi reads; key c: lines for people
 
 // Live electrical & energy telemetry
 float busVolts    = 0.0f;
@@ -38,7 +38,7 @@ float currentAmps = 0.0f;
 float powerWatts  = 0.0f;
 
 // Totals and run timer. A restart leaves them as they are: the Pi restarts the Nano every time it opens the USB port.
-// They begin at 0 when the power was off, with key r, or with the button held.
+// They begin at 0 when the power was off, or with the button held.
 #define KEPT __attribute__((section(".noinit")))
 float energyWh          KEPT;
 float chargeMah         KEPT;
@@ -52,6 +52,25 @@ unsigned long lastLogMs    = 0;
 unsigned long btnDownMs    = 0;
 bool          btnHandled   = false;
 uint8_t       badReads     = 0;
+
+// A frame of the TF-Luna: 0x59 0x59, cm, strength, temperature (two bytes each, low one first), sum of those eight. All that comes in on D0 is its, so there
+// are no keys any more. Called at least every 50 ms, also while the screen is drawn: only 64 bytes wait, 70 ms of them. Every second frame goes on: 1 cm of way.
+void readLuna() {
+  static uint8_t f[9], n = 0;
+  static bool skip = false;
+  while (Serial.available() > 0) {
+    f[n++] = Serial.read();
+    if (n <= 2 && f[n - 1] != 0x59) n = 0;
+    if (n < 9) continue;
+    n = 0;
+    uint8_t sum = 0;
+    for (uint8_t i = 0; i < 8; i++) sum += f[i];
+    if (sum != f[8] || (skip = !skip)) continue;
+    char line[32];
+    snprintf(line, sizeof(line), "L,%lu,0.0,%u,%u", millis(), f[2] | f[3] << 8, f[4] | f[5] << 8);
+    Serial.println(line);
+  }
+}
 
 uint16_t readReg16U(uint8_t addr, uint8_t reg) {
   Wire.beginTransmission(addr);
@@ -78,14 +97,6 @@ void fmtFloat(float val, int8_t width, uint8_t prec, char *out, uint8_t outSz) {
   dtostrf(val, width, prec, tmp);
   strncpy(out, tmp, outSz - 1);
   out[outSz - 1] = '\0';
-}
-
-void fmtDuration(unsigned long ms, char *out, uint8_t outSz) {
-  unsigned long totalSec = ms / 1000UL;
-  unsigned long hrs  = totalSec / 3600UL;
-  unsigned long mins = (totalSec % 3600UL) / 60UL;
-  unsigned long secs = totalSec % 60UL;
-  snprintf(out, outSz, "%02lu:%02lu:%02lu", hrs, mins, secs);
 }
 
 uint32_t checkOfTotals() {
@@ -193,6 +204,7 @@ void drawOled() {
 
   u8g2.firstPage();
   do {
+    readLuna();
     u8g2.setFont(u8g2_font_6x10_tr);
     if (!inaOk) {
       u8g2.drawStr(0, 9, "DATA LOGGER [ERR]");
@@ -230,8 +242,7 @@ void drawOled() {
 }
 
 void logSerial() {
-  char tStr[12], vStr[10], iStr[10], pStr[10], eStr[12], qStr[12], shStr[10], line[96];
-  fmtDuration(runTimeMs, tStr, sizeof(tStr));
+  char vStr[10], iStr[10], pStr[10], eStr[12], qStr[12], shStr[10], line[96];
   fmtFloat(busVolts,    4, 3, vStr,  sizeof(vStr));
   fmtFloat(currentAmps, 5, 3, iStr,  sizeof(iStr));
   fmtFloat(powerWatts,  4, 2, pStr,  sizeof(pStr));
@@ -239,17 +250,12 @@ void logSerial() {
   fmtFloat(chargeMah,   5, 2, qStr,  sizeof(qStr));
   fmtFloat(shuntMv,     5, 3, shStr, sizeof(shStr));
 
-  if (csvMode) {
-    snprintf(line, sizeof(line), "%lu,%lu,%s,%s,%s,%s,%s,%s,%s",
-             millis(), runTimeMs / 1000UL, vStr, iStr, pStr, eStr, qStr, shStr, SHUNT_NAME);
-  } else {
-    snprintf(line, sizeof(line), "T=%s | V=%s V | I=%s A | P=%s W | E=%s Wh | %s mAh [%s]",
-             tStr, vStr, iStr, pStr, eStr, qStr, SHUNT_NAME);
-  }
+  snprintf(line, sizeof(line), "%lu,%lu,%s,%s,%s,%s,%s,%s,%s",
+           millis(), runTimeMs / 1000UL, vStr, iStr, pStr, eStr, qStr, shStr, SHUNT_NAME);
   Serial.println(line);
 }
 
-void handleInputs() {
+void handleButton() {
   unsigned long now = millis();
   if (digitalRead(BTN_RESET) == LOW) {
     if (btnDownMs == 0) {
@@ -263,16 +269,6 @@ void handleInputs() {
     btnDownMs = 0;
     btnHandled = false;
   }
-
-  while (Serial.available() > 0) {
-    char c = Serial.read();
-    if (c == 'r' || c == 'R') { resetLogger(); }
-    else if (c == 'c' || c == 'C') {
-      csvMode = !csvMode;
-      if (csvMode) Serial.println(F("uptime_ms,run_s,voltage_V,current_A,power_W,energy_Wh,charge_mAh,vshunt_mV,shunt"));
-    }
-    else if (c == 's' || c == 'S') { scanBus(); }
-  }
 }
 
 void setup() {
@@ -281,8 +277,7 @@ void setup() {
   pinMode(BTN_RESET, INPUT_PULLUP);
   if (totalsCheck != checkOfTotals()) resetLogger();   // the power was off
 
-  Serial.println(F("Nano INA226 + OLED Data Logger Starting..."));
-  Serial.println(F("Keys: r=reset c=CSV s=rescan"));
+  Serial.println(F("Nano INA226 + OLED + TF-Luna Data Logger Starting..."));
 
   scanBus();
   u8g2.setI2CAddress(OLED_I2C_ADDR << 1);
@@ -293,7 +288,8 @@ void setup() {
 }
 
 void loop() {
-  handleInputs();
+  handleButton();
+  readLuna();
 
   unsigned long now = millis();
   if (!inaOk) {
@@ -312,7 +308,7 @@ void loop() {
     lastOledMs = now;
     drawOled();
   }
-  if (now - lastLogMs >= (csvMode ? 200UL : 500UL)) {   // CSV is what the Pi reads
+  if (now - lastLogMs >= 200) {
     lastLogMs = now;
     logSerial();
   }

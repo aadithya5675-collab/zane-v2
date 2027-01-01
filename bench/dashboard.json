@@ -1,7 +1,7 @@
 {
- "pi": "192.168.137.228",
+ "pi": "192.168.137.151",
  "run": {
-  "mode": "route",
+  "mode": "once",
   "see": "all",
   "points": [
    {
@@ -11,8 +11,8 @@
     "turn": 90
    },
    {
-    "x": -0.4,
-    "y": -3.4,
+    "x": 0.05,
+    "y": -3.25,
     "do": "dump",
     "turn": -112
    },
@@ -46,7 +46,7 @@
    "lift": 2847
   }
  ],
- "lift_zero": 1127,
+ "lift_zero": 1160,
  "lift_dir": -1,
  "lift_min": 0,
  "lift_max": 3200,
@@ -81,7 +81,7 @@
      "tilt": 1800,
      "lift": "",
      "drive": -120,
-     "s": 4,
+     "s": 2,
      "shake": 5,
      "hz": 3
     },
@@ -211,7 +211,8 @@
   "fw.TILT_TO": 2000,
   "fw.JUMP": 228,
   "fw.DEADBAND": 20,
-  "det.pit_deep": 0.025
+  "det.pit_deep": 0.025,
+  "arg.lidar_yaw": -0.4
  },
  "dump_rise": 50
 }

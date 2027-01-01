@@ -71,7 +71,7 @@ not by STM32 PWM to the IBT-2 + pot.)
 | STM32 5V / GND | 5 V buck OUT+ / OUT- |
 All grounds common. Modes and protocol: docs/STM32_PROTOCOL.md.
 
-## Data logger (2026-12-31, not connected yet, through the XIAO since that evening: one USB cable to the Pi; program: `firmware/nano_logger/nano_logger.ino`, read by `battery.py`; printable sheet: `docs/SENSOR_WIRING.pdf`)
+## Data logger and TF-Luna (operator 2027-01-01: both on the Nano, one USB cable to the Pi, no XIAO and no servo; program: `firmware/nano_logger/nano_logger.ino`, read by `battery.py`; printable sheet: `docs/SENSOR_WIRING.pdf`)
 Shunt: **100 A / 75 mV** (0.00075 Ω, operator, 31 December), a block of its own in the battery line. The INA226 board only measures the voltage across it. **The small resistor on that board (R100 or R010) has to come off.**
 
 | From | To |
@@ -84,10 +84,15 @@ Shunt: **100 A / 75 mV** (0.00075 Ω, operator, 31 December), a block of its own
 | Battery − | Nano **GND** (thin), and the rover as before |
 | INA226 and OLED: VCC / GND / SDA / SCL | Nano 5V / GND / A4 / A5; A0 and A1 of the INA226 to GND (0x40) |
 | Button (may stay out) | Nano D2 and GND: held 1 s = energy and time to 0 |
-| Nano **TX (D1)** | 1 kΩ, then XIAO **D10**; from D10 2 kΩ to GND. **Never without them: TX has 5 V, the XIAO stands 3.3** |
-| Nano GND | XIAO GND |
-| Nano USB | free on the rover (upload only). Without a XIAO on the Pi: any USB-A port of the Pi, then it is read there |
+| Nano **D0 (RX)** | TF-Luna pin 3 (TXD), directly. **Pull this wire off while you upload the program** |
+| Nano GND | TF-Luna pin 4, and a GND pin of the Pi (pin 6) |
+| Pi **5 V** (pin 4 or 2) | TF-Luna pin 1. Not from the Nano: behind VIN its regulator gets too hot |
+| Nano **USB** | any USB-A port of the Pi |
+| TF-Luna pins 2, 5, 6 | open |
 
+- TF-Luna: on the printed `tof_mount` with `tof_luna_holder` (cad/README.md), 25 degrees down, lens 19 cm above the sand. It reads about 45 cm on flat sand, 33 cm before the bumper.
+- Upload with the Arduino IDE (Arduino Nano, ATmega328P, library U8g2): battery off, D0 wire off, and press reset once when the IDE says "Uploading".
+- Check: the page Sensors, *Test the TF-Luna*, or `bench/luna_check.py`.
 - It reads up to 109 A in steps of 3 mA; below 33 mA it shows 0.
 - Resistor left on the INA226 board: it draws current through the thin wires, and they lose part of the voltage. With 0.05 Ω of wires and contacts R100 reads a third too low, R010 a sixth of the truth. Nothing burns.
 - **No thick battery wire to IN+ or IN−.**
@@ -97,17 +102,6 @@ Shunt: **100 A / 75 mV** (0.00075 Ω, operator, 31 December), a block of its own
 - A Nano with a CP2102 USB chip would take the lidar's name `/dev/rplidar`: use one with a CH340, FT232 or 16U2.
 - Pi off and logger on: the Pi's light must stay dark, else the Nano feeds it through the USB cable.
 - Test on a PC: `g++ -std=c++17 -I firmware/nano_logger/test/stub -o /tmp/nl firmware/nano_logger/test/test_logger.cpp && /tmp/nl`
-
-## TF-Luna on a servo, with a Seeed XIAO ESP32 (2026-12-31, for a first test; the rover does not use it yet)
-| From | To |
-|---|---|
-| TF-Luna 1 (+5 V) / 3 (TXD) / 4 (GND) | XIAO 5V / D7 / GND; 2, 5 and 6 open |
-| Servo signal | XIAO D3 |
-| Servo + / - | a 5 V supply of its own, 2 A or more; its - also to XIAO GND |
-| Data logger | XIAO D10 and GND, see above |
-| XIAO USB-C | laptop or Pi. On the Pi `battery.py` reads the port and hands the distances on (`/luna_raw`) |
-
-Program `firmware/tf_scan/tf_scan.ino`, test `bench/scan_check.py`. Lens 19 cm above the ground, 20 degrees down, below the camera, 30 degrees to each side.
 
 ## Distance sensors on the Pi (2026-12-29, not connected and not planned any more; test: `bench/tof_check.py`)
 | Sensor, wire | Pi pin |

@@ -169,6 +169,52 @@ The new way, 10 minutes, 9 x 5 m as in the new rulebook, **walls the lidar can s
 |---|---|---|---|---|
 | 5 (least 4) | 0 of 12 runs | 1.2 | 17 cm typical, 9 of 10 under 36 cm | 16 to 35 cm off after each round |
 
+## Changed on 1 January (simulated, not driven yet)
+
+- **In every run since 31 December 18:07 the direction of the lidar was wrong.** In the evening that alone spoiled the place; by midday, when the camera counts most of the way, it is a part of it. The lidar was turned by 90 degrees that day. The wall test on the page then gave -0.112 rad, 16.5 degrees wrong: it had taken the rover's own rear parts, 4 to 20 cm from the lidar, for the wall. So from 31 December 18:07 on the lidar counted the way and saw the boards turned by 16 degrees. Right is **`lidar_yaw` -0.400 (-22.9 degrees)**:
+
+| | -0.112, as it was | -0.400 |
+|---|---|---|
+| the rover's own rear parts in the scans, against 28 to 30 December | | moved by 90.5 degrees, so -22.4 |
+| driving straight, 31 December 19:23 (28 m): the lidar says it goes | 15 to 16 degrees to the left | 0 to 1 degree |
+| 1 January 11:29, second dump beside the first, counted again (76 cm by the pictures) | 14 cm | 62 cm, and 74 with the camera's correction below |
+| 1 January 10:47, the same (62 cm by the pictures) | 21 cm | 41 cm, and 40 |
+
+  The wall test is repaired (`bench/raw_wall_fit.py`), and the brief of a run now says when driving straight looks like going sideways. That check finds the four evening runs of 31 December and none of 28 to 30 December. By midday it stays silent: the camera counts most of the way then.
+- **The light comes on top.** By midday the lidar gets 0 to 6 % of its echoes back (36 to 54 % in the evening) and sees neither the walls nor the boards, so 15 to 26 % of the way is only guessed. The right direction alone does not repair the midday runs: one board in the pictures, used as a ruler, came out 29 cm off its middle before and 30 cm after (18 looks in four runs). By midday the tags have to do it.
+- **The camera counted the way 10 % short** in every run since its mount of 28 December. `way_h` (0.25 m, page Sensors and values) is the lens height for that count alone; craters and rocks keep `cam_h` (0.225 m). With 0.25 for the craters too, the recordings of 1 January give 25 marks instead of 19. Measure sand to lens with a tape before changing that one.
+
+| 32 simulated drives at midday, a tag on each of the two boards | counted 10 % short | now |
+|---|---|---|
+| rounds | 83 | 90 |
+| craters driven into | 32 | 13 |
+| touches of glass or rocks | 77 (34 in one drive) | 6 |
+| place wrong along the arena at the dig end, middle / 9 of 10 | 27 / 89 cm | 12 / 34 cm |
+
+- **ArUco tags on the boards** (`tag_cm`, page Logic, off until the boards carry them): number 21 on the left board, 11 on the board behind the start, black square 18 cm (`docs/ARUCO_A4.pdf`, print at 100 %). Allowed only on the two walls of the start zone, one on each board, matt, shown to the judges at inspection. The program reads a tag up to 5 m away and, drawn into real pictures, up to 73 degrees from the side.
+- **Both boards need a tag. The left one stands best 1.6 m from the corner; the one behind can stay at 0.75 m.** At 0.6 m the left tag is at the edge of the picture when the rover dumps, and 4 of 10 stops would miss it; at 1.6 m none. It stays clear of the way there (22 cm or more in 9 of 10 drives; the lidar does not see it by midday). Type the new place on the page Sensors and values only when the board stands there. Not tried: the evening, when the lidar sees the boards too. Simulated at midday with the bucket turn below, 32 drives each:
+
+| boards with a tag, m from the corner | sand off its place, middle / 9 of 10 under | from one dump to the next | rounds | craters driven into | touches |
+|---|---|---|---|---|---|
+| none | 36 / 91 cm | 27 / 51 cm | 85 | 41 | 80 |
+| left 0.6 alone | 23 / 52 cm | 18 / 64 cm | 90 | 22 | 34 |
+| left 1.6 alone | 25 / 38 cm | 19 / 39 cm | 81 | 18 | 24 |
+| left 0.6, behind 0.75 (1 January) | 13 / 45 cm | 12 / 53 cm | 88 | 22 | 18 |
+| **left 1.6, behind 0.75** | **11 / 18 cm** | 10 / 25 cm | 87 | 17 | 7 |
+| both 1.6 | 10 / 24 cm | 13 / 32 cm | 86 | 28 | 2 |
+
+- **The bucket is turned on to the dump point** (`dump_aim_deg` 8, page Logic, acts only with the tags on). After the dump turn the rover sees the tag and knows better where it stands, mostly beside its place, and it can only go ahead and back. Now it turns a little more (at most 35 degrees, only if it is more than 8 off), so that the bucket points at the place. In the recordings 34 such small turns (7 to 13 degrees) on sand were off by 3 degrees at most. Simulated, 32 drives each: the sand lies 2 to 7 cm beside the place instead of 11 to 23; from one dump to the next 16 cm instead of 20 (middle), 9 of 10 under 33 instead of 49. The time for a round stays the same.
+- **TF-Luna against false craters: no clear gain, its switch stays off.** With many false craters, 16 simulated drives each:
+
+| | rounds | time for a round | craters driven into | touches |
+|---|---|---|---|---|
+| camera alone | 43 | 123 s | 13 | 7 |
+| the TF-Luna takes craters off the map | 43 | 119 s | 10 | 0 |
+| it also waits for the beam | 44 | 119 s | 11 | 11 |
+
+  On 1 January its line would have met 3 of 13 marks: it looks at one line straight ahead. Record it on real sand first.
+- **Out of the program:** crossing the start zone without stopping, dumping wherever it stands, the guide lines in the picture, the servo and the XIAO of the TF-Luna (all in git, `7787684`).
+
 ## Changed on 31 December (simulated, not driven yet)
 
 - **The dump point is where the sand lands**, not where the rover stands: `dump_behind_m` (0.55 m) behind the lidar. Measure one real heap and set it. It drives up to 25 cm before a dump to bring the heap on to the point, and may dump up to 25 deg turned.
@@ -217,8 +263,7 @@ The simulator does not know `act_near_m`, sand that gives way, or the distance s
 - **The emergency brake starts itself.** At 16:52 the program that starts it lost one answer and nothing drove.
 - **A turn it stopped for is made.** It stopped for a turn of 15 deg, a moment later the way was a degree less off, and it drove on: 40 of the 84 stops of the day (19 of 23 at 17:33). Each costs a stop, and in the simulator most escapes for "not moving" came right after one.
 - **The heading is corrected by the boards** (`board_fix`), slowly, between the rounds too: the gyro drifted 1.1 to 1.4 deg a minute at 17:33.
-- **Between two rounds it only crosses the start zone** (`start_cross_m`): the next round begins when the middle of the rover is 30 cm inside it, without a stop and without the turn to the start heading. It turns on the spot there: its real curves are 2 to 2.5 m wide (asked for 0.35 rad/s it turned 0.12 to 0.15 on sand), so a circle does not fit into 2 x 2 m. The first 2 m of the first round's way are left out then, they led it back to the start point. The rulebook (page 9) does not say that it has to come back to the start zone between two cycles: ask the judges.
-- **It dumps turned the way it goes next** (`dump_ahead`), whatever turn the route gives: the bucket's end over the same place, up to 12 deg beside that way, more only where there is no room. When no turn is free it dumps the way it stands; before, it turned all the same, into the glass if need be. The last dump step then drives 2 s forward without a look ahead (0 of 58 simulated dumps came to that).
+- **Taken out again (operator, 1 January):** crossing the start zone without a stop, and dumping turned the way it goes next. Between two rounds it drives back to the start point and turns to the start heading; at the dump it turns by the angle of the route. When no turn is free it dumps the way it stands.
 - **Beside the fence:** a turn at the dump is checked against the glass (20 cm behind the line), the boards and all it knows, not against the line: with the dump point nearer to the fence, 20 to 50 % of the simulated dumps were crooked by more than 15 deg because of that. And shut in between craters and the line it turns round when 5 cm to the glass are left; it went back and forth there, once for 7 minutes (simulated). The line itself is no longer remembered as a thing: it stayed at its old place when the boards moved the start.
 
 **Simulated on 12 arenas that were not used for tuning, 10 minutes each** (curves turn only 0.35 of what is asked, as measured on 30 December). "Before" is the program that is on the rover:

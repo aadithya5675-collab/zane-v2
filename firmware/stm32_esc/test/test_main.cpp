@@ -117,6 +117,11 @@ int main() {
     run(100, "C,S,0,0"); run(1000, "X,73,D"); assert(bucket_active && abs(out_tilt - (IDLE_TILT + 1090) / 2) < 40 && near(pi_lift, (IDLE_LIFT - 1297 + 150) / 2, 60)); run(12000, "X,73,D"); assert(dumps == 3);      // half way both
     rx_on = false; run(20000); rx_on = true; run(700); assert(mode == 'A' && dumps == 3);                                       // a short radio gap is the same run
     run(100, "C,S,0,0"); run(500, "X,74,D"); run(60, "C,S,0,0"); assert(!bucket_active && dumps == 3);                         // cut off: the next is not higher
+    // the way back to idle goes on while the Pi drives: done for the Pi before it, slowly, not in one jump; AUTO off ends it
+    { int ms = 0; run(100, "C,S,0,0"); while ((bucket_active || !ms) && ms < 20000) run(1, ms++ % 50 ? nullptr : "X,76,D"); int from = out_tilt, k = dumps;
+      assert(ms < 20000 && home_ms && last("X,").find("X,76,OK,2100") != std::string::npos && from < 1000);
+      int was = out_tilt; for (int i = 0; i < 1000; i++) { run(1, i % 50 == 0 ? "C,D,200,0" : i % 50 == 25 ? "V,2100,-2048" : nullptr); assert(out_tilt - was < 20 && out_tilt >= was); was = out_tilt; }
+      assert(out_right > 1550 && was > from + 300 && was < 2000); run(1500, "V,2100,-2048"); assert(!home_ms && out_tilt == 2100 && dumps == k); dumps--; }
     run(5000, "V,1500,1"); dumps = 1000; assert(top("X,75,D") <= LIFT_TOP && dumps == 1001);
     c[CH_MODE] = 1500; run(4000); assert(dumps == 0); c[CH_MODE] = 2000; run(500); run(5000, "C,S,0,0"); }
   board.enc_there = false; run(40000, "X,58,E"); assert(last("X,").find("X,58,") != std::string::npos && !bucket_active && out_tilt == IDLE_TILT); board.enc_there = true; run(300, "C,S,0,0");

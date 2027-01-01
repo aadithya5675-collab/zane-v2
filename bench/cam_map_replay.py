@@ -54,7 +54,7 @@ def stand_ins():
     ch.subprocess = NS(Popen=lambda *a, **k: NS(stdout=None, terminate=lambda: None, kill=lambda: None), PIPE=None)
     ch.open = lambda p, *a, **k: io.StringIO() if 'rpicam' in str(p) else builtins.open(p, *a, **k)
     ch.threading = NS(Lock=threading.Lock, Thread=lambda **k: NS(start=lambda: None))
-    ch.time = NS(time=lambda: clock[0], monotonic=lambda: clock[0], sleep=lambda s: None)
+    ch.time = NS(time=lambda: clock[0], monotonic=lambda: clock[0], thread_time=lambda: 0.0, sleep=lambda s: None)
     return ch
 
 

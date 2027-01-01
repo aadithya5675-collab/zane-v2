@@ -133,6 +133,10 @@ for level, words, kw in (
 # an old recording without the new topics: nothing about them; switched off in the middle of a turn: no fault
 assert [i['level'] for i in run(**{'/stm/serial': None, '/tof': None, '/camera/status': [], '/camera/map': []})] == ['info']      # only: the board's values were not recorded
 assert run(log=say('turn done: asked +45 deg, turned +5 deg (not completed)', 189.5)) == []
+# the lidar was turned and its direction set 16.5 degrees wrong (31 December): driving straight looks like going sideways
+went = lambda way: run(**{'/odom_gyro': [(t / 2, NS(pose=NS(pose=NS(position=NS(x=t / 8 * math.cos(way), y=t / 8 * math.sin(way)), orientation=NS(z=math.sin(.5), w=math.cos(.5)))))) for t in range(400)]})
+has(went(1 + math.radians(16.5)), 'bad', 'too far to the left')
+assert not any('direction' in i['what'] for i in went(1 + math.radians(1.7)))
 # a round through the start zone is a finished one, however far from the start it crossed
 assert run(log=say('route: round 2 begins after 30 s through the start zone at (0.10, -0.85) m from the start, heading +88 deg')) == []
 b = bag([(0, 'forward_avoid', 'route from (0.00, 0.00) heading +57 deg: (4, 0) turn +90 deg, EXCAVATE -> (0, 0)'), (30, 'forward_avoid', 'route: round 2 begins after 30 s through the start zone at (0.10, -0.85) m from the start, heading +88 deg')],

@@ -22,7 +22,7 @@ class Rover:
         args = ['--ros-args', '--log-level', 'fatal']
         for f in ('forward_avoid.yaml', 'forward_avoid_arena.yaml'):
             args += ['--params-file', str(CONF / f)]
-        for v in ('fence:=false', 'fence_m:=0.3', 'fence_stop_m:=0.6', 'dig_step_m:=0.0', 'dig_back_m:=1.6', 'first_way:=false', 'back_out_m:=0.5', 'start_cross_m:=0.0', 'dump_ahead:=false', 'dump_behind_m:=0.0', 'arena_back:=1.0', 'arena_left:=1.0', 'board_fix:=false', 'dig_pick:=false', 'camera_max_speed:=0.355', 'slow_distance:=1.6', 'ramp_up_us_per_s:=10.0', 'free_distance:=2.0'):
+        for v in ('fence:=false', 'fence_m:=0.3', 'fence_stop_m:=0.6', 'dig_step_m:=0.0', 'dig_back_m:=1.6', 'first_way:=false', 'back_out_m:=0.5', 'dump_behind_m:=0.0', 'arena_back:=1.0', 'arena_left:=1.0', 'board_fix:=false', 'dig_pick:=false', 'camera_max_speed:=0.355', 'slow_distance:=1.6', 'ramp_up_us_per_s:=10.0', 'free_distance:=2.0'):
             args += ['-p', v]                                  # the operator sets these in the dashboard; the tests were written for these
         rclpy.init(args=args + ['-p', 'speed_file:=/nonexistent'] + [a for e in extra for a in ('-p', e)])
         self.n, self.t, self.x, self.y, self.us, self.scale = ForwardAvoid(), 100.0, 0.0, 0.0, 0.0, US_PER_MPS
@@ -939,12 +939,16 @@ def test_people_behind_the_glass_are_no_hazards():
         n, r.post = r.n, (99.0, 99.0)
         for _ in range(60):
             r.step(v=0.4)
-        crater = [(1.0 + 0.05 * i, -0.2 - 0.05 * j) for i in range(4) for j in range(6)]                  # reaches out of its way
+        crater = [(1.6 + 0.05 * i, -0.2 - 0.05 * j) for i in range(4) for j in range(6)]                  # reaches out of its way
         rock, legs = [(0.8, 0.1)], [(2.0, 1.0), (2.05, 1.0)]
         n._on_craters(NS(data=np.ravel(crater).tolist()))
         n._on_cam_pts(NS(data=np.ravel(crater + rock + legs).tolist()))
         near = lambda q: len(n.cam_pts) and np.hypot(*(n.cam_pts - q).T).min() < 0.01
         assert not near(legs[0]) and near(crater[0]) and near(crater[-1]) and near(rock[0]) and n.dips
+        zone = [(0.6, -0.9), (8.2, -0.5)]                         # no craters by the start and where it digs: hollows beside heaps
+        n._on_craters(NS(data=np.ravel(crater + zone).tolist()))
+        n._on_cam_pts(NS(data=np.ravel(crater + zone + rock).tolist()))
+        assert not near(zone[0]) and not near(zone[1]) and near(crater[0]) and near(rock[0])
         hole = [(r.x + 1.0 + 0.05 * i, 0.0) for i in range(4)]    # on the map when it drives over it: no free way for the next rounds
         for _ in range(60):
             n._on_craters(NS(data=np.ravel(hole).tolist()))
@@ -1029,54 +1033,10 @@ def test_backing_out_ends_before_it_rolls_on(asked, stops):
 ARENA = ('fence:=true', 'fence_m:=0.2', 'fence_stop_m:=0.25', 'arena_back:=1.4', 'arena_left:=0.85')
 
 
-def test_it_goes_through_the_start_zone_without_a_stop():
-    """Operator 2026-12-30: between two rounds it only has to come back into the start zone. Standing there and turning to the start heading cost 5 s a round."""
-    r = Rover("route:='6.6,-1.1,E90;0,-3.3,D-112;0.05,0.05'", 'loop:=true', 'start_cross_m:=0.3', *ARENA)
-    try:
-        n, r.post, turns, r._position = r.n, (99.0, 99.0), [], lambda: None
-        n.turn_pub = NS(publish=lambda m: turns.append(m.data))
-        x, y = n.within[2][:2]                                    # the zone ends at x 0.6 and y -1.15
-        assert 0.0 < x < 0.3 and -0.85 < y < -0.6                 # inside it, on the shortest way from the dump to the dig
-        r.step()
-        n.leg, n.route[0] = 2, (6.0, -1.1, 0.0)
-        for y in np.arange(-2.4, -0.7, 0.03):
-            n.odom_pose, n.odom_t = (0.0, y, math.radians(82)), r.t
-            r.step()
-            assert n.lap == 1 + (y > -0.85) and r.log[-1][1] > 0.0, y          # it never stands still for it
-            if n.lap == 2:
-                break
-        assert n.lap == 2 and n.leg == 0 and not turns and n.route == n.within
-    finally:
-        r.close()
-
-
-@pytest.mark.parametrize('x, y, deg', [(-0.12, -3.40, 200), (0.0, -3.35, 185), (0.10, -3.40, 180), (-0.25, -3.30, 190), (-0.12, -3.2, 215)])
-def test_the_sand_falls_on_the_same_place_however_it_stands(x, y, deg):
-    """The corner of the bucket came within 9 cm of the fence line as it swung round: 40 % of the simulated dumps were 20 to 60 deg crooked (2026-12-30)."""
-    r = Rover("route:='6.6,-1.1,E90;0,-3.3,D-112;0.05,0.05'", 'loop:=true', 'start_cross_m:=0.3', 'dump_ahead:=true', *ARENA)
-    try:
-        n, r.post, turns, r._position = r.n, (99.0, 99.0), [], lambda: None
-        n.turn_pub = NS(publish=lambda m: turns.append(m.data))
-        r.step()
-        n.leg, n.odom_pose, ahead = 1, (x, y, math.radians(deg)), math.atan2(n.within[2][1] + 3.3, n.within[2][0])            # the way it goes next
-        n.arrived = True
-        for _ in range(12):
-            r.step()
-        h, p = math.radians(deg) + turns[0], -0.12
-        end = [a + p * math.cos(math.radians(deg)) - 0.43 * b for a, b in ((x, math.cos(h)), )] + [y + p * math.sin(math.radians(deg)) - 0.43 * math.sin(h)]
-        heap = -0.55 * math.cos(ahead), -3.3 - 0.55 * math.sin(ahead)
-        off = np.subtract(end, heap)
-        side = abs(off[0] * math.sin(ahead) - off[1] * math.cos(ahead))
-        assert abs(math.degrees(wrap(h - ahead))) < 17.0 and side < max(0.05, abs(x + 0.12 - 0.03) - 0.05), (math.degrees(h), off)
-    finally:
-        r.close()
-
-
-@pytest.mark.parametrize('ahead', [True, False])
-def test_the_dump_point_is_where_the_sand_lands(ahead):
+def test_the_dump_point_is_where_the_sand_lands():
     """The judges give the middle of the berm. The rover stood there and the sand landed 55 cm behind it, on the edge of what counts (2026-12-30)."""
     berm = (-0.4, -3.4)
-    r = Rover(f"route:='6.6,-1.1,E90;{berm[0]},{berm[1]},D-112;0.05,0.05'", 'loop:=true', 'start_cross_m:=0.3', f'dump_ahead:={str(ahead).lower()}', 'dump_behind_m:=0.55', *ARENA)
+    r = Rover(f"route:='6.6,-1.1,E90;{berm[0]},{berm[1]},D-112;0.05,0.05'", 'loop:=true', 'dump_behind_m:=0.55', *ARENA)
     try:
         n, r.post, turns, r._position = r.n, (99.0, 99.0), [], lambda: None
         n.turn_pub = NS(publish=lambda m: turns.append(m.data))
@@ -1085,16 +1045,6 @@ def test_the_dump_point_is_where_the_sand_lands(ahead):
         h, stand = n._facing(False), np.array(n.within[1][:2])
         end = stand - 0.55 * np.array((math.cos(h), math.sin(h)))
         assert math.dist(end, berm) < 0.03, (stand, end)
-        if ahead:                                                 # a little beside that place the turn makes up for it
-            for dx in (-0.08, 0.08):
-                n.arrived, n.bucket_state, n.turn_pending_since = True, None, None
-                th = h + math.radians(100)
-                n.odom_pose = (*(stand + (dx, 0.0) - 0.12 * np.array((math.cos(h) - math.cos(th), math.sin(h) - math.sin(th)))), th)
-                for _ in range(12):
-                    n.odom_t = r.t
-                    r.step()
-                to, pivot = th + turns.pop(), np.array(n.odom_pose[:2]) - 0.12 * np.array((math.cos(th), math.sin(th)))
-                assert math.dist(pivot - 0.43 * np.array((math.cos(to), math.sin(to))), berm) < 0.05
     finally:
         r.close()
 
@@ -1102,7 +1052,7 @@ def test_the_dump_point_is_where_the_sand_lands(ahead):
 @pytest.mark.parametrize('off, rock', [(-0.26, None), (-0.12, None), (0.0, None), (0.12, None), (0.26, None), (0.2, -0.75), (-0.2, 0.45)])
 def test_turned_for_the_dump_it_drives_the_bucket_over_the_place(off, rock):
     """It stood 8 to 26 cm too far ahead or back, along the way it faced (simulated 2026-12-30). rock: something stands where it would drive: then it dumps as it is."""
-    r = Rover("route:='6.6,-1.1,E90;-0.4,-3.4,D-112;0.05,0.05'", 'loop:=true', 'start_cross_m:=0.3', 'dump_ahead:=true', 'dump_behind_m:=0.55', *ARENA)
+    r = Rover("route:='6.6,-1.1,E90;-0.4,-3.4,D-112;0.05,0.05'", 'loop:=true', 'dump_behind_m:=0.55', *ARENA)
     try:
         n, asked, r._position = r.n, [], lambda: None
         r.post = (99.0, 99.0)
@@ -1121,6 +1071,68 @@ def test_turned_for_the_dump_it_drives_the_bucket_over_the_place(off, rock):
             r.step()
             assert r.t < t0 + 6.0
         assert asked == ['DUMP'] and (went < 0.01 if rock or not off else abs(at) < 0.06), (at, went)
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize('sees, wrong', [(True, False), (False, False), (False, True)])
+def test_a_tag_on_a_board_puts_the_dump_right(sees, wrong):
+    """Two dumps were 60 and 75 cm apart (1 January, midday, the lidar saw nothing). Turned to the left wall it waits for a look at the tag there, 1.5 s at most, and then
+    drives the bucket over the real place. wrong: one it cannot believe is no look."""
+    r = Rover("route:='6.6,-1.1,E90;-0.4,-3.4,D-112;0.05,0.05'", 'loop:=true', 'dump_behind_m:=0.55', 'tag_cm:=18.0', 'board_left_1:=0.6', 'board_left_off:=0.3', *ARENA)
+    try:
+        n, asked, r._position = r.n, [], lambda: None
+        r.post = (99.0, 99.0)
+        r.step()
+        n.bucket_pub = NS(publish=lambda m: asked.append(m.data))
+        n.leg, n.arrived, n.bucket_state, n.turned_t = 1, True, 'turned', r.t
+        h, off, v, t0, start = n._facing(False), 0.4, 0.0, r.t, n.goal_start
+        u, stand = np.array((math.cos(h), math.sin(h))), np.array(n.within[1][:2])
+        board = np.array((n.cfg['board_left_1'] - n.cfg['arena_back'], n.cfg['arena_left'] - n.cfg['board_left_off']))
+        n.tags.then, n.tags.odo = r.t - 100.0, tuple(n.goal_start)          # 100 s without a look
+        r.log.append((r.t, 0.0))
+        true = stand + off * u                                    # really 40 cm nearer to the left wall than it thinks
+        if wrong:
+            n._on_tags(Float32MultiArray(data=[*stand, h, 21.0, 9.0, 9.0]))
+        while not asked:
+            us = r.log[-1][1]
+            v += (math.copysign(0.32, us) * (abs(us) > 185) - v) * DT / 0.25
+            true = true + v * DT * u
+            n.odom_pose, n.odom_t = (*(true - 0.4 * u), h), r.t
+            if sees and r.t > t0 + 0.6:
+                d = board - true
+                n._on_tags(Float32MultiArray(data=[*n.odom_pose, 21.0, float(d @ u), float(d @ (-u[1], u[0]))]))
+            r.step()
+            assert r.t < t0 + 6.0
+        went = float((true - stand) @ u)
+        assert asked == ['DUMP'] and (abs(went) < 0.10 if sees else abs(went - 0.4) < 0.01 and 1.4 < r.t - t0 < 1.9), (went, r.t - t0)
+        assert sees == (math.dist(n.goal_start[:2], start[:2]) > 0.25)
+    finally:
+        r.close()
+
+
+def test_beside_its_place_the_bucket_is_turned_to_it():
+    """The look at the tag after the dump turn often shows that it stands beside its place, and it can only go ahead and back (simulated 2027-01-01: 11 cm off, 1 dump in 10 more than 23 cm)."""
+    r = Rover("route:='6.6,-1.1,E90;-0.4,-3.4,D-112;0.05,0.05'", 'loop:=true', 'dump_behind_m:=0.55', 'dump_aim_deg:=8.0', 'tag_cm:=18.0', *ARENA)
+    try:
+        n, asked, turns, r._position = r.n, [], [], lambda: None
+        r.post = (99.0, 99.0)
+        r.step()
+        n.bucket_pub, n.turn_pub = NS(publish=lambda m: asked.append(m.data)), NS(publish=lambda m: turns.append(m.data))
+        n.leg, n.arrived, n.bucket_state, n.turned_t, n.tag_t = 1, True, 'turned', r.t, r.t
+        h, heap, px, t0, made = n._facing(False), n._heap(), n.cfg['pivot_x'], r.t, 0
+        u = lambda: np.array((math.cos(h), math.sin(h)))
+        at = np.array(n.within[1][:2]) + 0.2 * np.array((-math.sin(h), math.cos(h)))                # 20 cm beside it
+        while not asked:
+            if len(turns) > made:
+                at, h, made = at + px * u(), h + turns[made], made + 1
+                at = at - px * u()                                # it turns round a point behind the lidar
+                n.odom_pose, n.odom_t = (*at, h), r.t
+                n._on_turn_done(Float32MultiArray(data=[turns[-1], turns[-1], 1.0]))
+            n.odom_pose, n.odom_t = (*at, h), r.t
+            r.step()
+            assert r.t < t0 + 6.0
+        assert made == 1 and math.dist(at - 0.55 * u(), heap) < 0.07, (turns, at - 0.55 * u(), heap)
     finally:
         r.close()
 
@@ -1168,7 +1180,7 @@ def test_a_turn_sees_what_stands_between_the_fence_and_the_glass():
 
 def test_a_dump_turn_that_would_touch_something_is_not_made():
     """It was made all the same, into the glass if need be. The way it stands the sand lands in the zone too."""
-    r = Rover("route:='6.6,-1.1,E90;0,-3.3,D-112;0.05,0.05'", 'dump_ahead:=true', *ARENA)
+    r = Rover("route:='6.6,-1.1,E90;0,-3.3,D-112;0.05,0.05'", *ARENA)
     try:
         n, r.post, turns, did = r.n, (99.0, 99.0), [], []
         n.turn_pub, n.bucket_pub = NS(publish=lambda m: turns.append(m.data)), NS(publish=lambda m: did.append(m.data))
@@ -1178,21 +1190,6 @@ def test_a_dump_turn_that_would_touch_something_is_not_made():
         for _ in range(5):
             r.step()
         assert not turns and did == ['DUMP']
-    finally:
-        r.close()
-
-
-def test_a_round_given_up_before_the_start_zone_is_not_called_through_it():
-    r = Rover("route:='6.6,-1.1,E90;0,-3.3,D-112;0.05,0.05'", 'loop:=true', 'start_cross_m:=0.3', *ARENA)
-    try:
-        n, r.post, said = r.n, (99.0, 99.0), []
-        r.step()
-        n.get_logger = lambda: NS(**{k: lambda s, **_: said.append(s) for k in ('info', 'warn', 'error', 'debug')})
-        for x in (0.1, 1.6):                                      # inside the zone, and 1 m before it with something standing in the way
-            n.leg, n.arrived, r.x = 2, True, x
-            r.step()
-        begins = [s for s in said if 'begins' in s]
-        assert ['through the start zone' in s for s in begins] == [True, False], begins
     finally:
         r.close()
 
@@ -1247,20 +1244,6 @@ def test_the_planner_knows_the_fence_further_than_it_looks():
         n.wm.known = lambda *a: np.array(wall)
         way = n._way()
         assert way is not None and way < math.radians(-25), way                    # round its open end: to the right of a rover facing back, away from the line
-    finally:
-        r.close()
-
-
-def test_after_crossing_it_turns_and_does_not_drive_on_to_where_the_first_round_began():
-    r = Rover("route:='6.6,-1.1,E90;0,-3.3,D-112;0.05,0.05'", 'loop:=true', 'start_cross_m:=0.3', 'first_way:=true', *ARENA)
-    try:
-        n, r.post = r.n, (99.0, 99.0)
-        for _ in range(3):
-            r.step()
-        n.lap, n.trail = 2, {0: [(0.0, 0.0), (0.3, 0.0), (0.7, 0.0), (1.1, 0.0), (1.4, -0.2), (1.7, -0.46), (2.0, -0.75)] + [(2.4 + 0.4 * k, -0.9 - 0.03 * k) for k in range(11)]}      # a first round as simulated
-        n.odom_pose, n.way_seen = (0.09, -0.75, math.radians(84)), (-9.0, 0, None, False)
-        n.bare_pts = np.zeros((0, 2))
-        assert n._way() < math.radians(-60)                                     # it was -10: a curve, on sand 2 m wide
     finally:
         r.close()
 

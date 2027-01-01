@@ -12,7 +12,7 @@ from test_arena_drive import ARENA, DT, Rover  # noqa: E402
 from zane_drive import state  # noqa: E402
 
 ROUTE = "route:='6.6,-1.1,E90;-0.4,-3.4,D-112;0.05,0.05'"
-LOOP = ('loop:=true', 'start_cross_m:=0.3', 'dump_ahead:=true', 'dump_behind_m:=0.55', 'dig_step_m:=0.5', 'first_way:=true')
+LOOP = ('loop:=true', 'dump_behind_m:=0.55', 'dig_step_m:=0.5', 'first_way:=true')
 
 
 @pytest.fixture(autouse=True)

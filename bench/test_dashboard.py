@@ -1,7 +1,10 @@
 """python bench/test_dashboard.py     the dashboard's own checks: no rover, no files changed"""
 import json
 
+import numpy as np
+
 import dashboard as D
+from raw_wall_fit import fit
 
 data = json.loads(D.DATA.read_text(encoding='utf-8'))
 data['run']['mode'] = 'route'                                  # whatever AUTO is set to today
@@ -54,7 +57,7 @@ assert D.way({'points': [dict(x=0.00001, y=-20.5, do='turn', turn=0), dict(x=-12
 # what the run gets: the lidar's place and the distance sensors only when they are set
 d = copy()
 d['set'] |= {'arg.lidar_yaw': -1.5, 'arg.lidar_x': 0.02, 'arg.luna': True}
-assert D.test_args(d)[3:] == ['lidar_yaw:=-1.5', 'lidar_x:=0.02', 'luna:=true'] and D.test_args(data)[3:] == []
+assert {'lidar_yaw:=-1.5', 'lidar_x:=0.02', 'luna:=true'} <= set(D.test_args(d)) and not any(a.startswith(('lidar_', 'luna')) for a in D.test_args(copy(set={})))
 assert any('camera on' in t for t in D.check(d | {'run': d['run'] | {'see': 'lidar'}}, {})[1]) and not D.check(d, {})[1]
 
 # the steps as the STM32 makes them: an automatic one lasts as long as the slower of the two moves
@@ -75,13 +78,17 @@ with tempfile.TemporaryDirectory() as tmp:
     D.ROOT = root
 assert [v[k][0] for k in ('stm.max_drive_us', 'fa.goal_tol', 'cm.time_before_collision', 'cam.luna_deep_cm', 'fa.bucket_wait_s', 'arg.luna', 'fw.JUMP')] == [-20, -5.0, -1.0, 9.0, 130.0, True, 350]
 assert [len(changed[p]) for p in (D.STM, D.BRAKE)] == [1, 1], changed
+# the white boards: three are fine, one is not enough, two at one wall stand well apart
+three = {'fa.board_back_1': 0.35, 'fa.board_back_2': 1.55, 'fa.board_left_1': 0.7, 'fa.board_left_2': 0.0}
+board = lambda more: [t for t in D.check(data, three | more)[1] if 'board' in t]
+assert not board({}) and 'needs two' in board({'fa.board_back_2': 0.0, 'fa.board_left_1': 0.0})[0] and '20 cm apart' in board({'fa.board_back_2': 0.55})[0]
 # every value and switch of the page belongs to something the program reads, has a name, and stands on the page once
 now, shown = D.values(data, D.on_disk), D.listed(data)
 ids = [q['id'] for q in shown]
 assert len(ids) == len(set(ids)) == len(D.described()) + len(D.logic()) and set(ids) <= set(now) and all(q['name'] and q['group'] for q in shown)
 assert all(q['off'] and (q['on'] is None) == isinstance(now[q['id']][0], bool) for q in D.logic())
-assert D.test_args(data)[1:] == [D.way(data['run']), 'loop:=true'] and 'luna:=true' in D.test_args(copy(set=data['set'] | {'arg.luna': True}))
-assert D.checked({'data': data, 'changed': {'arg.luna': True}})['words'] == ['TF-Luna: read and recorded: False → True']
+assert D.test_args(data)[1:3] == [D.way(data['run']), 'loop:=true'] and 'luna:=true' in D.test_args(copy(set=data['set'] | {'arg.luna': True}))
+assert D.checked({'data': data, 'changed': {'arg.luna': True}})['words'][-1] == 'TF-Luna: read and recorded: False → True'
 
 # live: damaged lines are dropped, the lift is the encoder's value, whole turns added; degrees of the program before are not taken for it
 sent = lambda body: f"#{body}*{__import__('functools').reduce(lambda x, c: x ^ c, body.encode(), 0):02X}"
@@ -118,6 +125,11 @@ assert D.live({'data': data})['battery'] is None
 D.pi = lambda *a, **k: (0, 'side: nearest flat wall: normal at 113.4 deg in lidar frame, 0.312 m from lidar, rms 0.0031 m, 81 points\r\n')
 assert D.wall({'data': data, 'changed': {}, 'face': 'front'}) == {'face': 'front', 'yaw': -113.4, 'far': 0.312, 'off': round(D.values(data, D.on_disk)['fa.front_x'][0] - 0.312, 3), 'points': 81}
 assert D.wall({'data': data, 'changed': {}, 'face': 'back'})['yaw'] == 66.6
+# the wall test itself: a wall 24 cm away at 1 rad, and the rover's own rear part at 12 cm, which was taken for the wall on 31 December
+a = np.radians(np.arange(0, 360, 1 / 3))
+own = np.where(np.abs(a - np.pi) < .6, -.12 / np.cos(a), np.inf)
+far, at, _, _ = fit(np.minimum(own, np.where(np.cos(a - 1) > .2, .24 / np.cos(a - 1), np.inf)), a)
+assert abs(far - .24) < .001 and abs(np.radians(at) - 1) < .002 and fit(own, a) is None, (far, at)
 D.pi = lambda *a, **k: (D.heard(sent('A,901,OK')), (0, ''))[1]
 assert 'confirmed' in D.reset_gyro({'data': data})['ok']
 D.pi = lambda *a, **k: (D.heard(sent('A,901,BAD')), (0, ''))[1]

@@ -17,7 +17,7 @@ From the STM32: acks (each command executed or refused: OK / NOTAUTO / FAILSAFE 
   /stm/serial (String 'ms=..,mode=..,yaw=..,...', once a second everything the STM32 measures, operator 2026-12-29),
   /stm/tilt (Float32MultiArray [nose up, left side up] rad, 50 Hz), /stm/channels (Int32MultiArray, receiver CH1-14 in us, 0 = lost), logs. Every line also goes to stm_link.SHOWN for the dashboard.
 When the STM32 restarts in the middle of a run, its heading begins at 0 again: /stm/yaw goes on where it was, and the turn or routine it was in the middle of is over.
-From the XIAO on USB (battery.py): the TF-Luna's distances -> /luna_raw, for camera_hazards; the data logger -> /battery (String 'volts=..,amps=..,wh=..', five times a second). battery_ref_v > 0: the powers for driving and turning
+From the Nano on USB (battery.py): the TF-Luna's distances -> /luna_raw, for camera_hazards; the data logger -> /battery (String 'volts=..,amps=..,wh=..', five times a second). battery_ref_v > 0: the powers for driving and turning
   grow as the battery empties, so the motors get the same voltage; /esc/pulse_us stays as if they did not (the speed is worked out from it).
 enabled=false (motors:=false): only stop frames, so nothing moves whatever the switch says.
 """

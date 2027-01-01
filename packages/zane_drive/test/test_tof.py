@@ -56,7 +56,7 @@ def test_a_small_dip_counts_only_where_the_camera_sees_one_too():
     for name, cm, dips, act, want in (('luna', DEEP(6), [], True, None), ('luna', DEEP(6), [(1.7, 0.1)], True, 0.0), ('luna', DEEP(12), [], True, 0.0), ('luna', DEEP(12), [], False, None),
                                       ('left', 40.0, [], True, 0.221)):
         put, now = [], time.time()
-        n = types.SimpleNamespace(drive=(0.0, 200, 200), nose=(now, 0.0), cfg=dict(beam_dip_cm=4.0, beam_act=act), lock=threading.Lock(), dips=[(now, *q) for q in dips],
+        n = types.SimpleNamespace(drive=(0.0, 200, 200), noses=[(now, 0.0)], cfg=dict(beam_dip_cm=4.0, beam_act=act), lock=threading.Lock(), dips=[(now, *q) for q in dips],
                                   beams={k: tof.Beam(k, 4.0, 8.0) for k in tof.BEAMS}, map=types.SimpleNamespace(hole=lambda t, pose, spot: put.append(spot)), _pose_at=lambda t: (1.0, 0.0, 0.0),
                                   get_logger=lambda: types.SimpleNamespace(info=lambda s: None))
         n.beams['right'].deep = 0.5                                   # reads sand

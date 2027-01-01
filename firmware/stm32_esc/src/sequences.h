@@ -2,7 +2,7 @@
 #pragma once
 #define LIFT_TOP (3200)        // the lift's encoder value, counted on past 0 and 4095: its fixed ends, by hand and in AUTO
 #define LIFT_LOW (0)
-#define LIFT_ZERO 1127        // what the encoder itself says where the lift is 0
+#define LIFT_ZERO 1160        // what the encoder itself says where the lift is 0
 #define LIFT_DIR (-1)         // -1: counts the other way round than the encoder, so that arm up = more
 #define ESC_MAX 300           // us: never more drive power
 static const float LIFT_JUMP = 228.0f, LIFT_DEADBAND = 20.0f;      // counts: more between two readings is a jump, only the stop signal to the motor; this near to its goal it stands
@@ -21,7 +21,7 @@ static const int STAY = -999999, MAX_STEPS = 24;
 static const Step DIG[] = {
   {1847, STAY, 0, 100, 0.0f, 0.0f},         // Tilt to the dig angle
   {1847, 100, 0, 1400, 0.0f, 0.0f},         // Arms down
-  {1800, STAY, -120, 4000, 5.0f, 3.0f},     // Slow entry, backward
+  {1800, STAY, -120, 2000, 5.0f, 3.0f},     // Slow entry, backward
   {STAY, STAY, -180, 8000, 50.0f, 2.0f},    // Scoop backward, shaking
   {2100, STAY, 0, 4000, 0.0f, 0.0f},        // Back to idle
   {2100, 2847, 0, 3000, 0.0f, 0.0f},        // back to idle
