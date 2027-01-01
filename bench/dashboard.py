@@ -110,7 +110,7 @@ fa dump_aim_deg 8 | Turns the bucket on to the dump point | Needs the ArUco tags
 
 # New on 30 and 31 December, not driven yet
 fa first_way | Later rounds follow the way of the first one | Off: every round finds its own way.
-fa known_speed 0.45 | Faster from round 2 on its own clear track | The number counts like the top speed: 0.355 is today's. Only where it drove in round 1 over no crater and sees nothing near. Off: one speed everywhere.
+fa known_speed 0.45 | Faster from round 2 on its own clear track | The number counts like the top speed: 0.355 is today's. Only where it drove in an earlier round over no crater and sees nothing near. Off: one speed everywhere.
 fa dig_step_m 0.5 | Digs beside the last hole every round | Off: always at the same place.
 fa keep_craters | Remembers craters for the whole run | Off: for one minute.
 fa felt_deg 12 | Remembers a crater when a wheel was in it | Off: only those the camera saw.

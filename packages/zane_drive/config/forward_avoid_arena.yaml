@@ -46,7 +46,7 @@ forward_avoid:
     # drives, at 0.42 m/s in 62 % (bench/cam_approach.py). The 0.25 of the floor is 127 us and stands still here
     camera_wait_s: 15.0       # without the camera it stands this long (its restart takes 10 s), then it goes on without it (operator 2026-12-30: no failure may end the run)
     camera_max_speed: 0.355
-    known_speed: 0.45         # m/s like camera_max_speed, from the second round on where its own track of the first one is clear; 0 = off
+    known_speed: 0.45         # m/s like camera_max_speed, from the second round on where its own track of an earlier one is clear; 0 = off
     camera_grow_m: 0.05       # kept this much further (5 cm on the 5 cm grid; 8 closed gaps of 70 cm) from what the camera has mapped: the position wanders until it turns
                               # beside it. 0.15 boxed the rover in: 74 of 95 simulated routes arrived instead of 90 of 96
     camera_stale_s: 2.0       # no good picture for so long: stand still. In the camera runs of 2026-12-22 the last one was never more than 1.7 s old

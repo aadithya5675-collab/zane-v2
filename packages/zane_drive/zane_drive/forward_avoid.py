@@ -172,6 +172,7 @@ class ForwardAvoid(Node):
         self.other_way = set()        # dig_pick: legs whose digging faces the other way than given
         self.dug = []                 # dig_step_m: the middles of the pits it has dug, in the route's frame
         self.lacks = {}               # dig_pick: the most that was missing at each place while it drives up to this dig
+        self.been = {}                # known_speed: how it went in every round, as trail; not kept over a restart: then it is slow for one more round
         self.trail = {}               # first_way: how it went in the first round, leg by leg, a point every 0.3 m in the route's frame
         self.holes = np.zeros((0, 2))                # the craters on the map that count, odometry frame
         self.boards = arena.Boards(self.cfg) if self.cfg['board_fix'] else None
@@ -250,13 +251,14 @@ class ForwardAvoid(Node):
         self.get_logger().warn(f'route: started again in round {self.lap}, on to waypoint {self.leg + 1}')
 
     def _top_speed(self):
-        """camera_max_speed: the camera needs that time to see a new crater. known_speed where the rover drove in the first round and over no crater (operator 2027-01-01):
-        its track within 25 cm here and for the next 1.2 m, and nothing seen or remembered within 25 cm of its sides in the next 1.5 m."""
-        c, lane = self.cfg, self.trail.get(self.leg) if self.lap > 1 else None
-        if c['known_speed'] > 0.0 and lane and self.cam_bad is None and self.wm is not None:
+        """camera_max_speed: the camera needs that time to see a new crater. known_speed where the rover drove in an earlier round and over no crater (operator 2027-01-01):
+        a track of its own within 25 cm here and for the next 1.2 m, and nothing seen or remembered within 25 cm of its sides in the next 1.5 m."""
+        c = self.cfg
+        been = [q for (lap, _), way in self.been.items() if lap < self.lap for q in way] if c['known_speed'] > 0.0 else ()
+        if been and self.cam_bad is None and self.wm is not None:
             pose = self._rpose()
-            track = (np.array([to_odom(self.goal_start, q) for q in lane]) - pose[:2]) @ arena.rot(pose[2])
-            on_it = all(np.hypot(*(track - (x, 0.0)).T).min() < 0.25 for x in (0.0, 0.4, 0.8, 1.2))
+            (x, y), th = from_odom(self.goal_start, pose), pose[2] - self.goal_start[2]
+            on_it = all(np.hypot(*(np.array(been) - (x + d * math.cos(th), y + d * math.sin(th))).T).min() < 0.25 for d in (0.0, 0.4, 0.8, 1.2))
             p = np.vstack((self.wm.known(self.odom_pose, self.body), self.bare_pts, self.cam_seen))
             if on_it and not np.any((p[:, 0] > 0.0) & (p[:, 0] < c['front_x'] + 1.5) & (np.abs(p[:, 1]) < c['half_width'] + 0.25)):
                 return c['known_speed']
@@ -710,9 +712,12 @@ class ForwardAvoid(Node):
                 h = self.odom_pose[2]
                 self.gone += (self.odom_pose[0] - old[0]) * math.cos(h) + (self.odom_pose[1] - old[1]) * math.sin(h)
             self.track.append((self.odom_t, self.gone))
-        if self.cfg['first_way'] and self.lap == 1 and self.goal_start is not None and not self.arrived \
+        if self.goal_start is not None and not self.arrived \
                 and np.hypot(*(self.holes - self.odom_pose[:2]).T).min(initial=9.0) > 0.35:       # over a crater on the map it is no free way, and no track of its own
-            add_crumb(self.trail.setdefault(self.leg, []), from_odom(self.goal_start, self.odom_pose))
+            if self.cfg['first_way'] and self.lap == 1:
+                add_crumb(self.trail.setdefault(self.leg, []), from_odom(self.goal_start, self.odom_pose))
+            if self.cfg['known_speed'] > 0.0:
+                add_crumb(self.been.setdefault((self.lap, self.leg), []), from_odom(self.goal_start, self.odom_pose))
         if self.crumbs is not None and self.goal_start is not None and self.route[-1] == ('back',):
             add_crumb(self.crumbs, self.odom_pose[:2])   # the way out, until 'back' is expanded
         if self.cfg['keep_state'] and self.goal_start is not None and self.odom_t - self.kept_t > 0.5:

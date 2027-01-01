@@ -912,21 +912,23 @@ def test_each_pit_is_a_step_from_the_others():
         r.close()
 
 
-def test_faster_only_on_its_own_clear_track_of_the_first_round():
-    """Operator 2027-01-01: later rounds faster where the first one found nothing."""
+def test_faster_only_on_its_own_clear_track_of_an_earlier_round():
+    """Operator 2027-01-01: later rounds faster where one before found nothing."""
     r = Rover("route:='6,0;0,0'", 'loop:=true', 'first_way:=true', 'use_camera:=true', 'known_speed:=0.45')
     try:
         n, r.post = r.n, (99.0, 99.0)
         for _ in range(3):
             r.step()
-        n.trail[n.leg] = [(0.3 * k, 0.0) for k in range(14)]                          # up to 3.9 m
+        n.been = {(1, n.leg): [(0.3 * k, 0.0) for k in range(14)]}                    # up to 3.9 m
         slow, fast = n.cfg['camera_max_speed'], n.cfg['known_speed']
         assert n._top_speed() == slow                                                # the first round
         n.lap = 2
         assert n._top_speed() == fast
+        n.been = {(2, n.leg): n.been[1, n.leg]}; assert n._top_speed() == slow         # only this round's own track
+        n.lap = 3; assert n._top_speed() == fast                                     # the second round's counts in the third
         r.step(); assert r.log[-1][1] > 1.1 * slow / n.cfg['mps_per_us']              # it reaches the wheels
         for name, value in (('cam_bad', 1.0), ('cam_seen', np.array([[1.2, 0.4]])), ('bare_pts', np.array([[1.5, -0.3]])), ('odom_pose', (1.0, 0.4, 0.0)),
-                            ('odom_pose', (1.0, 0.0, 0.5)), ('odom_pose', (3.2, 0.0, 0.0)), ('trail', {})):      # blind, a mark, an echo, beside it, turned off it, its end, none
+                            ('odom_pose', (1.0, 0.0, 0.5)), ('odom_pose', (3.2, 0.0, 0.0)), ('been', {})):      # blind, a mark, an echo, beside it, turned off it, its end, none
             old = getattr(n, name)
             setattr(n, name, value); assert n._top_speed() == slow, name
             setattr(n, name, old); assert n._top_speed() == fast, name
