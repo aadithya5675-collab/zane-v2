@@ -11,7 +11,8 @@ data['run']['mode'] = 'route'                                  # whatever AUTO i
 copy = lambda **k: json.loads(json.dumps(data)) | k
 
 # what is saved is allowed, the header belongs to it, and the usual way is the one of arena_test.sh
-assert D.check(data, {})[0] == []
+BOARDS = {'fa.board_fix': True}               # without the boards the fence is named too
+assert D.check(data, BOARDS)[0] == []
 assert D.header(data) == D.HEADER.read_text(encoding='utf-8'), 'sequences.h is not made from dashboard.json: press Set values'
 usual = {'mode': 'route', 'see': 'all', 'points': [dict(x=7.2, y=0, do='dig', turn=90), dict(x=0, y=-2.85, do='dump', turn=-112), dict(x=0, y=0, do='', turn=0)]}
 assert D.way(usual) in D.on_disk('bench/arena_test.sh') and D.test_args(copy(run=usual))[:3] == ['5', D.way(usual), 'loop:=true']
@@ -30,12 +31,13 @@ for changed in ({'fa.min_us': 20}, {'fa.dump_behind_m': -5}, {'fa.fence_m': 9}, 
 for spoil, odd in ((dict(tilt=300), 1), (dict(tilt=-800), 1), (dict(lift=-40000), 1), (dict(lift=8200.5), 1), (dict(drive=400), 1), (dict(drive=-900), 1), (dict(s=300), 0), (dict(s=0), 0), (dict(s=-2), 0), (dict(drive=-120.5), 0), (dict(shake=-4, hz=2), 0)):
     d = copy()
     d['sequences'][0]['steps'][3].update(spoil)
-    assert not D.check(d, {})[0] and bool(D.check(d, {})[1]) == bool(odd), (spoil, D.check(d, {}))
+    told = D.check(d, BOARDS)
+    assert not told[0] and bool(told[1]) == bool(odd), (spoil, told)
     assert D.segments(d, d['sequences'][0]['steps']) and D.header(d)
 for spoil in (dict(tilt='no such pose'), dict(lift='7'), dict(drive='')):
     d = copy()
     d['sequences'][0]['steps'][3].update(spoil)
-    assert D.check(d, {})[0], spoil
+    assert D.check(d, BOARDS)[0], spoil
 # the Pi waits longer for a longer routine, and as always for today's
 assert D.waits(data) == {'stm.bucket_wait_s': 60.0, 'fa.bucket_wait_s': 75.0}
 d = copy()
@@ -45,11 +47,11 @@ assert 110 < D.waits(d)['stm.bucket_wait_s'] < 135 and D.waits(d)['fa.bucket_wai
 d = copy()
 d['tx']['lift'], d['tx']['tilt'], d['tx']['dig'] = {'ch': 7, 'rev': True}, {'ch': 5, 'rev': True}, {'ch': 8}
 h = D.header(d)
-assert 'CH_LIFT = 6,' in h and 'CH_DIG = 7,' in h and 'LIFT_SIGN = -1' in h and 'TILT_FROM = 2000, TILT_TO = 1000' in h and D.check(d, {}) == ([], [])
+assert 'CH_LIFT = 6,' in h and 'CH_DIG = 7,' in h and 'LIFT_SIGN = -1' in h and 'TILT_FROM = 2000, TILT_TO = 1000' in h and D.check(d, BOARDS) == ([], [])
 d['tx']['lift']['ch'], d['tx']['low'] = 2, 'M'
-assert not D.check(d, {})[0] and len(D.check(d, {})[1]) == 2
+assert not D.check(d, BOARDS)[0] and len(D.check(d, BOARDS)[1]) == 2
 d['tx']['lift']['ch'] = 15
-assert D.check(d, {})[0]
+assert D.check(d, BOARDS)[0]
 # more power asked for in a value: the STM32 lets it through, never more than an ESC takes
 assert 'ESC_MAX 300 ' in D.header(data) and 'ESC_MAX 420 ' in D.header(data, {'stm.pivot_us': 420}) and 'ESC_MAX 500 ' in D.header(data, {'stm.pivot_us': 4200})
 # a way arena_test.sh takes, whatever the numbers
@@ -58,7 +60,7 @@ assert D.way({'points': [dict(x=0.00001, y=-20.5, do='turn', turn=0), dict(x=-12
 d = copy()
 d['set'] |= {'arg.lidar_yaw': -1.5, 'arg.lidar_x': 0.02, 'arg.luna': True}
 assert {'lidar_yaw:=-1.5', 'lidar_x:=0.02', 'luna:=true'} <= set(D.test_args(d)) and not any(a.startswith(('lidar_', 'luna')) for a in D.test_args(copy(set={})))
-assert any('camera on' in t for t in D.check(d | {'run': d['run'] | {'see': 'lidar'}}, {})[1]) and not D.check(d, {})[1]
+assert any('camera on' in t for t in D.check(d | {'run': d['run'] | {'see': 'lidar'}}, {})[1]) and not D.check(d, BOARDS)[1]
 
 # the steps as the STM32 makes them: an automatic one lasts as long as the slower of the two moves
 assert [round(s[1], 2) for s in D.segments(copy(poses=[dict(name='idle', tilt=1271, lift=3618)], move_deg_s=60), [dict(tilt=1419, lift='', drive=0, s=None, shake=0), dict(tilt='', lift=0, drive=0, s=None, shake=0)])] == [0.33, 1.43]
@@ -80,7 +82,7 @@ assert [v[k][0] for k in ('stm.max_drive_us', 'fa.goal_tol', 'cm.time_before_col
 assert [len(changed[p]) for p in (D.STM, D.BRAKE)] == [1, 1], changed
 # the white boards: three are fine, one is not enough, two at one wall stand well apart
 three = {'fa.board_back_1': 0.35, 'fa.board_back_2': 1.55, 'fa.board_left_1': 0.7, 'fa.board_left_2': 0.0}
-board = lambda more: [t for t in D.check(data, three | more)[1] if 'board' in t]
+board = lambda more: [t for t in D.check(data, BOARDS | three | more)[1] if 'board' in t]
 assert not board({}) and 'needs two' in board({'fa.board_back_2': 0.0, 'fa.board_left_1': 0.0})[0] and '20 cm apart' in board({'fa.board_back_2': 0.55})[0]
 # every value and switch of the page belongs to something the program reads, has a name, and stands on the page once
 now, shown = D.values(data, D.on_disk), D.listed(data)

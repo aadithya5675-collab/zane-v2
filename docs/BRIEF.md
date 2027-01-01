@@ -16,7 +16,7 @@ transmitter ─┐                                         ┌─ lidar (tall th
 | STM32 | Reads transmitter, gyro and lift encoder. Drives motors, tilt servo and lift. OFF / MANUAL / AUTO. Runs the dig and dump steps. Stops when the radio or the Pi is lost. | `firmware/stm32_esc` |
 | Start and stop | AUTO switch starts the run, starts a crashed program again, goes on where it was | `auto_launcher.py`, `state.py` |
 | Link to the STM32 | Sends speed and turns, dig and dump; gets angle, tilt and mode back | `stm_bridge.py`, `stm_link.py` |
-| Where am I | Gyro for the direction, lidar and camera for the way driven, white boards and their ArUco tags against the error | `gyro_odom.py`, `cam_odom.py`, `arena.py`, `tags.py` |
+| Where am I | Gyro for the direction, lidar and camera for the way driven, white boards and their ArUco tags against the error (both off since 1 January: the runs without them were good) | `gyro_odom.py`, `cam_odom.py`, `arena.py`, `tags.py` |
 | What is in the way | Lidar: tall things. Camera with a depth network: craters and low rocks on a map | `world_memory.py`, `camera_hazards.py`, `hazard_map.py` |
 | Planner | Route, dig and dump points, way round everything, fence at the glass, what to do when stuck. With the tags on it turns the bucket on to the dump point | `forward_avoid.py`, `goal.py`, `escape.py`, `speed_plan.py` |
 | Emergency brake | Stops before contact, whatever the planner wants | `collision_monitor_simple.yaml` |
